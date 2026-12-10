@@ -7,6 +7,7 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Check,
   Crown,
   ExternalLink,
   Eye,
@@ -285,6 +286,8 @@ export function PartnerApplicationsPanel({
     useState<PartnerApplicationRecord | null>(null);
   const [reviewerNotes, setReviewerNotes] = useState('');
   const [startingPlanId, setStartingPlanId] = useState<string>('none');
+  // v40-F1: optional Founding Partner enrollment on approval (Super Admin only).
+  const [enrollFoundingOnApprove, setEnrollFoundingOnApprove] = useState<boolean>(false);
   const [startingPlanOptions, setStartingPlanOptions] = useState<
     Array<{ id: string; title: string; priceInr: number; durationDays: number }>
   >([]);
@@ -774,9 +777,24 @@ export function PartnerApplicationsPanel({
         }
       }
 
+      let foundingNote = '';
+      if (nextStatus === 'approved' && isSuperAdmin && enrollFoundingOnApprove && selectedApp.applicant_id) {
+        const { data: fpData, error: fpErr } = await supabase.rpc('grant_founding_partner_status', {
+          p_user_id: selectedApp.applicant_id,
+          p_notes: `Enrolled on approval of ${selectedApp.application_code}`,
+        });
+        if (fpErr) {
+          startingPlanFailed = true;
+          foundingNote = ` Founding Partner enrollment failed (${fpErr.message}).`;
+        } else {
+          const fp = (fpData || {}) as { number?: number };
+          foundingNote = ` Enrolled as Founding Partner #${fp.number ?? '?'}.`;
+        }
+      }
+
       const successMsg =
         nextStatus === 'approved'
-          ? `${selectedApp.application_code} approved! Partner access unlocked.${startingPlanNote}`
+          ? `${selectedApp.application_code} approved! Partner access unlocked.${startingPlanNote}${foundingNote}`
           : nextStatus === 'rejected'
             ? `${selectedApp.application_code} rejected & removed (${payload.deletedFilesCount ?? 0} file(s) cleared). Applicant notified.`
             : `${selectedApp.application_code} updated to ${getStatusBadge(nextStatus).label}.`;
@@ -786,6 +804,7 @@ export function PartnerApplicationsPanel({
       onNotice?.({ type: outcome, text: successMsg });
       setSelectedApp(null);
       setStartingPlanId('none');
+      setEnrollFoundingOnApprove(false);
       setActivePreview(null);
       await fetchApplications();
     } catch (err) {
@@ -1764,6 +1783,24 @@ export function PartnerApplicationsPanel({
                   </div>
                 )}
             </div>
+
+            {isSuperAdmin && selectedApp.status !== 'approved' && (
+              <div className="px-4 pb-3">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={enrollFoundingOnApprove}
+                  data-testid="partner-approve-founding-checkbox"
+                  onClick={() => setEnrollFoundingOnApprove((v) => !v)}
+                  className="flex min-h-[44px] w-full items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/[0.06] px-3 text-left text-xs font-bold text-[var(--ps-text)]"
+                >
+                  <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${enrollFoundingOnApprove ? 'border-amber-500 bg-amber-500 text-white' : 'border-[var(--ps-border)]'}`}>
+                    {enrollFoundingOnApprove ? <Check className="h-3 w-3" /> : null}
+                  </span>
+                  Also enroll as a Founding Partner (uses one cohort slot, grants welcome credits)
+                </button>
+              </div>
+            )}
 
             {/* Sticky Bottom Action Bar (Never Clips Off-Screen) */}
             <div className="shrink-0 border-t border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3 space-y-2.5">

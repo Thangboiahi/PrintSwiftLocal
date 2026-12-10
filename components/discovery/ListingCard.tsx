@@ -1,5 +1,6 @@
 'use client';
 
+import FoundingPartnerBadge from '@/components/shared/FoundingPartnerBadge';
 import React, { useMemo } from 'react';
 import {
   BadgeCheck,
@@ -277,6 +278,9 @@ export function ListingCard({
             >
               {cleanTitle}
             </h3>
+            {item.is_founding_partner && (
+              <FoundingPartnerBadge variant="dot" number={item.founding_partner_number} className="mt-0.5" />
+            )}
             {isSample && (
               <span className="shrink-0 mt-0.5 rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
                 Sample

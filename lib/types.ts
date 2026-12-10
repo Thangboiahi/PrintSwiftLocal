@@ -237,6 +237,9 @@ export interface Listing {
   payment_mode?: 'upi' | 'manual' | 'both';
   paid_until?: string | null;
   is_verified?: boolean;
+  /** v40-F1: mirrored from the owner profile by trigger. */
+  is_founding_partner?: boolean;
+  founding_partner_number?: number | null;
   logo_url?: string | null;
   whatsapp?: string | null;
   opening_hours?: string | null;

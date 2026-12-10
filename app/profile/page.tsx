@@ -56,6 +56,7 @@ import {
 } from '@/lib/auth/role-registry';
 import { RoleToggleModal } from '@/components/profile/RoleToggleModal';
 import { ReferralCard } from '@/components/referrals/ReferralCard';
+import ProfileCreditsCard from '@/components/referrals/ProfileCreditsCard';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { useHub } from '@/components/providers/AppConfigProvider';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
@@ -2436,6 +2437,9 @@ function ProfileContent() {
                 )}
               </AnimatePresence>
             </div>
+
+            {/* v40-F1: DD oodle Credits + Founding Partner status */}
+            <ProfileCreditsCard />
 
             {/* Invite Friends & Referrals */}
             <ReferralCard />

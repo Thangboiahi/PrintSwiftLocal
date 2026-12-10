@@ -1,5 +1,6 @@
 'use client';
 
+import FoundingPartnerBadge from '@/components/shared/FoundingPartnerBadge';
 import React, { useState } from 'react';
 import Image from 'next/image';
 import {
@@ -275,6 +276,9 @@ export function SelectedListingCard({
             <h3 className="truncate text-sm font-bold text-[var(--ps-text)] leading-tight">
               {cleanTitle}
             </h3>
+            {listing.is_founding_partner && (
+              <FoundingPartnerBadge variant="dot" number={listing.founding_partner_number} className="mt-0.5" />
+            )}
             {isSample && (
               <span className="shrink-0 rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
                 Sample

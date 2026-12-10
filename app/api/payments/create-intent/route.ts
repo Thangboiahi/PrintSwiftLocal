@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { isPartnerPlanPurpose } from '@/lib/founding-partner';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   fetchServerPaymentConfig,
@@ -1151,6 +1152,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // v40-F1: Founding Partner opt-in only counts for partner plan payments; the slot cap,
+    // billing-cycle eligibility and bonus days are enforced in SQL on fulfillment.
+    const foundingEnrollmentRequested =
+      isPartnerPlanPurpose(purpose) &&
+      (body.founding_enrollment_requested === true || body.foundingEnrollmentRequested === true);
+
     // Resolve authoritative service hub (fallback to default hub if none derived)
     const resolvedHub = await resolveServiceHubByIdOrDefault(
       supabaseAdmin,
@@ -1189,6 +1196,16 @@ export async function POST(req: NextRequest) {
       } else {
         intentRecord = existingIntent as PaymentIntentRecord;
       }
+      if (foundingEnrollmentRequested && !intentRecord.founding_enrollment_requested) {
+        const { data: optedIn } = await supabaseAdmin
+          .from('payment_intents')
+          .update({ founding_enrollment_requested: true })
+          .eq('id', intentRecord.id)
+          .eq('status', 'awaiting_payment')
+          .select('*')
+          .maybeSingle();
+        if (optedIn) intentRecord = optedIn as PaymentIntentRecord;
+      }
     } else {
       const intentCode = generateIntentCode();
       const roundedAmount = Math.round(authoritativeAmountInr * 100) / 100;
@@ -1211,6 +1228,7 @@ export async function POST(req: NextRequest) {
           amount_inr: roundedAmount,
           base_amount_inr: baseAmount,
           convenience_fee_inr: authoritativeConvenienceFeeInr,
+          founding_enrollment_requested: foundingEnrollmentRequested,
           provider,
           status: 'awaiting_payment',
           expires_at: expiresAtIso,

@@ -1,5 +1,6 @@
 'use client';
 
+import FoundingPartnerBadge from '@/components/shared/FoundingPartnerBadge';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -84,6 +85,9 @@ export interface ListingDetailHeroClientProps {
   rating?: number;
   reviewCount?: number;
   isVerified?: boolean;
+  /** v40-F1: owner is a Founding Partner (number shown on the chip). */
+  foundingPartnerNumber?: number | null;
+  isFoundingPartner?: boolean;
   /** Explicit custom logo_url set on the listing, if any. */
   logoUrl?: string | null;
   /** True when the listing is an Official DD oodle entity / first-party hub service. */
@@ -171,6 +175,8 @@ export function ListingDetailHeroClient({
   rating = 0,
   reviewCount = 0,
   isVerified = false,
+  isFoundingPartner = false,
+  foundingPartnerNumber = null,
   logoUrl = null,
   isOfficial = false,
   ownerName,
@@ -505,6 +511,9 @@ export function ListingDetailHeroClient({
               <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Verified</span>
             </span>
+          )}
+          {isFoundingPartner && (
+            <FoundingPartnerBadge number={foundingPartnerNumber} className="rounded-lg px-2.5 py-1 text-[11px]" />
           )}
           {isOfficial && (
             <span

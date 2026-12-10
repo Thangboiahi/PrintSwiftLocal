@@ -2255,6 +2255,8 @@ export default async function ListingDetailPage({
             rating={listing.rating}
             reviewCount={listing.reviewCount}
             isVerified={heroIsVerified}
+            isFoundingPartner={Boolean(listing.is_founding_partner)}
+            foundingPartnerNumber={listing.founding_partner_number ?? null}
             logoUrl={resolveListingLogoDisplay(listing, printProfile).customLogoUrl}
             isOfficial={resolveListingLogoDisplay(listing, printProfile).isOfficial}
             ownerName={listing.ownerName}

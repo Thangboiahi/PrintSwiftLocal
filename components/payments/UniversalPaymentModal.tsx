@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import CreditsApplyStrip from '@/components/payments/CreditsApplyStrip';
 import { createPortal } from 'react-dom';
 import { useHydrated } from '@/hooks/useHydrated';
 import { generateQrCodeDataUrl } from '@/lib/payments/qr-code';
@@ -355,9 +356,14 @@ export function UniversalPaymentModal({
     [activeIntent?.discount_inr]
   );
 
+  const creditAppliedInr = useMemo(
+    () => round2(Math.max(0, Number(activeIntent?.credit_applied_inr || 0))),
+    [activeIntent?.credit_applied_inr]
+  );
+
   const netAmountInr = useMemo(
-    () => round2(Math.max(0, baseAmountInr - discountInr)),
-    [baseAmountInr, discountInr]
+    () => round2(Math.max(0, baseAmountInr - discountInr - creditAppliedInr)),
+    [baseAmountInr, discountInr, creditAppliedInr]
   );
 
   const convenienceFeePct = Math.max(
@@ -1029,6 +1035,7 @@ export function UniversalPaymentModal({
 
               {/* Live Discount & Convenience Fee Breakdown */}
               {(discountInr > 0 ||
+                creditAppliedInr > 0 ||
                 (activeMethod === 'razorpay' && razorpayConvenienceFeeInr > 0)) && (
                 <div className="pt-2 border-t border-[var(--ps-border)]/70 space-y-1 text-[11px]">
                   <div className="flex items-center justify-between text-[var(--ps-text-muted)]">
@@ -1046,6 +1053,14 @@ export function UniversalPaymentModal({
                       </span>
                       <span className="tabular-nums">
                         -{formatInrAmount(discountInr)}
+                      </span>
+                    </div>
+                  )}
+                  {creditAppliedInr > 0 && (
+                    <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
+                      <span>DD oodle Credits</span>
+                      <span className="tabular-nums" data-testid="payment-credit-line">
+                        -{formatInrAmount(creditAppliedInr)}
                       </span>
                     </div>
                   )}
@@ -1142,6 +1157,15 @@ export function UniversalPaymentModal({
                 disabled={isExpired}
                 isApplying={isApplyingPromo}
                 onApplyCode={(code) => handleApplyPromo(code)}
+                className="mt-1.5"
+              />
+              <CreditsApplyStrip
+                intent={activeIntent}
+                disabled={isExpired || isApplyingPromo}
+                onApplied={(next) => {
+                  setMutatedIntent({ id: activeIntent.id, record: { ...activeIntent, ...next } });
+                  setStatus('success', `DD oodle Credits applied: -${formatInrAmount(Number(next.credit_applied_inr || 0))}`);
+                }}
                 className="mt-1.5"
               />
             </div>

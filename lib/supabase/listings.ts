@@ -38,6 +38,8 @@ export interface SupabaseListingRow {
   payment_mode?: 'upi' | 'manual' | 'both' | string | null;
   paid_until?: string | null;
   is_verified?: boolean | null;
+  is_founding_partner?: boolean | null;
+  founding_partner_number?: number | null;
   verification_status?: string | null;
   logo_url?: string | null;
   whatsapp?: string | null;
@@ -199,6 +201,9 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
         : 'both',
     paid_until: typeof row.paid_until === 'string' ? row.paid_until : null,
     is_verified: Boolean(row.is_verified || row.verification_status === 'verified_demo' || row.verification_status === 'verified'),
+    is_founding_partner: Boolean(row.is_founding_partner),
+    founding_partner_number:
+      typeof row.founding_partner_number === 'number' ? row.founding_partner_number : null,
     logo_url: row.logo_url ? resolveRemoteMediaUrl(row.logo_url) : null,
     whatsapp: row.whatsapp ?? null,
     opening_hours: row.opening_hours ?? null,
@@ -405,7 +410,7 @@ function mapListingToRow(
 }
 
 const OWNER_OR_FULL_LISTING_SELECT_FIELDS =
-  'id, owner_id, owner_name, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, is_unclaimed, claim_status, lifecycle_status, payment_mode, payment_refund_policy, paid_until, is_verified, verification_status, logo_url, whatsapp, opening_hours, daywise_hours, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, booking_mode, booking_enabled, panoramas_360, boundary_geojson, feature_config, is_primary_free_listing, official_asset_type, attached_hub_ids, title, category, subcategory, price, thumbnail_url, status, short_description, description, locality, address, contact_phone, contact_email, coordinates, lat, lng, cover_image, gallery_images, youtube_urls, real_estate_details, business_details, service_details, public_place_details, sports_details, rating, review_count, created_at, updated_at';
+  'id, owner_id, owner_name, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, is_unclaimed, claim_status, lifecycle_status, payment_mode, payment_refund_policy, paid_until, is_verified, verification_status, is_founding_partner, founding_partner_number, logo_url, whatsapp, opening_hours, daywise_hours, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, booking_mode, booking_enabled, panoramas_360, boundary_geojson, feature_config, is_primary_free_listing, official_asset_type, attached_hub_ids, title, category, subcategory, price, thumbnail_url, status, short_description, description, locality, address, contact_phone, contact_email, coordinates, lat, lng, cover_image, gallery_images, youtube_urls, real_estate_details, business_details, service_details, public_place_details, sports_details, rating, review_count, created_at, updated_at';
 
 /**
  * Phase 50-B / v40-L1: Fetches full listings from the Supabase `listings` table
@@ -446,7 +451,7 @@ export async function fetchListings(
     let fallbackQuery = supabase
       .from('listings')
       .select(
-        'id, owner_id, owner_name, hub_id, category_id, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, is_verified, verification_status, logo_url, whatsapp, opening_hours, booking_mode, booking_enabled, feature_config, is_primary_free_listing, title, category, subcategory, price, status, short_description, description, locality, address, contact_phone, contact_email, coordinates, lat, lng, cover_image, gallery_images, real_estate_details, business_details, service_details, rating, review_count, created_at, updated_at'
+        'id, owner_id, owner_name, hub_id, category_id, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, lifecycle_status, paid_until, is_verified, verification_status, is_founding_partner, founding_partner_number, logo_url, whatsapp, opening_hours, booking_mode, booking_enabled, feature_config, is_primary_free_listing, title, category, subcategory, price, status, short_description, description, locality, address, contact_phone, contact_email, coordinates, lat, lng, cover_image, gallery_images, real_estate_details, business_details, service_details, rating, review_count, created_at, updated_at'
       )
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);

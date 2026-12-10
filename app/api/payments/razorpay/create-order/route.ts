@@ -161,7 +161,9 @@ export async function POST(req: NextRequest) {
         ? Number(intent.base_amount_inr)
         : Number(intent.amount_inr || 0);
     const discountInr = Math.max(0, Number(intent.discount_inr || 0));
-    const netAmount = Math.max(0, round2(baseAmount - discountInr));
+    // v40-F1: DD oodle Credits already deducted server-side stay deducted.
+    const creditAppliedInr = Math.max(0, Number(intent.credit_applied_inr || 0));
+    const netAmount = Math.max(0, round2(baseAmount - discountInr - creditAppliedInr));
 
     const feePct = Math.max(
       0,

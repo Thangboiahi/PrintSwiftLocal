@@ -100,6 +100,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (Number(intent.credit_applied_inr ?? 0) > 0) {
+      return NextResponse.json(
+        {
+          error:
+            'DD oodle Credits are already applied to this payment. Apply promo codes before using credits.',
+          reason: 'CREDITS_ALREADY_APPLIED',
+        },
+        { status: 409 }
+      );
+    }
+
     if (intent.expires_at && Date.parse(intent.expires_at) <= Date.now()) {
       return NextResponse.json(
         { error: 'This payment session has expired.' },

@@ -43,6 +43,7 @@ import {
   useTouchSafeSensors,
 } from '@/components/ui/SortablePreview';
 import { ShopInventoryDefaultsCard } from '@/components/workspaces/superadmin/ShopInventoryDefaultsCard';
+import { FoundingPartnerProgramCard } from '@/components/workspaces/superadmin/FoundingPartnerProgramCard';
 import { formatCanonicalRoleLabels } from '@/lib/auth/role-registry';
 import {
   BasePlanEditorModal,
@@ -1412,6 +1413,9 @@ export function SubscriptionPlansBuilder(
             }
           >
             <ShopInventoryDefaultsCard />
+          </div>
+          <div className="lg:col-span-12">
+            <FoundingPartnerProgramCard />
           </div>
         </div>
       )}

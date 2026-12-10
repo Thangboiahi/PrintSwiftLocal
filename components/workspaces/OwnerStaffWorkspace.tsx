@@ -1,5 +1,6 @@
 'use client';
 
+import FoundingPartnerBadge from '@/components/shared/FoundingPartnerBadge';
 import { getDisplayRoleLabel } from '@/lib/roles';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -2347,6 +2348,12 @@ export default function OwnerStaffWorkspace({
       {/* TAB 1: OVERVIEW & PLAN */}
       {activeTab === 'overview' && (
         <div className="space-y-5">
+          {!isStaffMode && primaryEntitlementListing?.is_founding_partner && (
+            <div data-testid="owner-founding-partner-strip" className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] px-4 py-3 text-xs text-[var(--ps-text)]">
+              <FoundingPartnerBadge number={primaryEntitlementListing.founding_partner_number} />
+              <span className="text-[var(--ps-text-muted)]">Thank you for building DD oodle with us — your badge shows on every listing you own.</span>
+            </div>
+          )}
           {/* Compact Dismissible 4-Step Owner Launch Checklist (When 0 Published Listings) */}
           {!isStaffMode &&
             kpis.published === 0 &&

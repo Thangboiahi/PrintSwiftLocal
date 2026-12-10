@@ -45,6 +45,12 @@ export interface PaymentIntentRecord {
   discount_inr?: number;
   convenience_fee_inr?: number;
   promo_code_id?: string | null;
+  /** v40-F1: DD oodle Credits deducted from this intent (first-party purposes only). */
+  credit_applied_inr?: number | null;
+  /** v40-F1: customer opted into the Founding Partner cohort for this plan payment. */
+  founding_enrollment_requested?: boolean | null;
+  /** v40-F1: prepaid bonus days granted on fulfillment. */
+  bonus_days_granted?: number | null;
   provider: PaymentProvider;
   provider_order_id: string | null;
   provider_payment_id: string | null;

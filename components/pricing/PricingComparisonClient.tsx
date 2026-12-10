@@ -1,5 +1,6 @@
 'use client';
 
+import FoundingPartnerPricingBanner from '@/components/pricing/FoundingPartnerPricingBanner';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -583,6 +584,7 @@ export function PricingComparisonClient({
   >(initialBillingCycle || 'monthly');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
   const [isTrialEligible, setIsTrialEligible] = useState<boolean>(false);
+  const [foundingOptIn, setFoundingOptIn] = useState<boolean>(false);
   const [activeBasePlanMeta, setActiveBasePlanMeta] = useState<{
     planId: string;
     planSlug: string;
@@ -928,6 +930,8 @@ export function PricingComparisonClient({
           purpose: 'bulletin_subscription',
           planId: plan.id,
           billingCycle: checkoutCycle,
+          founding_enrollment_requested:
+            foundingOptIn && (checkoutCycle === 'quarterly' || checkoutCycle === 'yearly'),
         }),
       });
 
@@ -1267,6 +1271,12 @@ export function PricingComparisonClient({
           </button>
         </div>
       </section>
+
+      <FoundingPartnerPricingBanner
+        billingCycle={billingCycle}
+        optIn={foundingOptIn}
+        onOptInChange={setFoundingOptIn}
+      />
 
       {/* Base Plan Cards Grid */}
       {isLoading ? (

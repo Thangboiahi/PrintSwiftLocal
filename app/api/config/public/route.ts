@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchPublicAppConfig } from '@/lib/config/server';
 import { createServerSupabaseReadClient } from '@/lib/pick-n-drop/fare';
+import { fetchFoundingProgramPublicState } from '@/lib/founding-partner-server';
 
 /**
  * GET /api/config/public?hub=<slug>&hubId=<uuid>&fresh=1
@@ -24,8 +25,11 @@ export async function GET(req: NextRequest) {
       hubId,
     });
 
+    const foundingProgram = await fetchFoundingProgramPublicState(supabase).catch(() => null);
+
     return NextResponse.json(
       {
+        foundingProgram,
         // Canonical Phase 66-B multi-hub response keys
         hubs: config.hubs,
         activeHub: config.activeHub,
