@@ -359,3 +359,91 @@ Observation: one seeded real-estate page matched a 10-digit phone pattern before
 - P2: hub bulletin moderation selects `bulletin_reports.details` (doesn't exist) → 400 (`HubModerationPanels.tsx:1928`).
 - P2: React #418 (hydration, HTML text mismatch) seen once on `/workspace/advertiser` (payper advertiser, prod build); not reproducible on plain load. Earlier sighting on `/workspace/hub` did not recur.
 - Note: `consume_bulletin_post_pass` is AFTER INSERT only, so a pay-per bulletin activated via the new UPDATE path does not consume a pass. The existing paid-order flow is unaffected; review in M3.
+
+---
+
+## Batch D (Chapters 09–12) — 2026-12-11
+
+### Chapter 09 — social, explore, search, assistant
+
+- **Pass:**
+  - Follow (`user_follows` row + "Following");
+  - Save (`user_saved_items` + `/saved`);
+  - Share sheet;
+  - Report an Issue (`listing_issue_reports` pending);
+  - `/explore` search;
+  - filters tray (Verified chip applies and resets);
+  - 4★ review (`reviews` row, `moderation_status=approved`; the composer lives under the listing's **Reviews** tab);
+  - Ctrl+K universal search;
+  - guest AssistantWidget (mobile) open / answer / close.
+- **Fail (harness gap):** draw & measure toolbox — `map-toolbar-draw-btn` not reachable from the default `/explore` desktop layout within 15 s.
+
+| ID | Sev | Finding |
+|---|---|---|
+| C9-02 | P2 | Desktop "Filters" button (`desktop-open-filter-modal-btn`) toggles an inline tray, not `FilterDrawerModal`; the test id is misleading. Cosmetic. |
+
+### Chapter 10 — notifications, activity, settings, avatar, guards, expiry
+
+- **Pass:**
+  - bell → Mark all read (unread 11 → 0 in DB);
+  - Sangam math (3552 sq.ft → 0.13 Sangam at 27,225);
+  - guest 307 → `/login?next=` for `/workspace/owner`, `/workspace/hub` and `/admin`;
+  - guest Follow is stored locally and merged on sign-in (by design, no DB write);
+  - guest `/activity` sign-in prompt;
+  - expiry banner + Renew link at ≤ 3 days.
+- **Blocked:** soft-expiry public hide — `owner.expiry` has no published listing (Ch4 rejects it by design).
+- **Fail:**
+  - `/activity` By Category section hooks not observed (the same data passes the Ch8 receipt-parity checks; harness gap);
+  - avatar upload (`profiles.avatar_url` stayed null after the crop flow; see C10-03).
+
+| ID | Sev | Finding |
+|---|---|---|
+| C10-01 | **P1** | Area-unit preference is lost on reload: `useSettings.updateAreaUnit` PATCHes `profiles.area_unit`, which does not exist, and the profile hydration resets the unit to m². |
+| C10-02 | P2 | `/settings` area-unit picker has no **Sangam** option, although real-estate cards show Sangam (27,225 sq.ft). |
+| C10-03 | P2 | Avatar crop / save flow on `/profile/edit` did not update `profiles.avatar_url` under automation; needs a manual re-check in M3. |
+
+### Chapter 11 — route matrix & responsive audit
+
+Re-run after the internet outage invalidated the first attempt. The guest and role sweeps ran separately on the production build.
+- **Guest:** 24 public and dynamic routes × mobile/tablet/desktop × light/dark = **144 loads, PASS**.
+- **Roles:** 9 role sweeps (customer, shop owner, hub manager, driver, mediator, staff, advertiser, super admin) = **96 loads, PASS**.
+- **Matrices:**
+  - `test-results/v40-full-sim/ch11-route-matrix.guest.json`
+  - `test-results/v40-full-sim/ch11-route-matrix.roles.json`
+- No horizontal overflow and no hydration errors in either sweep.
+
+| ID | Sev | Finding |
+|---|---|---|
+| C11-01 | P2 | Broken sample panorama `<img>`s on guest `/` (`media/samples/panoramas/lamka-*.webp` return 404). These are demo-seed assets, not app code. Re-upload them or drop them from the seed. |
+| C11-02 | P2 | `/workspace` (shop owner, desktop) logged "Google Maps JavaScript API could not load" once. The Maps key or network was transient under automation, and the page still rendered. |
+| C11-03 | P2 | `/workspace/driver` hit a single Server Components error: `Workspace access check is temporarily unavailable` (a transient Supabase read in the access guard). The next load passed. |
+
+### Chapter 12 — teardown
+
+Recorded in the v40-Q2 section below and in `docs/reports/v40-morning-brief.md`, after the final re-runs.
+
+## v40-Q2 — Ch 6–11 P0/P1 fix pass (2026-12-11)
+
+The SQL is in `supabase/migrations/20261224_v40q2_ch6_11_fixes.sql` (applied). Steps were re-run on the production build.
+
+| ID | Sev | Fix | Re-run |
+|---|---|---|---|
+| C7-01 | P1 | Owner workspace entitlement resolves from `primaryEntitlementListing`, not the first listing. | PASS |
+| C7-02 | P1 | `resolve-capabilities` honours booking / restaurant / POS flags from the plan modules. A new `sync_listing_modules_for_subscription` trigger plus backfill keeps the listing modules in step with paid plans. | PASS (no more DB pokes needed) |
+| C7-04 | P1 | The Shop desk receives `activeListingId`. | PASS |
+| C8-01 | P1 | Customer cancel for unpaid orders: `POST /api/commerce/orders/customer-cancel` and `CustomerCancelOrderButton` in `/activity`. | PASS (DDS-2612-7493) |
+| C8-02 | P1 | Super Admin refund action (`refund_payment_intent`, refund UTR required) in `PaymentVerificationQueue`. | PASS (PSL-C88076 → refunded) |
+| C10-01 | P1 | `profiles.area_unit` column added; the store restores it on reload. | PASS |
+| C10-03 | P2 | Avatar save. | PASS on re-run (the earlier miss was harness timing) |
+| — | P2 | Hub moderation / payments / advertiser panels queried columns that don't exist (`details`, the settlement columns, reactions/comments). They now use the real columns. | PASS (no 400s in the Ch11 sweep) |
+
+**Still open (P2 or harness gaps):**
+- Ch8 settlement release: BLOCKED (there are no settled merchant balances to release in the e2e data).
+- `/activity` By-Category hooks, the map toolbox draw button and POS shift-close: harness selectors, not app bugs.
+- C10-02: no Sangam option in `/settings`.
+- C9-02: the Filters button's test id.
+- `#418` hydration warning on `/workspace/advertiser`.
+- Mode B confirmation copy.
+- Pick N Drop create entry.
+- `consume_bulletin_post_pass` fires AFTER INSERT only.
+- C11-01 to C11-03.

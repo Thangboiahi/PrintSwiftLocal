@@ -36,7 +36,19 @@ test('08 · Refunds, cancellations & settlements', async ({ browser }) => {
           { file: 'components/discovery/ActivityPanel.tsx', shot: s });
         throw new Error('order listed but no Cancel / Request Refund control');
       }
-      return `controls=${controls}`;
+      // v40-Q2: drive the customer self-cancel on the newest cancellable unpaid order.
+      const cancelBtn = a.page.locator('[data-testid^="customer-cancel-order-btn-"]').filter({ visible: true }).first();
+      if (!(await cancelBtn.isVisible().catch(() => false))) return `controls=${controls} (no unpaid cancellable order to cancel)`;
+      const orderId = String(await cancelBtn.getAttribute('data-testid')).replace('customer-cancel-order-btn-', '');
+      await cancelBtn.click();
+      await a.page.getByTestId('customer-cancel-reason-input').fill('v40e2e changed my mind about this order');
+      await a.page.getByRole('button', { name: /^Cancel Order$/ }).filter({ visible: true }).last().click();
+      await confirmDialog(a.page).catch(() => {});
+      await settle(a.page, 3000);
+      const [row] = await rows<{ order_status: string; order_code: string }>('shop_orders', 'order_status,order_code', (q) => q.eq('id', orderId));
+      const [frow] = row ? [row] : await rows<{ order_status: string; order_code: string }>('restaurant_orders', 'order_status:kitchen_status,order_code', (q) => q.eq('id', orderId));
+      if (!dbcheck(CH, 'customer cancel → order cancelled', frow?.order_status === 'cancelled', JSON.stringify(frow))) throw new Error(`status=${frow?.order_status}`);
+      return `controls=${controls}; cancelled ${frow.order_code}`;
     } finally {
       await a.close();
     }
@@ -50,7 +62,24 @@ test('08 · Refunds, cancellations & settlements', async ({ browser }) => {
       if (await tab.isVisible().catch(() => false)) await tab.click();
       await sa.page.getByTestId('admin-payment-verification-queue').waitFor({ timeout: 45_000 });
       await settle(sa.page, 2000);
-      const refundCtl = await sa.page.getByRole('button', { name: /Refund/i }).filter({ visible: true }).count();
+      // v40-Q2: refund the smallest verified e2e payment through the new Refund action.
+      const e2eUsers = (await rows<{ id: string }>('profiles', 'id', (q) => q.like('email', '%.e2e@sim.ddoodle.in'))).map((r) => r.id);
+      const [target] = await rows<{ id: string; intent_code: string }>('payment_intents', 'id,intent_code', (q) => q.in('user_id', e2eUsers).eq('status', 'succeeded').order('amount_inr', { ascending: true }).limit(1));
+      await sa.page.getByTestId('payment-queue-status-rail').getByRole('button', { name: /Approved/ }).or(sa.page.getByTestId('payment-queue-status-rail').getByRole('tab', { name: /Approved/ })).first().click().catch(() => {});
+      if (target) await sa.page.getByTestId('payment-queue-search-input').fill(target.intent_code);
+      await settle(sa.page, 1500);
+      const refundCtl = await sa.page.locator('[data-testid^="refund-payment-intent-"]').filter({ visible: true }).count();
+      if (refundCtl && target) {
+        await sa.page.getByTestId(`refund-payment-intent-${target.id}`).click();
+        await sa.page.getByTestId('refund-utr-input').fill('E2ERF' + Date.now().toString().slice(-8));
+        await sa.page.getByRole('button', { name: /^Record Refund$/ }).filter({ visible: true }).last().click();
+        await confirmDialog(sa.page).catch(() => {});
+        await settle(sa.page, 3000);
+        const [after] = await rows<{ status: string }>('payment_intents', 'status', (q) => q.eq('id', target.id));
+        if (!dbcheck(CH, 'superadmin refund → intent refunded', after?.status === 'refunded', JSON.stringify(after))) throw new Error(`status=${after?.status}`);
+        await shot(sa.page, '08_admin_treasury_refund_done');
+        return `refunded ${target.intent_code}`;
+      }
       const s = await shot(sa.page, '08_admin_treasury_refund');
       if (!refundCtl) {
         finding(CH, 'P1', 'No live refund action anywhere in the admin consoles',
