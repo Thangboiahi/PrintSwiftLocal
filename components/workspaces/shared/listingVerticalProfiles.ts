@@ -1259,7 +1259,8 @@ export async function saveVerticalProfileToSupabase(params: {
         is_negotiable: re.isNegotiable,
         bedrooms: re.bedrooms > 0 ? re.bedrooms : null,
         bathrooms: re.bathrooms > 0 ? re.bathrooms : null,
-        area_sqft: normalizedSqft > 0 ? normalizedSqft : null,
+        // INTEGER column; unit conversions can be fractional (1.5 Sangam = 40837.5). The exact figure stays in area_value.
+        area_sqft: normalizedSqft > 0 ? Math.max(1, Math.round(normalizedSqft)) : null,
         area_unit: re.areaUnit,
         area_value: resolvedAreaVal > 0 ? resolvedAreaVal : null,
         land_area_text: re.landAreaText.trim() || null,

@@ -664,7 +664,7 @@ export function OwnerRealEstateManager({
         bathrooms: specsDraft.bathrooms.trim()
           ? Math.max(0, Number(specsDraft.bathrooms) || 0)
           : null,
-        area_sqft: normalizedSqft > 0 ? normalizedSqft : null,
+        area_sqft: normalizedSqft > 0 ? Math.max(1, Math.round(normalizedSqft)) : null,
         land_area_text: specsDraft.land_area_text.trim() || null,
         furnishing: specsDraft.furnishing,
         patta_status: specsDraft.patta_status,

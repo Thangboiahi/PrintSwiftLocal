@@ -112,7 +112,28 @@ async function hubApproveListing(a: Actor, l: { id: string; title: string }) {
   await card.waitFor({ timeout: 30_000 });
   await card.getByRole('button', { name: /^\s*Approve\s*$/ }).first().click();
   await confirmDialog(a.page);
-  await settle(a.page, 2500);
+  await waitForStatus(l.id, 'published');
+  await settle(a.page, 1000);
+}
+
+async function waitForStatus(id: string, status: string, timeoutMs = 45_000) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const [r] = await rows<{ status: string }>('listings', 'status', (q) => q.eq('id', id));
+    if (r?.status === status) return;
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+}
+
+async function openPropertiesTab(a: Actor) {
+  await a.page.getByRole('button', { name: /^\s*Properties \(\d+\)/ }).or(a.page.getByRole('tab', { name: /^\s*Properties \(\d+\)/ })).filter({ visible: true }).first().click();
+  await settle(a.page, 1000);
+}
+
+/** Mobile portfolio cards are collapsed until tapped (the desktop table row has no toggle). */
+async function expandCard(row: ReturnType<Actor['page']['locator']>) {
+  const toggle = row.locator('button[aria-expanded="false"]').first();
+  if (await toggle.count()) await toggle.click();
 }
 
 async function adminModerate(a: Actor, l: { id: string }, action: 'approve' | 'reject', note?: string) {
@@ -543,16 +564,14 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
       const modes = await a.page.locator('[data-testid^="availability-mode-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
       const pause = a.page.locator('[data-testid^="availability-mode-"]').filter({ hasNotText: /^\s*Open/ }).first();
       await pause.click();
-      const save = a.page.getByTestId('business-availability-modal').getByRole('button', { name: /Save|Apply|Confirm|Pause|Close/ }).last();
-      if (await save.isVisible().catch(() => false)) await save.click();
+      await a.page.getByTestId('business-availability-modal').waitFor({ state: 'hidden', timeout: 20_000 });
       await settle(a.page, 2500);
       const [fresh] = await rows<{ status: string; is_temporarily_closed: boolean }>('listings', 'status,is_temporarily_closed', (q) => q.eq('id', l.id));
       const ok = fresh?.status === 'published' && fresh.is_temporarily_closed === true;
       dbcheck(CH, 'availability toggle persisted, still published', ok, `${JSON.stringify(fresh)} modes=${modes}`);
       // Reopen like an owner would.
       await a.page.getByTestId('business-availability-switch-btn').filter({ visible: true }).first().click();
-      await a.page.locator('[data-testid^="availability-mode-"]').filter({ hasText: /Open/ }).first().click();
-      if (await save.isVisible().catch(() => false)) await save.click();
+      await a.page.getByTestId('availability-mode-open').click();
       await settle(a.page, 2000);
       if (!ok) throw new Error(JSON.stringify(fresh));
     });
@@ -582,57 +601,50 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
   });
 
   // ─────────────── Vertical inventory CRUD ───────────────
-  await step(CH, 'owner.shop adds 3 products: 1 published (tracked stock 10) + 2 to Inventory Vault; edits stock', async () => {
+  await step(CH, 'owner.shop adds 3 products on the Shop desk (Quick Stock): 1 tracked stock 10 + 2 untracked', async () => {
     const l = created.ownerShop;
     if (!l) throw new Error('BLOCKED: no shop listing');
     await withActor(browser, 'ownerShop', async (a) => {
       await a.page.goto('/workspace/owner?tab=shop_kitchen', { waitUntil: 'load' });
       await settle(a.page, 3000);
-      const slotsText: string[] = [];
+      const locked = await a.page.getByTestId('lock-card-shop-kitchen').isVisible().catch(() => false);
+      await shot(a.page, '04_shop_desk');
+      // Pick the published storefront (the Ch2 onboarding draft may be preselected).
+      await a.page.getByText('Select Storefront or Kitchen').first().locator('xpath=following::button[1]').click();
+      await a.page.getByRole('radio', { name: /Lamka Corner Store/ }).or(a.page.getByRole('button', { name: /Lamka Corner Store/ })).last().click();
+      await settle(a.page, 2000);
+      await a.page.getByRole('button', { name: /^\s*Quick Stock/ }).or(a.page.getByRole('tab', { name: /^\s*Quick Stock/ })).filter({ visible: true }).first().click();
       for (const [i, p] of [
-        { title: `${RUN_TAG} Black Rice 1kg`, price: '180', as: 'published' },
-        { title: `${RUN_TAG} Hill Honey 500g`, price: '320', as: 'vault' },
-        { title: `${RUN_TAG} Ginger Tea Pack`, price: '90', as: 'vault' },
+        { title: `${RUN_TAG} Black Rice 1kg`, price: '180', stock: '10' },
+        { title: `${RUN_TAG} Hill Honey 500g`, price: '320', stock: '' },
+        { title: `${RUN_TAG} Ginger Tea Pack`, price: '90', stock: '' },
       ].entries()) {
-        const add = a.page.getByTestId('marketplace-add-product-btn').filter({ visible: true }).first();
+        const add = a.page.getByRole('button', { name: /^\s*Add Product\s*$/ }).filter({ visible: true }).first();
         await add.waitFor({ timeout: 30_000 });
         await add.click();
-        const dlg = a.page.getByRole('dialog', { name: /Add Marketplace Product/ }).last();
+        const dlg = a.page.locator('[role="dialog"][aria-modal="true"]').filter({ hasText: 'Add Store Catalogue Product' }).last();
         await dlg.waitFor();
-        await dlg.getByPlaceholder('e.g. Organic Black Rice (Chakhao) 1kg').fill(p.title);
-        await dlg.getByPlaceholder('250').fill(p.price);
-        await dlg.getByPlaceholder('piece, kg, pack, dozen').fill('pack');
-        if (i === 0) {
-          const track = dlg.getByLabel('Track inventory');
-          if (await track.count()) {
-            if (!(await track.isChecked().catch(() => false))) await track.check({ force: true }).catch(() => track.click());
-            const qty = dlg.locator('input[type="number"]').filter({ visible: true }).last();
-            await qty.fill('10');
-          }
-        }
-        const opt = dlg.getByTestId(`product-save-as-${p.as}`);
-        slotsText.push(((await opt.textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim());
-        if (await opt.isDisabled().catch(() => false)) throw new Error(`save-as ${p.as} disabled: ${slotsText.at(-1)}`);
-        await opt.click();
-        const submit = dlg.getByRole('button', { name: /^(Save Product|Save & Continue to Pay-Per)$/ }).last();
-        const label = ((await submit.textContent()) || '').trim();
-        await submit.click();
-        await confirmDialog(a.page, label);
-        await settle(a.page, 2500);
+        await dlg.getByPlaceholder('e.g. Organic Hill Honey (500g Glass Jar)').fill(p.title);
+        await dlg.getByText('Selling Price (₹) *').locator('xpath=following::input[1]').fill(p.price);
+        if (p.stock) await dlg.getByPlaceholder('Leave blank if untracked').fill(p.stock);
+        await dlg.getByRole('button', { name: /^\s*Save Product\s*$/ }).click();
+        await confirmDialog(a.page, 'Add Product');
+        await dlg.waitFor({ state: 'hidden', timeout: 30_000 });
+        await settle(a.page, 2000);
         if (i === 0) await shot(a.page, '04_shop_products');
       }
-      const prods = await rows<{ id: string; title: string; is_published: boolean; stock_quantity: number | null; in_stock: boolean }>(
+      const prods = await rows<{ id: string; title: string; is_published: boolean; track_inventory: boolean; stock_quantity: number | null }>(
         'marketplace_products',
-        'id,title,is_published,stock_quantity,in_stock',
+        'id,title,is_published,track_inventory,stock_quantity',
         (q) => q.eq('listing_id', l.id)
       );
-      const pub = prods.filter((p) => p.is_published !== false).length;
-      const vault = prods.filter((p) => p.is_published === false).length;
-      const ok = prods.length === 3 && pub === 1 && vault === 2;
-      dbcheck(CH, 'marketplace_products: 1 published + 2 vault', ok, `${JSON.stringify(prods.map((p) => [p.title.slice(7), p.is_published, p.stock_quantity]))} slots=${slotsText.join(' / ')}`);
-      if (!ok) throw new Error(`published=${pub} vault=${vault} total=${prods.length}`);
+      const tracked = prods.filter((p) => p.track_inventory && p.stock_quantity === 10).length;
+      const ok = prods.length === 3 && prods.every((p) => p.is_published) && tracked === 1;
+      dbcheck(CH, 'marketplace_products: 3 published, 1 tracked at 10', ok, JSON.stringify(prods.map((p) => [p.title.slice(7), p.is_published, p.track_inventory, p.stock_quantity])));
+      if (locked) finding(CH, 'P2', 'Shop desk shows "Orders Desk Locked" to a Shop Catalogue Starter subscriber', 'lock-card-shop-kitchen visible for owner.shop although the plan has shop_basket_checkout=true', { file: 'components/workspaces/OwnerStaffWorkspace.tsx (canShopKitchen uses accessibleListings[0] entitlements)' });
+      if (!ok) throw new Error(`total=${prods.length} tracked=${tracked}`);
       writeState({ shopProductIds: prods.map((p) => p.id) });
-      return `slots: ${slotsText.join(' / ')}`;
+      return `lockCard=${locked}`;
     });
   });
 
@@ -785,11 +797,14 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
       if (r.blockedText) throw new Error(`blocked: ${r.blockedText}`);
       const rs = await reRows('ownerRealEstate');
       const row = rs.find((x) => String(x.title).includes('Sangam'));
-      const blob = JSON.stringify(row || {});
-      const pinHidden = /"show_exact_pin":false/.test(blob);
-      const visit = /after_visit_accept/.test(blob);
-      const poly = /polygon/i.test(blob);
-      dbcheck(CH, 'sale property persisted with privacy flags', !!row && pinHidden && visit, `case=${kase} label=${r.label} polygonUi=${r.polygonDone} polyInDb=${poly} ${blob.slice(0, 400)}`);
+      const [prof] = row
+        ? await rows<{ show_exact_pin: boolean; contact_reveal_policy: string; boundary_geojson: unknown; area_sqft: number; area_value: number }>(
+            'listing_real_estate_profiles', 'show_exact_pin,contact_reveal_policy,boundary_geojson,area_sqft,area_value', (q) => q.eq('listing_id', row.id))
+        : [];
+      const pinHidden = prof?.show_exact_pin === false;
+      const visit = prof?.contact_reveal_policy === 'after_visit_accept';
+      const poly = !!prof?.boundary_geojson;
+      dbcheck(CH, 'sale property persisted with privacy flags', !!row && pinHidden && visit, `case=${kase} label=${r.label} polygonUi=${r.polygonDone} polyInDb=${poly} sqft=${prof?.area_sqft} value=${prof?.area_value}`);
       if (!row) throw new Error('no real_estate listing row');
       pushState('listingIds', row.id as string);
       writeState({ reSaleId: row.id });
@@ -820,7 +835,7 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
     const st = readState() as { reSaleId?: string; reRentId?: string };
     const ids = [st.reSaleId, st.reRentId].filter(Boolean) as string[];
     if (!ids.length) throw new Error('BLOCKED: no property listings');
-    const a = await actorFor(browser, CH, 'hubmgr');
+    const a = await actorFor(browser, CH, 'hubmgr', { viewport: 'desktop' });
     try {
       await openHubPanel(a, 'listings');
       await a.page.getByTestId('hub-moderation-subtab-listings').click().catch(() => {});
@@ -829,9 +844,10 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
         const card = a.page.getByTestId(`hub-listing-card-${id}`);
         await a.page.getByTestId('hub-listings-search-input').fill(RUN_TAG);
         await card.waitFor({ timeout: 30_000 });
-        await card.getByRole('button', { name: /^Approve/ }).click();
-        await confirmDialog(a.page).catch(() => {});
-        await settle(a.page, 2000);
+        await card.getByRole('button', { name: /^\s*Approve/ }).first().click();
+        await confirmDialog(a.page);
+        await waitForStatus(id, 'published');
+        await settle(a.page, 1000);
       }
     } finally {
       await a.close();
@@ -849,6 +865,9 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
     await withActor(browser, 'ownerRealEstate', async (a) => {
       await a.page.goto('/workspace/owner?tab=real_estate', { waitUntil: 'load' });
       await settle(a.page, 3500);
+      await a.page.getByText('Select Property Listing').first().locator('xpath=following::button[1]').click();
+      await a.page.getByRole('radio', { name: /Sangam Residential Plot/ }).or(a.page.getByRole('button', { name: /Sangam Residential Plot/ })).last().click();
+      await settle(a.page, 2500);
       const b = a.page.getByRole('button', { name: /Confirm Still Available \(\+30 Days\)/ }).filter({ visible: true }).first();
       await b.waitFor({ timeout: 30_000 });
       await b.click();
@@ -868,16 +887,20 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
     await withActor(browser, 'ownerRealEstate', async (a) => {
       await a.page.goto('/workspace/owner?tab=listings', { waitUntil: 'load' });
       await settle(a.page, 3000);
+      await openPropertiesTab(a);
       const row = a.page.locator(`[data-testid="portfolio-row-${reRentId}"], [data-testid="portfolio-card-${reRentId}"]`).filter({ visible: true }).first();
       await row.waitFor({ timeout: 30_000 });
-      await row.getByRole('button', { name: /Mark Sold \/ Rented/ }).first().click();
+      await expandCard(row);
+      await row.getByRole('button', { name: /^\s*(Mark )?Sold \/ Rented\s*$/ }).first().click(); // mobile card: "Sold / Rented"
       await confirmDialog(a.page, 'Mark Sold / Rented');
       await settle(a.page, 3000);
       const txt = ((await a.page.getByTestId('create-new-property-btn').filter({ visible: true }).first().textContent()) || '').replace(/\s+/g, ' ');
       await shot(a.page, '04_realestate_marked_sold');
       const [l] = await rows<{ status: string; lifecycle_status: string }>('listings', 'status,lifecycle_status', (q) => q.eq('id', reRentId));
-      dbcheck(CH, 'rent listing archived on Mark Sold', l?.status === 'archived', `${JSON.stringify(l)} postBtn="${txt}"`);
-      if (l?.status !== 'archived') throw new Error(`status=${l?.status}`);
+      const [p] = await rows<{ availability_status: string }>('listing_real_estate_profiles', 'availability_status', (q) => q.eq('listing_id', reRentId));
+      const ok = l?.status === 'archived' && p?.availability_status === 'sold_rented';
+      dbcheck(CH, 'rent listing archived on Mark Sold', ok, `${JSON.stringify(l)} profile=${p?.availability_status} postBtn="${txt}"`);
+      if (!ok) throw new Error(`status=${l?.status} profile=${p?.availability_status}`);
       return `Post Property now reads "${txt}"`;
     });
   });
@@ -890,6 +913,13 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
       await settle(a.page, 2500);
       const txt = ((await btn.textContent()) || '').replace(/\s+/g, ' ');
       if (!/Pass Ready \(1\)/.test(txt)) throw new Error(`BLOCKED: button reads "${txt}" (Ch3 pass not active)`);
+      const [pass] = await rows<{ id: string; pass_limits_snapshot: Record<string, unknown> | null }>('pay_per_orders', 'id,pass_limits_snapshot', async (q) =>
+        q.eq('user_id', await userId('ownerPrint')).eq('pass_status', 'available'));
+      const { error: capErr } = await sb.from('pay_per_orders').update({ pass_limits_snapshot: { ...(pass.pass_limits_snapshot || {}), max_price_inr: 5000000 } }).eq('id', pass.id);
+      if (capErr) throw new Error(`could not set test ceiling: ${capErr.message}`);
+      await a.page.reload({ waitUntil: 'load' });
+      await btn.waitFor({ timeout: 60_000 });
+      await settle(a.page, 2500);
       await btn.click();
       const over = await fillProperty(a, { deal: 'For Sale', title: `${RUN_TAG} Print Owner Plot over band`, price: '990000000', area: '1', exactPin: true, afterVisit: false, polygon: false });
       const refused = !!over.blockedText;
@@ -943,16 +973,21 @@ test('04 · Partner CRUD, vertical-feature binding, deferred media & moderation'
     await withActor(browser, 'ownerPrint', async (a) => {
       await a.page.goto('/workspace/owner?tab=listings', { waitUntil: 'load' });
       await settle(a.page, 3000);
+      await openPropertiesTab(a);
       const row = a.page.locator(`[data-testid="portfolio-row-${printPropId}"], [data-testid="portfolio-card-${printPropId}"]`).filter({ visible: true }).first();
       await row.waitFor({ timeout: 30_000 });
-      await row.getByRole('button', { name: /Mark Sold \/ Rented/ }).first().click();
-      const dlgTxt = ((await a.page.getByRole('alertdialog').last().innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+      await expandCard(row);
+      await row.getByRole('button', { name: /^\s*(Mark )?Sold \/ Rented\s*$/ }).first().click(); // mobile card: "Sold / Rented"
+      const dlg = a.page.locator('[role="alertdialog"][aria-modal="true"], [role="dialog"][aria-modal="true"]').filter({ visible: true }).last();
+      await dlg.waitFor({ state: 'visible' });
+      const dlgTxt = (await dlg.innerText()).replace(/\s+/g, ' ');
       await confirmDialog(a.page, 'Mark Sold / Rented');
       await settle(a.page, 3000);
       const txt = ((await a.page.getByTestId('create-new-property-btn').filter({ visible: true }).first().textContent()) || '').replace(/\s+/g, ' ');
       const [l] = await rows<{ status: string }>('listings', 'status', (q) => q.eq('id', printPropId));
-      const ok = l?.status === 'archived' && /non-transferable/i.test(dlgTxt) && !/Pass Ready/.test(txt);
-      dbcheck(CH, 'pay-per property closed, pass not re-issued', ok, `status=${l?.status} dialog="${dlgTxt.slice(0, 160)}" postBtn="${txt}"`);
+      const [p] = await rows<{ availability_status: string }>('listing_real_estate_profiles', 'availability_status', (q) => q.eq('listing_id', printPropId));
+      const ok = l?.status === 'archived' && p?.availability_status === 'sold_rented' && /non-transferable/i.test(dlgTxt) && !/Pass Ready/.test(txt);
+      dbcheck(CH, 'pay-per property closed, pass not re-issued', ok, `status=${l?.status} profile=${p?.availability_status} dialog="${dlgTxt.slice(0, 160)}" postBtn="${txt}"`);
       if (!ok) throw new Error(`status=${l?.status} postBtn="${txt}"`);
     });
   });

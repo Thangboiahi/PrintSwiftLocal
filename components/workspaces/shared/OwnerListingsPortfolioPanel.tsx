@@ -723,13 +723,20 @@ export function OwnerListingsPortfolioPanel({
           .eq('id', listing.id);
         if (listErr) throw new Error(listErr.message);
 
-        await supabase
+        // The profile CHECK constraint uses its own vocabulary (under_offer / sold_rented).
+        const { error: profileErr } = await supabase
           .from('listing_real_estate_profiles')
           .update({
-            availability_status: nextAvail,
+            availability_status:
+              nextAvail === 'sold'
+                ? 'sold_rented'
+                : nextAvail === 'under_negotiation'
+                  ? 'under_offer'
+                  : 'available',
             updated_at: nowIso,
           })
           .eq('listing_id', listing.id);
+        if (profileErr) throw new Error(profileErr.message);
       }
 
       onNotice?.({

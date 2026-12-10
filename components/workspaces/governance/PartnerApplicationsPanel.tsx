@@ -732,6 +732,7 @@ export function PartnerApplicationsPanel({
 
       // If a starting plan was chosen on approval, assign it cleanly via the manual subscription API
       let startingPlanNote = '';
+      let startingPlanFailed = false;
       if (
         nextStatus === 'approved' &&
         isSuperAdmin &&
@@ -758,9 +759,18 @@ export function PartnerApplicationsPanel({
             startingPlanNote = chosenPlan
               ? ` Starting plan "${chosenPlan.title}" assigned.`
               : ' Starting plan assigned.';
+          } else {
+            const assignPayload = (await assignRes.json().catch(() => ({}))) as {
+              error?: string;
+            };
+            startingPlanFailed = true;
+            startingPlanNote = ` Starting plan was NOT assigned (${assignPayload.error || `HTTP ${assignRes.status}`}). Assign it from the Account Plan Strip.`;
           }
         } catch {
           // Approval already succeeded; admin can assign plan from the Account Plan Strip
+          startingPlanFailed = true;
+          startingPlanNote =
+            ' Starting plan was NOT assigned (network error). Assign it from the Account Plan Strip.';
         }
       }
 
@@ -771,8 +781,9 @@ export function PartnerApplicationsPanel({
             ? `${selectedApp.application_code} rejected & removed (${payload.deletedFilesCount ?? 0} file(s) cleared). Applicant notified.`
             : `${selectedApp.application_code} updated to ${getStatusBadge(nextStatus).label}.`;
 
-      setStatus('success', successMsg);
-      onNotice?.({ type: 'success', text: successMsg });
+      const outcome = startingPlanFailed ? 'error' : 'success';
+      setStatus(outcome, successMsg);
+      onNotice?.({ type: outcome, text: successMsg });
       setSelectedApp(null);
       setStartingPlanId('none');
       setActivePreview(null);

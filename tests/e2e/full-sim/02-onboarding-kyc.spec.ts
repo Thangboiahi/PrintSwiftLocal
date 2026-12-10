@@ -419,8 +419,13 @@ test('02 · Onboarding, referrals & KYC', async ({ browser }) => {
         await review(sa, codes.ownerAllInOne, 'approve', `${RUN_TAG} approved with starting plan`, /All[- ]in[- ]One/i);
       const s = await appStatus('ownerAllInOne');
       if (!dbcheck(CH, 'owner.allinone approved', s?.status === 'approved', s?.status)) throw new Error(`status ${s?.status}`);
-      const subs = await rows<{ status: string; plan_id: string }>('user_subscriptions', 'status,plan_id', (q) => q.eq('user_id', userId('ownerAllInOne')).in('status', ['active', 'trialing']));
       const [plan] = await rows<{ id: string }>('subscription_plans', 'id', (q) => q.eq('slug', 'merchant_all_in_one_starter'));
+      // The panel assigns the plan with a second API call AFTER the review resolves (a few seconds later).
+      let subs: { status: string; plan_id: string }[] = [];
+      for (let i = 0; i < 30 && !subs.some((x) => x.plan_id === plan?.id); i++) {
+        if (i) await sa.page.waitForTimeout(1000);
+        subs = await rows<{ status: string; plan_id: string }>('user_subscriptions', 'status,plan_id', (q) => q.eq('user_id', userId('ownerAllInOne')).in('status', ['active', 'trialing']));
+      }
       if (!dbcheck(CH, 'starting plan subscription active', subs.some((x) => x.plan_id === plan?.id), JSON.stringify(subs))) throw new Error('starting plan not applied');
     }, { onFail: failShot(sa, 'approve-plan'), severityOnFail: 'P0' });
 

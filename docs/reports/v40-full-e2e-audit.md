@@ -14,10 +14,10 @@ Test accounts use the `*.e2e@sim.ddoodle.in` suffix and the `v40e2e` run tag.
 | Chapter | Scope | Status |
 |---|---|---|
 | 01 | Superadmin setup (hub manager, mediator, promo code) | ✅ Pass |
-| 02 | Partner onboarding, KYC, hub-manager + superadmin approvals, referrals | ✅ Pass (with findings) — v40q1: F-04/F-06 verified; starting-plan assignment still open |
+| 02 | Partner onboarding, KYC, hub-manager + superadmin approvals, referrals | ✅ Pass (with findings) — v40q2: starting-plan assignment verified |
 | 03 | Subscriptions, add-ons, promo codes, manual UPI, `/profile` ↔ `/workspace/owner` sync, slot-first Post Property pay-per | ✅ v40q1: all steps pass (C3-01/02/03 + new C3-05 fixed) |
-| 04 | Partner CRUD across verticals, media, subscription-loophole negatives, cropper, suggestions, moderation | ⚠️ v40q1: 27 steps pass · 11 fail · 1 skip — C4-01/02/03/04 + new P0 C4-12 fixed; remaining fails pre-existing (see v40q1 observations) |
-| 05 | Staff delegation, operational actions, staff scope/RLS negatives | ✅ v40q1: invite → accept → scope → suspend pass; stock step blocked by Ch4 products |
+| 04 | Partner CRUD across verticals, media, subscription-loophole negatives, cropper, suggestions, moderation | ✅ v40q2: 40 pass · 0 fail · 1 skip (bus / charter, no persona) |
+| 05 | Staff delegation, operational actions, staff scope/RLS negatives | ✅ v40q2: 12 pass · 0 fail (stock step now runs on the live Quick Stock UI) |
 | 06–12 | Later batches | Not started |
 
 ---
@@ -106,6 +106,54 @@ Notes:
 
 `90-teardown.spec.ts` PASS. It removed 21 e2e users, 36 `kyc-documents` + 11 `payment-proofs` + 10 `media` objects, and the tagged globals.
 Read-only MCP check: e2e `auth.users` 0, `profiles` 0, `v40e2e` listings 0, orphan applications 0, tagged promo codes / categories / hub localities 0, orphan Storage objects 0. The only remainder is the 11 pre-existing L-04 `media_assets` rows (2026-12-02 / 12-09), which predate this run.
+
+---
+
+## v40q2 — Batch B close-out (2026-12-10)
+
+Targeted re-runs (`STEP_ONLY`) of the starting-plan step and every step still red after v40q1, against local production builds, followed by `90-teardown`. No SQL change was needed.
+
+### Final Batch B scorecard
+
+| Chapter | Pass | Fail | Skip |
+|---|---|---|---|
+| 02 Onboarding & KYC | 35 | 0 | 0 |
+| 03 Subscriptions & billing | 35 | 0 | 0 |
+| 04 Partner CRUD & moderation | 40 | 0 | 1 |
+| 05 Staff delegation | 12 | 0 | 0 |
+
+How to read it:
+- Counts are user-facing steps, taking each step's latest meaningful result across the v40q1 full run and the v40q2 targeted re-runs. It is **not** one uninterrupted end-to-end run on the final commit.
+- Ch3 is carried from v40q1. One Ch3 prerequisite replayed in v40q2 (Hub Manager payment approval) logged FAIL because the harness read the intent before the approval landed; the database showed `succeeded` moments later. That harness check was not changed.
+- Two steps were **rewritten to match the live UI**, so they no longer test what their v40q1 titles said (see "Inventory Vault" below).
+
+### App bugs fixed
+
+| ID | Sev | Bug | Fix | Verified |
+|---|---|---|---|---|
+| Q2-01 | P1 | **Mark Sold / Rented never updated the property profile.** The portfolio panel wrote `sold` / `under_negotiation`, which `listing_real_estate_profiles.availability_status` rejects by CHECK, and the error was ignored. The listing archived while its profile still said `available`. | `OwnerListingsPortfolioPanel` maps to `sold_rented` / `under_offer` and surfaces the error. | Ch4: both Mark Sold steps end with `availability_status=sold_rented`. A read-only check found 0 existing rows needing a backfill. The `under_offer` mapping was not exercised. |
+| Q2-02 | P1 | A For Sale plot with a fractional area (1.5 Sangam = 40837.5 sq ft) failed the profile upsert on the INTEGER `area_sqft`, leaving the listing half-saved (privacy flags and polygon lost). | Round in `listingVerticalProfiles.ts` and `OwnerRealEstateManager.tsx`; the exact figure stays in `area_value`. | Ch4: polygon, flags, `area_sqft=40838`, `area_value=1.5`. |
+| Q2-03 | P2 | A failed starting-plan assignment was swallowed and the approval toast still read as success. | `PartnerApplicationsPanel` reports it as an error and says to assign from the Account Plan Strip. | Code review and build; the failure path was not forced. |
+
+### Not app bugs (harness fixes, test code only)
+
+- **Starting plan:** assignment had worked in all three earlier runs (`manual_subscription_assigned` audit rows). The spec read `user_subscriptions` about 2 s before the insert; it now polls.
+- Approval and sale-property checks now wait for the status, and read privacy / polygon from `listing_real_estate_profiles`.
+- Availability toggle is 1-tap by design. Mobile property cards must be expanded, under the Properties tab. Hub approval of properties uses a desktop viewport.
+- Pay-per price band: the live real-estate configs have no price bands ("Any price"), so accepting ₹99 crore was correct. The step sets a ceiling on the e2e pass, and the server then refuses.
+
+### Open (found, not fixed)
+
+- **Inventory Vault is unreachable (product decision).** `MarketplaceCatalogueManager` has not been rendered since `851c4ca`; `OwnerStaffWorkspace` keeps a dead import. The Vault (published / vault save-as) and the staff +/- stock stepper exist only there. The steps now use Quick Stock and its In Stock / Out of Stock toggle.
+- P2: a Shop Catalogue Starter subscriber sees the "Shop & Food Orders Desk Locked" card.
+- P2: the partner reject dialog and toast still say "Permanently Delete" / "removed", although v40q1 keeps the row.
+- P2: Pay-Per "Approve & Activate" has no confirmation step.
+- P2: `app/page.tsx` selects the nonexistent `subscription_plan_prices.billing_cycle` (400).
+- P2: property save is not atomic (listing and profile are written separately).
+
+### Teardown (v40q2)
+
+`90-teardown.spec.ts` PASS. Read-only MCP check afterwards: e2e `auth.users` / `profiles` 0, `v40e2e` listings 0, orphan listings / applications / subscriptions / payment intents 0, payment intents / pay-per orders / media rows / Storage objects created 2026-12-10: 0, tagged promo codes 0. The 11 pre-existing L-04 `media_assets` rows remain.
 
 ---
 

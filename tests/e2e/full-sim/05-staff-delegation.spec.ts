@@ -25,7 +25,7 @@ async function firstListing(key: PersonaKey) {
     q.eq('owner_id', await userId(key)).ilike('title', `%${RUN_TAG}%`).neq('listing_vertical', 'real_estate').order('created_at')
   );
   if (!r.length) throw new Error(`BLOCKED: ${key} has no ${RUN_TAG} listing (Ch4)`);
-  return r[0];
+  return r.find((x) => x.status === 'published') || r[0];
 }
 
 async function delegation(owner: PersonaKey, staff: PersonaKey) {
@@ -126,9 +126,9 @@ test('05 · Staff delegation & scope isolation', async ({ browser }) => {
     });
   }
 
-  await step(CH, 'staff.shop edits stock (+1) on the owner\'s tracked product from the staff desk', async () => {
+  await step(CH, 'staff.shop updates stock status on the owner\'s tracked product from the staff desk', async () => {
     const l = await firstListing('ownerShop');
-    const [p] = await rows<{ id: string; title: string; stock_quantity: number }>('marketplace_products', 'id,title,stock_quantity', (q) =>
+    const [p] = await rows<{ id: string; title: string; in_stock: boolean }>('marketplace_products', 'id,title,in_stock', (q) =>
       q.eq('listing_id', l.id).eq('track_inventory', true)
     );
     if (!p) throw new Error('BLOCKED: no tracked product (Ch4)');
@@ -137,15 +137,17 @@ test('05 · Staff delegation & scope isolation', async ({ browser }) => {
       await settle(a.page, 2500);
       await a.page.getByTestId('staff-quick-card-shop-kitchen').or(a.page.getByTestId('staff-quick-card-quick-stock')).first().click();
       await settle(a.page, 3000);
-      const inc = a.page.getByRole('button', { name: `Increase stock of ${p.title}` }).filter({ visible: true }).first();
-      await inc.waitFor({ timeout: 30_000 });
-      await inc.click();
+      await a.page.getByRole('button', { name: /^\s*Quick Stock/ }).or(a.page.getByRole('tab', { name: /^\s*Quick Stock/ })).filter({ visible: true }).first().click();
+      const row = a.page.getByRole('row').filter({ hasText: p.title });
+      await row.getByRole('button', { name: /^(In Stock|Out of Stock)$/ }).click();
+      const confirm = a.page.locator('[role="alertdialog"]').filter({ visible: true });
+      if (await confirm.waitFor({ timeout: 4000 }).then(() => true, () => false)) await confirmDialog(a.page);
       await settle(a.page, 2500);
       await shot(a.page, '05_staff_shop_stock');
     });
-    const [after] = await rows<{ stock_quantity: number }>('marketplace_products', 'stock_quantity', (q) => q.eq('id', p.id));
-    dbcheck(CH, 'stock incremented by staff', after?.stock_quantity === p.stock_quantity + 1, `${p.stock_quantity} → ${after?.stock_quantity}`);
-    if (after?.stock_quantity !== p.stock_quantity + 1) throw new Error(`${p.stock_quantity} → ${after?.stock_quantity}`);
+    const [after] = await rows<{ in_stock: boolean }>('marketplace_products', 'in_stock', (q) => q.eq('id', p.id));
+    dbcheck(CH, 'stock status toggled by staff', after?.in_stock === !p.in_stock, `${p.in_stock} → ${after?.in_stock}`);
+    if (after?.in_stock !== !p.in_stock) throw new Error(`in_stock ${p.in_stock} → ${after?.in_stock}`);
   });
 
   await step(CH, 'staff.print opens the delegated Print Queue', async () => {
