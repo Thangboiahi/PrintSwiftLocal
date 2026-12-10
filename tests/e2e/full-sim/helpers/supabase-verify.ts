@@ -6,12 +6,13 @@
  *  - teardown.
  * Feature behaviour itself is always driven through the UI.
  *
- * (The Supabase MCP connectors available in the agent session cannot see this
- * project, so the project's own service key from .env.local is used, exactly as
- * scripts/run-v39-full-human-sim.mjs does.)
+ * The in-process harness uses the project's own service key from .env.local
+ * (as scripts/run-v39-full-human-sim.mjs does). The agent session cross-checks
+ * pre-flight / post-chapter / teardown state independently via the Supabase MCP
+ * (project ref lkbuhtotufjxakmplbuy, labelled "CardGen" in the org listing).
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { ANON_KEY, E2E_SUFFIX, HUB_SLUG, SERVICE_KEY, SIM_PASSWORD, SUPABASE_URL } from './env';
+import { ANON_KEY, E2E_SUFFIX, HUB_SLUG, RUN_TAG, SERVICE_KEY, SIM_PASSWORD, SUPABASE_URL } from './env';
 import { ledger } from './ledger';
 import { PERSONAS, emailOf } from './personas';
 
@@ -178,10 +179,12 @@ const OWNER_COLUMNS: [string, string][] = [
   ['drivers', 'profile_id'],
   ['hub_managers', 'profile_id'],
   ['notifications', 'user_id'],
+  ['notifications', 'recipient_id'],
   ['activity_logs', 'user_id'],
   ['app_analytics_events', 'user_id'],
   ['media_assets', 'uploaded_by'],
   ['listings', 'owner_id'],
+  ['categories', 'suggested_by'],
 ];
 /** Reviewer/actor columns: e2e users may have reviewed rows; null them instead of deleting. */
 const REVIEWER_COLUMNS: [string, string][] = [
@@ -204,7 +207,38 @@ const REVIEWER_COLUMNS: [string, string][] = [
   ['escalated_disputes', 'assigned_hub_manager_id'],
   ['hub_managers', 'assigned_by'],
   ['listing_civic_profiles', 'last_verified_by'],
+  ['categories', 'hub_triaged_by'],
 ];
+
+/**
+ * Global rows the run creates through the UI that are not keyed to an e2e user
+ * (promo codes, promoted L3 categories, approved localities). Matched by the run
+ * tag / E2E prefix only, so real data is never touched.
+ */
+const TAGGED_GLOBALS: [string, (q: any) => any][] = [
+  ['promo_codes', (q) => q.ilike('code', 'E2E%')],
+  ['category_suggestions', (q) => q.ilike('suggested_name', `%${RUN_TAG}%`)],
+  ['locality_suggestions', (q) => q.ilike('suggested_name', `%${RUN_TAG}%`)],
+  ['categories', (q) => q.ilike('display_name', `%${RUN_TAG}%`)],
+  ['hub_localities', (q) => q.ilike('display_name', `%${RUN_TAG}%`)],
+];
+
+export async function teardownTaggedGlobals(log: (l: string) => void) {
+  for (const [t, f] of TAGGED_GLOBALS) {
+    const { data, error } = await f(sb.from(t).delete()).select('id');
+    if (error && !/does not exist|schema cache/i.test(error.message)) log(`${t} tagged: FAILED ${error.message.slice(0, 160)}`);
+    else if ((data || []).length) log(`${t} tagged: deleted ${(data || []).length}`);
+  }
+}
+
+export async function countTaggedGlobals() {
+  const out: string[] = [];
+  for (const [t, f] of TAGGED_GLOBALS) {
+    const { count: n, error } = await f(sb.from(t).select('*', { count: 'exact', head: true }));
+    if (!error && n) out.push(`${t} tagged: ${n}`);
+  }
+  return out;
+}
 
 const STORAGE_BUCKETS = ['print-documents', 'kyc-documents', 'delivery-pods', 'avatars', 'payment-proofs', 'media'];
 
@@ -232,20 +266,26 @@ export async function e2eStorageObjects(ids: string[]) {
     }
   }
   if (ids.length) {
-    const { data } = await sb.from('media_assets').select('bucket, storage_path, bucket_id, path').in('uploaded_by', ids);
+    // media_assets has bucket_id + storage_path only. Selecting the nonexistent
+    // bucket/path columns made this query fail silently and skip every tracked blob.
+    const { data, error } = await sb.from('media_assets').select('bucket_id, storage_path').in('uploaded_by', ids);
+    if (error) throw new Error(`media_assets blob lookup failed: ${error.message}`);
     for (const m of (data || []) as Record<string, string>[]) {
-      const bucket = m.bucket || m.bucket_id;
-      const p = m.storage_path || m.path;
-      if (bucket && p) found.push({ bucket, path: p });
+      if (m.bucket_id && m.storage_path) found.push({ bucket: m.bucket_id, path: m.storage_path });
     }
   }
   const key = (o: { bucket: string; path: string }) => `${o.bucket}:${o.path}`;
   return [...new Map(found.map((o) => [key(o), o])).values()];
 }
 
-export async function teardownE2e(log: (l: string) => void, extraListingIds: string[] = []) {
+/**
+ * `knownIds` = ids of e2e personas from earlier runs (state.json). They are
+ * included so a teardown that was interrupted after deleting auth users still
+ * clears the rows and profiles those users left behind.
+ */
+export async function teardownE2e(log: (l: string) => void, extraListingIds: string[] = [], knownIds: string[] = []) {
   const users = await listE2eUsers();
-  const ids = users.map((u) => u.id);
+  const ids = [...new Set([...users.map((u) => u.id), ...knownIds])];
   log(`e2e users found: ${users.length}`);
   if (!ids.length && !extraListingIds.length) return { users: 0, remaining: [] as string[] };
 
@@ -286,6 +326,10 @@ export async function teardownE2e(log: (l: string) => void, extraListingIds: str
     if (error) remaining.push(`${u.email}: ${error.message}`);
   }
   log(`auth users deleted: ${users.length - remaining.length}/${users.length}`);
+  // public.profiles has no FK to auth.users, so deleting the auth user leaves the
+  // profile behind (finding B-00). Remove it explicitly.
+  const { data: profs, error: pErr } = await sb.from('profiles').delete().in('id', ids).select('id');
+  log(`profiles deleted: ${pErr ? `FAILED ${pErr.message}` : (profs || []).length}`);
   return { users: users.length, remaining };
 }
 

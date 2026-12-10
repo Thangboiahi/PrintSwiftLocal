@@ -12,6 +12,9 @@ test('explore', async ({ browser }) => {
   const a = await newActor(browser, 'XX', as, { viewport: (process.env.VP as 'mobile') || 'desktop', storageKey: as === 'guest' ? undefined : as });
   if (as === 'superadmin') await loginSuperadmin(a);
   else if (as !== 'guest') await loginViaUi(a, emailOf(as as PersonaKey));
+  a.page.on('console', (m) => { if (process.env.CONSOLE) console.log('CONSOLE', m.type(), m.text().slice(0, 200)); });
+  a.page.on('request', (r) => { if (process.env.NET && r.url().includes(process.env.NET)) console.log('REQ', r.method(), r.url().slice(0, 160)); });
+  a.page.on('response', (r) => { if (process.env.NET && r.url().includes(process.env.NET)) console.log('RES', r.status(), r.url().slice(0, 160)); });
   await a.page.goto(process.env.ROUTE || '/', { waitUntil: 'load' });
   await settle(a.page, 2500);
   for (const c of (process.env.CLICKS || '').split(',').filter(Boolean)) {
@@ -19,6 +22,7 @@ test('explore', async ({ browser }) => {
     await loc.click({ timeout: 15000 }).catch((e) => console.log('CLICK FAIL', c, String(e).slice(0, 120)));
     await settle(a.page, 1500);
   }
+  if (process.env.WAIT) await a.page.waitForTimeout(Number(process.env.WAIT));
   const dump = await a.page.evaluate(() => {
     const vis = (el: Element) => {
       const r = el.getBoundingClientRect();

@@ -41,6 +41,8 @@ export async function step(
   fn: () => Promise<string | void>,
   opts: { severityOnFail?: Severity; onFail?: (e: unknown) => Promise<string | undefined> } = {}
 ): Promise<boolean> {
+  // Targeted rerun: STEP_ONLY="regex" runs only matching step titles (others are skipped silently).
+  if (process.env.STEP_ONLY && !new RegExp(process.env.STEP_ONLY, 'i').test(title)) return false;
   try {
     const d = await fn();
     flow(chapter, title, 'PASS', d || undefined);

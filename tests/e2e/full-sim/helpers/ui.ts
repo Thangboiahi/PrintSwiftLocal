@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
+import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
 import { ANON_KEY, BASE_URL, OUT_DIR, SHOT_DIR, SIM_PASSWORD, SUPABASE_URL, SUPERADMIN_EMAIL, VIEWPORTS, type ViewportName } from './env';
 import { attachGuard, measurePage } from './console-network-guard';
@@ -9,6 +9,25 @@ import { sb } from './supabase-verify';
 
 const STORAGE_DIR = path.join(OUT_DIR, 'auth');
 fs.mkdirSync(STORAGE_DIR, { recursive: true });
+
+/**
+ * Headless Chromium on Windows occasionally dies mid-chapter ("Target crashed"),
+ * which used to fail every later step. Recover by relaunching a private browser
+ * and using it for this and all later actors.
+ */
+let spareBrowser: Browser | null = null;
+async function contextFor(browser: Browser, options: BrowserContextOptions): Promise<BrowserContext> {
+  const b = spareBrowser && spareBrowser.isConnected() ? spareBrowser : browser;
+  try {
+    return await b.newContext(options);
+  } catch (e) {
+    if (!/crashed|closed|disconnected/i.test(String((e as Error)?.message || e))) throw e;
+    ledger({ kind: 'note', chapter: 'XX', title: 'browser crashed; relaunching a fresh Chromium', detail: String((e as Error)?.message || e).slice(0, 120) });
+    await spareBrowser?.close().catch(() => {});
+    spareBrowser = await chromium.launch({ headless: process.env.HEADLESS !== 'false' });
+    return spareBrowser.newContext(options);
+  }
+}
 
 export interface Actor {
   context: BrowserContext;
@@ -28,7 +47,7 @@ export async function newActor(
   const viewport = VIEWPORTS[vpName];
   const mobile = viewport.width < 768;
   const storagePath = opts.storageKey ? path.join(STORAGE_DIR, `${opts.storageKey}.json`) : undefined;
-  const context = await browser.newContext({
+  const context = await contextFor(browser, {
     baseURL: BASE_URL,
     viewport,
     isMobile: mobile,
@@ -100,8 +119,17 @@ export async function loginViaUi(a: Actor, email: string, password = SIM_PASSWOR
  * dedicated test superadmin cannot exist. Redeem a single-use magic link
  * server-side and set the @supabase/ssr cookie (same as the v39 harness).
  */
+async function superadminEmail(): Promise<string> {
+  if (SUPERADMIN_EMAIL) return SUPERADMIN_EMAIL;
+  const { data, error } = await sb.from('profiles').select('id').eq('role', 'super_admin');
+  if (error || !data || data.length !== 1) throw new Error(`expected exactly one DB super_admin, got ${data?.length ?? 0} ${error?.message || ''}`);
+  const { data: u, error: uErr } = await sb.auth.admin.getUserById(data[0].id as string);
+  if (uErr || !u.user?.email) throw new Error(`super_admin auth lookup failed: ${uErr?.message || 'no email'}`);
+  return u.user.email;
+}
+
 export async function loginSuperadmin(a: Actor) {
-  const { data, error } = await sb.auth.admin.generateLink({ type: 'magiclink', email: SUPERADMIN_EMAIL });
+  const { data, error } = await sb.auth.admin.generateLink({ type: 'magiclink', email: await superadminEmail() });
   if (error || !data?.properties?.hashed_token) throw new Error(`superadmin magic link failed: ${error?.message || 'no token'}`);
   const anon = createClient(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: v, error: vErr } = await anon.auth.verifyOtp({ type: 'magiclink', token_hash: data.properties.hashed_token });

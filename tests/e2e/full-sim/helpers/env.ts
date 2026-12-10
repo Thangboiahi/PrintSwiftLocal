@@ -48,8 +48,10 @@ export type ViewportName = keyof typeof VIEWPORTS;
 
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
-if (!SUPABASE_URL || !SERVICE_KEY || !ANON_KEY || !SIM_PASSWORD || !SUPERADMIN_EMAIL) {
+// SUPERADMIN_EMAIL is optional: when unset, loginSuperadmin() resolves the single
+// DB super_admin (profiles.role = 'super_admin'), mirroring isVerifiedSuperAdmin().
+if (!SUPABASE_URL || !SERVICE_KEY || !ANON_KEY || !SIM_PASSWORD) {
   throw new Error(
-    'NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, SIM_PASSWORD and SUPER_ADMIN_EMAILS (or SUPERADMIN_EMAIL) are required (.env.local).'
+    'NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY and SIM_PASSWORD are required (.env.local).'
   );
 }
