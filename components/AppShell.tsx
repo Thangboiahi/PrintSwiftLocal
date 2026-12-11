@@ -34,6 +34,7 @@ import { GlobalAnnouncementBar } from '@/components/ui/GlobalAnnouncementBar';
 import { ShareProvider } from '@/components/ui/ShareSheetModal';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { ToastProvider } from '@/components/ui/ToastProvider';
+import { PwaInstallProvider } from '@/lib/pwa/use-pwa-install';
 import { GlobalOverlayScrollGuard } from '@/components/shared/GlobalOverlayScrollGuard';
 import {
   autoApplyPendingReferralCode,
@@ -1009,6 +1010,7 @@ export default function AppShell({
     <AppShellMountedContext.Provider value={true}>
       <GlobalErrorBoundary>
         <AppProvider>
+          <PwaInstallProvider>
           <ShareProvider>
             {/* v26a: global auto-dismissing form feedback toasts */}
             <ToastProvider />
@@ -1039,6 +1041,7 @@ export default function AppShell({
             </MapsAvailabilityProvider>
             <AssistantWidget />
           </ShareProvider>
+          </PwaInstallProvider>
         </AppProvider>
       </GlobalErrorBoundary>
     </AppShellMountedContext.Provider>

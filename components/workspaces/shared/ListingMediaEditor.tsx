@@ -1168,7 +1168,7 @@ export function ListingMediaEditor({
                       onChange={(e) => updatePanoramaLabel(idx, e.target.value)}
                       placeholder="e.g., Main Counter, Living Room, Front Lawn, Turf Pitch"
                       data-testid={`pano-360-label-input-${idx}`}
-                      className="w-full h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full h-11 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                     <div className="flex flex-wrap gap-1">
                       {PANO_VIEW_PRESETS.slice(0, 5).map((preset) => (

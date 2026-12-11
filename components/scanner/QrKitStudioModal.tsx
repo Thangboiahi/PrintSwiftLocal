@@ -6,7 +6,8 @@
  *  - "Free Basic" storefront QR: every owner, every plan. One high-error-correction
  *    QR with the DD oodle mark in the middle, linking to /q/l/<listing>.
  *  - "Branded Kit": vertical templates (table tents, review cards, print drop,
- *    check-in standee, signboard), gated by the `counter_qr_posters` entitlement.
+ *    check-in standee, signboard, WhatsApp Status slot poster), gated by the
+ *    `counter_qr_posters` entitlement.
  *
  * Load via next/dynamic: it pulls in the `qrcode` encoder.
  */
@@ -36,7 +37,7 @@ export interface QrKitStudioModalProps {
   onUpgrade?: () => void;
 }
 
-type TemplateKey = 'storefront' | 'table_tent' | 'review_card' | 'print_drop' | 'checkin_standee' | 'signboard';
+type TemplateKey = 'storefront' | 'table_tent' | 'review_card' | 'print_drop' | 'checkin_standee' | 'signboard' | 'status_slots';
 
 interface TemplateDef {
   key: TemplateKey;
@@ -53,12 +54,14 @@ const TEMPLATES: Record<TemplateKey, TemplateDef> = {
   print_drop: { key: 'print_drop', label: 'Print drop', headline: 'Scan to send your print', sub: 'Upload files · pay · collect at the counter', accent: '#0369A1' },
   checkin_standee: { key: 'checkin_standee', label: 'Check-in standee', headline: 'Booked with us?', sub: 'Show your DD oodle pass QR at the desk', accent: '#047857' },
   signboard: { key: 'signboard', label: 'Site signboard', headline: 'For sale / rent — scan for details', sub: 'Photos, map & book a site visit', accent: '#9A3412' },
+  status_slots: { key: 'status_slots', label: 'WhatsApp Status · open slots', headline: 'Open slots', sub: 'Scan or tap the link to book', accent: '#047857' },
 };
 
 function templatesFor(vertical: string | null | undefined): TemplateKey[] {
   const v = String(vertical || '').toLowerCase();
   if (v.includes('restaurant') || v.includes('food')) return ['table_tent', 'storefront', 'review_card'];
   if (v.includes('print')) return ['print_drop', 'storefront', 'review_card'];
+  if (v.includes('booking') && !v.includes('hotel')) return ['checkin_standee', 'status_slots', 'storefront', 'review_card'];
   if (v.includes('booking') || v.includes('hotel') || v.includes('venue') || v.includes('event')) return ['checkin_standee', 'storefront', 'review_card'];
   if (v.includes('real_estate') || v.includes('property')) return ['signboard', 'storefront'];
   return ['storefront', 'review_card'];
@@ -120,6 +123,95 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, 
     ctx.font = `${weight} ${px}px system-ui, -apple-system, Segoe UI, sans-serif`;
     px -= 2;
   } while (ctx.measureText(text).width > maxWidth && px > 14);
+}
+
+interface StatusSlots {
+  dayLabel: string;
+  rows: { label: string; rateInr: number; isPeak: boolean }[];
+  more: number;
+}
+
+/** The next day (today or the 6 after) that still has open hourly slots, from the public availability API. */
+async function loadStatusSlots(listingId: string): Promise<StatusSlots | null> {
+  const istNow = Date.now() + 330 * 60 * 1000;
+  for (let offset = 0; offset < 7; offset++) {
+    const day = new Date(istNow + offset * 86_400_000);
+    const ymd = day.toISOString().slice(0, 10);
+    try {
+      const res = await fetch(`/api/bookings/availability?listingId=${encodeURIComponent(listingId)}&date=${ymd}`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        slots?: { label: string; rateInr: number; isPeak: boolean; isAvailable: boolean }[];
+        resources?: { slots?: { label: string; rateInr: number; isPeak: boolean; isAvailable: boolean }[] }[];
+      };
+      const all = data.slots?.length ? data.slots : (data.resources ?? []).flatMap((r) => r.slots ?? []);
+      const open = all.filter((slot, i) => slot.isAvailable && all.findIndex((o) => o.label === slot.label && o.isAvailable) === i);
+      if (!open.length) continue;
+      const date = day.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
+      return {
+        dayLabel: offset === 0 ? `Today · ${date}` : date,
+        rows: open.slice(0, 7),
+        more: Math.max(0, open.length - 7),
+      };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** 9:16 poster sized for WhatsApp / Instagram Status. */
+async function renderStatusPoster(template: TemplateDef, listingTitle: string, url: string, slots: StatusSlots | null): Promise<string> {
+  const W = 1080;
+  const H = 1920;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+  ctx.fillStyle = template.accent;
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  fitText(ctx, listingTitle, W - 140, 64);
+  ctx.fillText(listingTitle, W / 2, 150);
+  ctx.font = '900 96px system-ui, sans-serif';
+  ctx.fillText(slots ? template.headline : 'Book your slot', W / 2, 290);
+  ctx.font = '600 40px system-ui, sans-serif';
+  ctx.globalAlpha = 0.9;
+  ctx.fillText(slots ? slots.dayLabel : 'Live availability on DD oodle', W / 2, 355);
+  ctx.globalAlpha = 1;
+
+  let y = 400;
+  for (const row of slots?.rows ?? []) {
+    ctx.fillStyle = '#ffffff';
+    roundRect(ctx, 80, y, W - 160, 94, 24);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.textAlign = 'left';
+    ctx.font = '800 38px system-ui, sans-serif';
+    ctx.fillText(row.label, 120, y + 61);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = row.isPeak ? '#B45309' : template.accent;
+    ctx.fillText(`${row.isPeak ? 'Peak · ' : ''}₹${Math.round(row.rateInr)}`, W - 120, y + 61);
+    y += 108;
+  }
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  if (slots?.more) {
+    ctx.font = '700 32px system-ui, sans-serif';
+    ctx.fillText(`+ ${slots.more} more open`, W / 2, y + 30);
+  }
+
+  roundRect(ctx, 290, 1230, 500, 500, 36);
+  ctx.fill();
+  await drawQr(ctx, url, 310, 1250, 460);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 36px system-ui, sans-serif';
+  ctx.fillText(template.sub, W / 2, 1795);
+  ctx.font = '500 24px ui-monospace, Menlo, monospace';
+  ctx.fillText(url.replace(/^https?:\/\//, ''), W / 2, 1845);
+  return canvas.toDataURL('image/png');
 }
 
 /** Renders one poster to a PNG data URL. */
@@ -226,13 +318,16 @@ export function QrKitStudioModal({ open, onClose, listing, brandedUnlocked, enti
     const basic = tab === 'basic' || !brandedUnlocked;
     const template = TEMPLATES[basic ? 'storefront' : templateKey];
     const url = basic ? basicUrl : buildScanUrl(intentFor(template.key, listing.id, 1), origin);
-    const png = await renderPoster({
-      template,
-      listingTitle: listing.title,
-      url,
-      basic,
-      caption: !basic && template.key === 'table_tent' ? 'Table 1' : undefined,
-    });
+    const png =
+      template.key === 'status_slots'
+        ? await renderStatusPoster(template, listing.title, url, await loadStatusSlots(listing.id))
+        : await renderPoster({
+            template,
+            listingTitle: listing.title,
+            url,
+            basic,
+            caption: !basic && template.key === 'table_tent' ? 'Table 1' : undefined,
+          });
     setPreview(png);
   }, [listing, tab, brandedUnlocked, templateKey, basicUrl, origin]);
 
@@ -336,7 +431,10 @@ export function QrKitStudioModal({ open, onClose, listing, brandedUnlocked, enti
                       <button
                         key={k}
                         type="button"
-                        onClick={() => setTemplateKey(k)}
+                        onClick={() => {
+                          if (k !== templateKey) setPreview('');
+                          setTemplateKey(k);
+                        }}
                         aria-pressed={templateKey === k}
                         data-testid={`qr-kit-template-${k}`}
                         className={`min-h-[44px] rounded-xl border px-3 text-xs font-bold cursor-pointer ${

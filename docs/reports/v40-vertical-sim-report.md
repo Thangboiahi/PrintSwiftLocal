@@ -74,3 +74,80 @@ Run on 2026-12-11 with `SIM1_ADMIN_CHECK=true` (super-admin session minted serve
 `teardownE2e` + `verifyTeardown` remove all `*.sim1.e2e@` users, every row keyed to them (bookings, OTPs, blocks, vehicles, delegations, invites, intents, subscriptions, reviews, saves, notifications, media) and their Storage objects. `audit_logs` rows remain by contract (immutable, append-only).
 
 **Result (2026-12-11):** `PASS teardown — 0 leftovers · 19 ops`. A follow-up SQL check found 0 `*.sim1.e2e@` users, 0 rows for listing `f81fe6d2-…` or its vehicles, and 0 Storage objects owned by sim users. The run's state file was removed.
+
+---
+
+# v40-SIM2 — Turfs, Hotels, Halls & Table Reservations: Real-UI Simulation Report
+
+**Date:** 2026-12-11 · **Spec:** `tests/e2e/full-sim/15-venues-hotels-tables-lifecycle.spec.ts` · **Migration:** `supabase/migrations/20270101_v40sim2_bookings_batch_and_notifs.sql`
+**Server:** production build on `127.0.0.1:3000` · **Personas:** 8 `*.sim2.e2e@sim.ddoodle.in` accounts plus the seeded Lamka hub manager.
+
+User actions ran through the real web UI. The service key was used for assertions (including reading the check-in code the customer sees on their own phone) and teardown.
+
+## 1. Result
+
+**From-scratch run: 12/13 passed** (38.5 min). **The "100% pass, 0 page errors" target was not met.**
+
+- SIM2-13 failed on 3 page errors: React #418 on `/workspace/owner` and on a listing page, the latter followed by `null.parentNode`. See §4.
+- The same sweep logged 0 horizontal overflow, 0 console errors and 0 native dialogs at 390×844 and 1440×900, light and dark.
+- #418 also appeared during SIM2-03 (`/workspace/hub`) and SIM2-08 (listing page).
+- One 500 on a hub manager `notifications` read during SIM2-07.
+- Teardown: 0 leftovers (also checked by SQL: users, profiles, listings, applications, bookings, reservations, notifications, resources, orphaned blobs).
+
+The machine's route to the Supabase host dropped several times during development (TCP timeouts to its Cloudflare addresses while other hosts answered). An earlier from-scratch attempt failed at signup when one request was reported as "already exists" after creating the account; the spec now records that as a WARN.
+
+## 2. Lifecycle covered
+
+| Step | What the UI did | Test |
+| --- | --- | --- |
+| Onboarding | 8 signups, 4 partner KYC, hub approval at 390 | SIM2-01 |
+| Plans | `/pricing` plan per partner via 2-step UPI, hub approves | SIM2-02 |
+| Storefronts | Photos + 360°, submit, hub publishes at 390, owner bells | SIM2-03 |
+| Resources | Turf peak pricing, weekly off-day, blackout, walk-in; 2 room tiers; hall full/half day; table reservations | SIM2-04 |
+| Staff | Join Staff QR with `booking_checkin` | SIM2-05 |
+| Discovery | QR Kit incl. WhatsApp Status slot poster, header scanner, `/q/l`, 360°, `/bookings`, `/explore` | SIM2-06 |
+| Bookings | Turf 5–7 PM with `LAMKA10`, slots locked for a second customer; 2-night stay; hall full day; table for 4 | SIM2-07, 08 |
+| Bells & passes | Owner, staff and customer deep links; `/activity` status, balance and pass QR | SIM2-09 |
+| Check-in | Valid · Paid then Already checked in; stranger 403; hotel balance collect; hall manual code; table seated | SIM2-10 |
+| After visit | Verified Customer 5★ review, bookmark, share | SIM2-11 |
+| PWA | Sidebar button and Explore banner call the same `prompt()`; manifest | SIM2-12 |
+| Responsive | 390 and 1440, light and dark | SIM2-13 |
+
+## 3. Changes and fixes
+
+**Pre-wave**
+
+- One root-level PWA install provider (`lib/pwa/use-pwa-install.tsx`) with Android and iOS fallback instructions; maskable 192 icon in the manifest.
+- `get_active_booking_entitlements_batch` replaces the per-listing fan-out on `/bookings`.
+- Owner vehicle alerts link to `/workspace/owner?tab=vehicles`; `booking_checkin` staff are alerted.
+- Zero-rate fixed-route buses read "Fixed Route Fare".
+
+**Added for this wave**
+
+- Weekly off-days and blackout dates (server enforced), table reservation notifications and QR seating, `balance_due` step on venue/stay check-in, venue and table pass QRs, seating preference chips, WhatsApp Status slot poster.
+
+**Bugs found and fixed live**
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| W-01 | KYC storefronts have `root_key='general'`, so paying owners saw "Free Directory Mode" (no 360°) | Plan scope also matches `listing_vertical` |
+| W-02 | Hub moderation labelled paid owners "Default Free Tier" (RLS) | `get_hub_owner_plan_labels`, scoped to the manager's hub |
+| W-03 | Hub mobile sticky nav covered sub-tabs | `overflow-x-clip`; redundant active pill removed |
+| W-04 | Date-time picker ran off a 390px screen; "Done" unreachable | Height clamped and scrollable; narrower time steppers |
+| W-05 | Turfs and homestays badged "Businesses & Shops" | Badge prefers category / subcategory |
+| W-06 | Homepage pricing query selected nonexistent `billing_cycle` | Column removed |
+| W-07 | Owner listing fetch selected nonexistent `boundary_geojson` and `thumbnail_url`, always falling back to a trimmed query | Columns removed |
+| W-08 | Table reservation modal drew a box around its title | Dialog role moved to the backdrop |
+| W-09 | Sub-44px controls on booking, table, desk and hub screens | 44px targets |
+| W-10 | Teardown left listings behind when a walk-in block (no customer) existed | Helper deletes those blocks first |
+
+## 4. Known issues (not changed)
+
+- **React #418** is the intermittent Next.js 15.5.29 streaming/hydration race already recorded under v38g in `docs/CHANGELOG.md`. A dev-server probe of the listing and owner pages showed no mismatch.
+- **The migration file was not replayed end to end.** The replay was declined. Its sections were applied separately; a read-only check shows all 10 function bodies, 4 triggers and 2 new columns match the file (one trigger line in the file was corrected to match live).
+- Provisioning auto-creates "Main Turf / Hall" and "Standard Room" beside the owner's own spaces.
+- Publishing does not enable online booking; the owner must also switch on "Enable Online Bookings".
+- The booking sheet stays on its skeleton if Supabase is unreachable.
+- "Listing Approved: …" notifications have no link.
+- Venue review forms show the shop "Bill / receipt code" field, which rejects booking codes.
+- Some controls remain under 44px: media step of the listing editor (20×20), hub listings view toggle, header logo link.

@@ -211,7 +211,7 @@ export function HubManagerNavShell({
   };
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden text-[var(--ps-text)]">
+    <div className="w-full max-w-full overflow-x-clip text-[var(--ps-text)]">
       {/* MOBILE / TABLET (< lg): Single Compact Sticky Top Strip with Active Hub Pill + Unified Breadcrumb Selector */}
       <div
         data-testid="hub-manager-mobile-top-strip"
@@ -276,35 +276,26 @@ export function HubManagerNavShell({
         </div>
 
         {/* v40-U1: urgent-count pills — one tap to the queues that need attention */}
-        {urgentItems.length > 0 && (
+        {urgentItems.some((item) => item.id !== activeId) && (
           <div
             role="group"
             aria-label="Needs attention"
             data-testid="hub-manager-mobile-urgent-pills"
             className="-mx-0.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-x-contain px-0.5"
           >
-            {urgentItems.map((item) => {
-              const isActive = item.id === activeId;
+            {/* The open queue is already named (with its count) in the selector above. */}
+            {urgentItems.filter((item) => item.id !== activeId).map((item) => {
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleSelectItem(item.id)}
-                  aria-pressed={isActive}
                   data-testid={`hub-manager-urgent-pill-${item.id}`}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[11px] font-bold transition-colors cursor-pointer ${
-                    isActive
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
-                  }`}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-bold text-[var(--ps-text)] transition-colors cursor-pointer"
                 >
                   <span className="max-w-[9.5rem] truncate">{item.label}</span>
                   <span
-                    className={`inline-flex min-w-[1.25rem] h-5 items-center justify-center rounded-full px-1.5 text-[10px] tabular-nums ${
-                      isActive
-                        ? 'bg-[var(--ps-accent-fg)]/20 text-[var(--ps-accent-fg)]'
-                        : 'bg-rose-500 text-white'
-                    }`}
+                    className="inline-flex min-w-[1.25rem] h-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] tabular-nums text-white"
                   >
                     {item.count > 99 ? '99+' : item.count}
                   </span>

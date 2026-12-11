@@ -223,6 +223,8 @@ export function normalizeBookingResourceRow(
     ),
     addons,
     photos,
+    weekly_off_days: Array.isArray(row.weekly_off_days) ? row.weekly_off_days.map(Number) : [],
+    blackout_dates: Array.isArray(row.blackout_dates) ? row.blackout_dates.map((d) => String(d).slice(0, 10)) : [],
     is_active: row.is_active !== false,
     sort_order: Number(row.sort_order ?? 0),
     created_at: row.created_at ? String(row.created_at) : undefined,

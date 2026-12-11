@@ -304,6 +304,15 @@ export async function teardownE2e(log: (l: string) => void, extraListingIds: str
     const { error } = await sb.from(t).update({ [c]: null }).in(c, ids);
     if (error && !/does not exist|schema cache|null value/i.test(error.message)) log(`${t}.${c} null-out: ${error.message}`);
   }
+  // Owner walk-in blocks have no customer_id, and resource_bookings RESTRICTs listing deletes.
+  if (ids.length) {
+    const { data: owned } = await sb.from('listings').select('id').in('owner_id', ids);
+    const ownedIds = (owned || []).map((l) => l.id as string);
+    if (ownedIds.length) {
+      const { error } = await sb.from('resource_bookings').delete().in('listing_id', ownedIds).is('customer_id', null);
+      if (error) log('walk-in blocks: FAILED ' + error.message);
+    }
+  }
   if (extraListingIds.length) {
     const { error } = await sb.from('listings').delete().in('id', extraListingIds);
     log(`tracked listings: ${error ? `FAILED ${error.message}` : 'deleted'}`);

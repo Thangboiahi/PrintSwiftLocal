@@ -6,6 +6,7 @@ import {
   computeBookingPrice,
   isPeakStartTimestamp,
 } from '@/lib/bookings/pricing-engine';
+import { overlapsClosedDay } from '@/lib/bookings/closed-days';
 import {
   assertBookingModuleEnabledForHub,
   BookingApiError,
@@ -44,6 +45,7 @@ interface ComputedSlotAvailability {
   rateInr: number;
   isPeak: boolean;
   isPast: boolean;
+  isClosed: boolean;
   isAvailable: boolean;
 }
 
@@ -504,8 +506,9 @@ export async function GET(req: NextRequest) {
               ? resource.peak_rate_inr
               : resource.base_rate_inr;
           const isPast = slotStartMs <= nowMs;
+          const isClosed = overlapsClosedDay(resource, slotStartMs, slotEndMs);
           const isAvailable =
-            isAcceptingOnline && !isPast && remainingUnits > 0;
+            isAcceptingOnline && !isPast && !isClosed && remainingUnits > 0;
 
           slots.push({
             startAt: slotStartIso,
@@ -517,6 +520,7 @@ export async function GET(req: NextRequest) {
             rateInr,
             isPeak,
             isPast,
+            isClosed,
             isAvailable,
           });
         }
@@ -561,8 +565,9 @@ export async function GET(req: NextRequest) {
         paymentRail: 'direct_counter',
       });
 
+      const isClosed = overlapsClosedDay(resource, winStartMs, winEndMs, resource.booking_unit === 'nightly');
       const isAvailable =
-        isAcceptingOnline && remainingUnits > 0 && winEndMs > nowMs;
+        isAcceptingOnline && !isClosed && remainingUnits > 0 && winEndMs > nowMs;
 
       return {
         resourceId: resource.id,
@@ -574,6 +579,7 @@ export async function GET(req: NextRequest) {
         totalUnits: resource.total_units,
         bookedUnits,
         remainingUnits,
+        isClosed,
         isAvailable,
         baseRateInr: resource.base_rate_inr,
         advancePercent: resource.advance_percent,

@@ -1390,7 +1390,7 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
           const { data: priceRows } = await serverSupabase
             .from('subscription_plan_prices')
             .select(
-              'id, plan_id, billing_cycle, duration_label, duration_days, price_inr, is_default, is_active, sort_order'
+              'id, plan_id, duration_label, duration_days, price_inr, is_default, is_active, sort_order'
             )
             .in('plan_id', planIds)
             .eq('is_active', true)

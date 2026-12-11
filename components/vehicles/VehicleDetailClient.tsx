@@ -1495,38 +1495,57 @@ export function VehicleDetailClient({
                 <span>Transparent Tariffs & Fixed Routes</span>
               </h2>
 
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5">
-                  <span className="text-[10px] text-[var(--ps-text-muted)] block">
-                    Hourly Rate
-                  </span>
+              {!vehicle.rate_hourly_inr &&
+              !vehicle.rate_daily_inr &&
+              !vehicle.rate_per_km_inr &&
+              Array.isArray(vehicle.fixed_routes) &&
+              vehicle.fixed_routes.length > 0 ? (
+                <div
+                  data-testid="vehicle-fixed-route-fare"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3"
+                >
+                  <span className="text-xs font-bold text-[var(--ps-text)]">Fixed Route Fare</span>
                   <span className="text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
-                    {vehicle.rate_hourly_inr
-                      ? `₹${vehicle.rate_hourly_inr}`
-                      : '—'}
+                    From ₹
+                    {Math.min(
+                      ...vehicle.fixed_routes.map((r) => Number(r.fare_inr) || 0)
+                    ).toLocaleString('en-IN')}
                   </span>
                 </div>
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5">
-                  <span className="text-[10px] text-[var(--ps-text-muted)] block">
-                    Daily Charter
-                  </span>
-                  <span className="text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
-                    {vehicle.rate_daily_inr
-                      ? `₹${vehicle.rate_daily_inr}`
-                      : '—'}
-                  </span>
+              ) : (
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5">
+                    <span className="text-[10px] text-[var(--ps-text-muted)] block">
+                      Hourly Rate
+                    </span>
+                    <span className="text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
+                      {vehicle.rate_hourly_inr
+                        ? `₹${vehicle.rate_hourly_inr}`
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5">
+                    <span className="text-[10px] text-[var(--ps-text-muted)] block">
+                      Daily Charter
+                    </span>
+                    <span className="text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
+                      {vehicle.rate_daily_inr
+                        ? `₹${vehicle.rate_daily_inr}`
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5">
+                    <span className="text-[10px] text-[var(--ps-text-muted)] block">
+                      Per Km
+                    </span>
+                    <span className="text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
+                      {vehicle.rate_per_km_inr
+                        ? `₹${vehicle.rate_per_km_inr}/km`
+                        : '—'}
+                    </span>
+                  </div>
                 </div>
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5">
-                  <span className="text-[10px] text-[var(--ps-text-muted)] block">
-                    Per Km
-                  </span>
-                  <span className="text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
-                    {vehicle.rate_per_km_inr
-                      ? `₹${vehicle.rate_per_km_inr}/km`
-                      : '—'}
-                  </span>
-                </div>
-              </div>
+              )}
 
               {Array.isArray(vehicle.fixed_routes) &&
                 vehicle.fixed_routes.length > 0 && (

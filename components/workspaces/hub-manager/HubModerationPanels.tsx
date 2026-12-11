@@ -340,14 +340,9 @@ export function HubListingsAndClaimsPanel({
               .select('id, full_name, email, phone')
               .in('id', ownerIds)
           ).catch(() => ({ data: [], error: null })),
+          // Hub managers have no RLS read on user_subscriptions; this returns plan labels only.
           Promise.resolve(
-            supabase
-              .from('user_subscriptions')
-              .select(
-                'user_id, status, ends_at, subscription_plans(name, title, slug, is_default_free, allow_listing_youtube, entitlements)'
-              )
-              .in('user_id', ownerIds)
-              .in('status', ['active', 'trialing'])
+            supabase.rpc('get_hub_owner_plan_labels', { p_owner_ids: ownerIds })
           ).catch(() => ({ data: [], error: null })),
         ]);
 
@@ -363,42 +358,17 @@ export function HubListingsAndClaimsPanel({
         }
 
         if (Array.isArray(subsRes.data)) {
-          const nowMs = Date.now();
-          for (const s of subsRes.data as Array<Record<string, unknown>>) {
-            const uid = String(s.user_id || '');
+          for (const row of subsRes.data as Array<Record<string, unknown>>) {
+            const uid = String(row.user_id || '');
             if (!uid) continue;
-            const endsAt = typeof s.ends_at === 'string' ? s.ends_at : null;
-            if (
-              endsAt &&
-              Number.isFinite(Date.parse(endsAt)) &&
-              Date.parse(endsAt) < nowMs
-            ) {
-              continue;
-            }
-            const planJoin = Array.isArray(s.subscription_plans)
-              ? (s.subscription_plans[0] as Record<string, unknown> | undefined)
-              : (s.subscription_plans as Record<string, unknown> | undefined);
-            if (!planJoin) continue;
-            const planName = String(
-              planJoin.title || planJoin.name || 'Active Plan'
-            );
-            const isDefaultFree =
-              planJoin.is_default_free === true ||
-              String(planJoin.slug || '') === 'default_free_tier';
-            const entObj =
-              planJoin.entitlements &&
-              typeof planJoin.entitlements === 'object' &&
-              !Array.isArray(planJoin.entitlements)
-                ? (planJoin.entitlements as Record<string, unknown>)
-                : {};
+            const planName = String(row.plan_name || 'Active Plan');
+            const isDefaultFree = row.is_default_free === true;
             const featObj =
-              entObj.features &&
-              typeof entObj.features === 'object' &&
-              !Array.isArray(entObj.features)
-                ? (entObj.features as Record<string, unknown>)
-                : entObj;
+              row.features && typeof row.features === 'object' && !Array.isArray(row.features)
+                ? (row.features as Record<string, unknown>)
+                : {};
             const allowYoutube =
-              planJoin.allow_listing_youtube === true ||
+              row.allow_listing_youtube === true ||
               featObj.listing_youtube_embeds === true;
 
             const existing = activePlanByUserId.get(uid);
@@ -896,7 +866,7 @@ export function HubListingsAndClaimsPanel({
             type="button"
             data-testid="hub-moderation-subtab-listings"
             onClick={() => setActiveSubTab('listings')}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
               activeSubTab === 'listings'
                 ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
                 : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -910,7 +880,7 @@ export function HubListingsAndClaimsPanel({
             type="button"
             data-testid="hub-moderation-subtab-claims"
             onClick={() => setActiveSubTab('claims')}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
               activeSubTab === 'claims'
                 ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
                 : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'

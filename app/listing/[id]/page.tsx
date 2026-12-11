@@ -917,8 +917,10 @@ export default async function ListingDetailPage({
       ? `Indicative starting price: ₹${Number(listing.serviceDetails.startingPrice).toLocaleString('en-IN')}`
       : null;
 
+  // Most specific first, so a turf or homestay is not badged "Businesses & Shops".
   const categoryLabel =
     listing.categoryDetails?.name ||
+    listing.subcategory?.trim() ||
     LISTING_TYPE_DISPLAY_LABELS[listing.listing_type] ||
     CATEGORY_LABELS[listing.category] ||
     'Directory';

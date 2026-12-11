@@ -616,41 +616,16 @@ export function UnifiedBookingsHub({
 
         if (bookingCandidates.length > 0) {
           const candidateIds = bookingCandidates.map((c) => c.listing.id);
-          const [resRows, entChecks] = await Promise.all([
+          const [resRows, entRes] = await Promise.all([
             supabase
               .from('listing_booking_resources')
               .select('listing_id, base_rate_inr, booking_unit, is_active')
               .in('listing_id', candidateIds)
               .eq('is_active', true),
-            Promise.allSettled(
-              bookingCandidates.map(async ({ listing }) => {
-                const v =
-                  listing.listing_vertical === 'hotel_stay'
-                    ? 'hotel_stay'
-                    : 'booking_venue';
-                const { data } = await supabase.rpc(
-                  'has_active_booking_entitlement',
-                  {
-                    p_listing_id: listing.id,
-                    p_vertical: v,
-                  }
-                );
-                if (data === true) return { id: listing.id, ok: true };
-                const summary = (listing.vertical_summary || {}) as Record<
-                  string,
-                  unknown
-                >;
-                if (
-                  summary.has_active_entitlement === true ||
-                  summary.booking_slots === true ||
-                  summary.hotel_multi_room === true ||
-                  summary.is_booking_enabled === true
-                ) {
-                  return { id: listing.id, ok: true };
-                }
-                return { id: listing.id, ok: false };
-              })
-            ),
+            // One batched call: a per-listing fan-out hit the 8s statement timeout under load.
+            supabase.rpc('get_active_booking_entitlements_batch', {
+              p_listing_ids: candidateIds,
+            }),
           ]);
 
           if (Array.isArray(resRows.data)) {
@@ -672,9 +647,21 @@ export function UnifiedBookingsHub({
             }
           }
 
-          for (const check of entChecks) {
-            if (check.status === 'fulfilled' && check.value.ok) {
-              bookingEntitledSet.add(check.value.id);
+          const entitledIds = new Set(
+            ((entRes.data || []) as Array<{ listing_id: string; entitled: boolean }>)
+              .filter((row) => row.entitled === true)
+              .map((row) => row.listing_id)
+          );
+          for (const { listing } of bookingCandidates) {
+            const summary = (listing.vertical_summary || {}) as Record<string, unknown>;
+            if (
+              entitledIds.has(listing.id) ||
+              summary.has_active_entitlement === true ||
+              summary.booking_slots === true ||
+              summary.hotel_multi_room === true ||
+              summary.is_booking_enabled === true
+            ) {
+              bookingEntitledSet.add(listing.id);
             }
           }
         }

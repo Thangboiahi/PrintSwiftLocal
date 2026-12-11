@@ -75,6 +75,7 @@ import {
   TURF_TEAM_SIZE_OPTIONS,
   type ListingBookingMode,
 } from '@/lib/bookings/bus-types';
+import { WEEKDAY_SHORT } from '@/lib/bookings/closed-days';
 import type {
   BookingUnit,
   HotelAmenities,
@@ -442,6 +443,8 @@ export function OwnerBookingManager({
     peak_end_hour: string;
     advance_percent: string;
     floodlight_included: boolean;
+    weekly_off_days: number[];
+    blackout_dates: string[];
     cover_photo_url: string;
     is_active: boolean;
     addons: ResourceAddon[];
@@ -465,6 +468,8 @@ export function OwnerBookingManager({
     peak_end_hour: '22',
     advance_percent: '30',
     floodlight_included: true,
+    weekly_off_days: [],
+    blackout_dates: [],
     cover_photo_url: '',
     is_active: true,
     addons: [],
@@ -1148,6 +1153,8 @@ export function OwnerBookingManager({
             : '22',
         advance_percent: String(res.deposit_percent ?? res.advance_percent ?? 30),
         floodlight_included: res.floodlight_included !== false,
+        weekly_off_days: Array.isArray(res.weekly_off_days) ? res.weekly_off_days.map(Number) : [],
+        blackout_dates: Array.isArray(res.blackout_dates) ? res.blackout_dates.map((d) => String(d).slice(0, 10)) : [],
         cover_photo_url:
           Array.isArray(res.photos) && res.photos[0] ? res.photos[0] : '',
         is_active: res.is_active !== false,
@@ -1206,6 +1213,8 @@ export function OwnerBookingManager({
         peak_end_hour: '22',
         advance_percent: '30',
         floodlight_included: true,
+        weekly_off_days: [],
+        blackout_dates: [],
         cover_photo_url: '',
         is_active: true,
         addons: [],
@@ -1296,6 +1305,8 @@ export function OwnerBookingManager({
         advance_percent: parsedAdvancePct,
         deposit_percent: parsedAdvancePct,
         floodlight_included: isHotel ? false : Boolean(resForm.floodlight_included),
+        weekly_off_days: [...resForm.weekly_off_days].sort(),
+        blackout_dates: [...resForm.blackout_dates].sort(),
         photos: resolvedCoverUrl ? [resolvedCoverUrl] : [],
         is_active: resForm.is_active,
         addons: resForm.addons
@@ -1824,7 +1835,7 @@ export function OwnerBookingManager({
                 disabled={resources.length === 0}
                 onClick={() => setIsWalkInOpen(true)}
                 data-testid="open-walkin-block-btn"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white shadow-2xs disabled:opacity-50"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white shadow-2xs disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>+ Walk-In / Phone Block</span>
@@ -1846,7 +1857,8 @@ export function OwnerBookingManager({
                   key={st.id}
                   type="button"
                   onClick={() => setDeskStatusFilter(st.id)}
-                  className={`h-7 rounded-md px-2 text-[11px] font-semibold transition-colors ${
+                  data-testid={`desk-filter-${st.id}`}
+                  className={`min-h-[44px] rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
                     deskStatusFilter === st.id
                       ? 'bg-slate-900 text-white dark:bg-theme-primary dark:text-[hsl(var(--color-primary-foreground))]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -2393,7 +2405,7 @@ export function OwnerBookingManager({
                         check_in_time: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
                   />
                 </label>
 
@@ -2410,7 +2422,7 @@ export function OwnerBookingManager({
                         check_out_time: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
                   />
                 </label>
               </div>
@@ -2478,7 +2490,7 @@ export function OwnerBookingManager({
                         cancellation_policy: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
                   />
                 </label>
                 <label className="space-y-1">
@@ -2494,7 +2506,7 @@ export function OwnerBookingManager({
                         id_requirement_note: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
                   />
                 </label>
               </div>
@@ -2533,7 +2545,7 @@ export function OwnerBookingManager({
                         advance_percent: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
                   />
                 </label>
                 <label className="space-y-1">
@@ -2550,7 +2562,7 @@ export function OwnerBookingManager({
                         shop_upi_id: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
                   />
                 </label>
                 <label className="space-y-1">
@@ -2567,7 +2579,7 @@ export function OwnerBookingManager({
                         shop_upi_name: e.target.value,
                       }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
                   />
                 </label>
               </div>
@@ -2729,7 +2741,7 @@ export function OwnerBookingManager({
                 <button
                   type="button"
                   onClick={() => setIsWalkInOpen(false)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)]"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)]"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -2779,7 +2791,7 @@ export function OwnerBookingManager({
                       max={selectedWalkInResource?.total_units || 1}
                       value={walkInUnits}
                       onChange={(e) => setWalkInUnits(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                      className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
                     />
                   </label>
                   <div className="space-y-1">
@@ -2803,7 +2815,7 @@ export function OwnerBookingManager({
                     value={walkInGuestName}
                     onChange={(e) => setWalkInGuestName(e.target.value)}
                     placeholder="e.g., Phone Booking — Lalram"
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
+                    className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
                   />
                 </label>
 
@@ -2816,7 +2828,7 @@ export function OwnerBookingManager({
                     value={walkInNotes}
                     onChange={(e) => setWalkInNotes(e.target.value)}
                     placeholder="Paid cash advance at reception"
-                    className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
+                    className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
                   />
                 </label>
               </div>
@@ -2825,14 +2837,14 @@ export function OwnerBookingManager({
                 <button
                   type="button"
                   onClick={() => setIsWalkInOpen(false)}
-                  className="h-8 rounded-lg border border-[var(--ps-border)] px-3 text-xs font-semibold"
+                  className="h-11 rounded-lg border border-[var(--ps-border)] px-3 text-xs font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingWalkIn}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white disabled:opacity-50"
                 >
                   {isSavingWalkIn ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2905,7 +2917,7 @@ export function OwnerBookingManager({
                       onClick={() =>
                         setResForm((p) => ({ ...p, name: preset }))
                       }
-                      className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      className={`min-h-[44px] rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
                         resForm.name === preset
                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-text)]'
                           : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -2932,7 +2944,7 @@ export function OwnerBookingManager({
                     placeholder={
                       isHotel ? 'Deluxe Double Room' : '5v5 Turf Arena A'
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
                   />
                 </label>
 
@@ -2951,7 +2963,7 @@ export function OwnerBookingManager({
                         ? 'King bed, mountain view, Wi-Fi, geyser'
                         : 'FIFA-grade turf, changing room, drinking water'
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
                   />
                   <div className="flex flex-wrap gap-1 pt-1">
                     {(isHotel
@@ -2986,7 +2998,7 @@ export function OwnerBookingManager({
                               return { ...p, description: nextDesc };
                             })
                           }
-                          className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`min-h-[36px] rounded-md border px-2 text-[11px] font-semibold ${
                             included
                               ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                               : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
@@ -3187,7 +3199,7 @@ export function OwnerBookingManager({
                     onChange={(e) =>
                       setResForm((p) => ({ ...p, total_units: e.target.value }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
                   />
                 </label>
 
@@ -3202,7 +3214,7 @@ export function OwnerBookingManager({
                     onChange={(e) =>
                       setResForm((p) => ({ ...p, max_guests: e.target.value }))
                     }
-                    className="h-8 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5"
                   />
                 </label>
 
@@ -3219,7 +3231,7 @@ export function OwnerBookingManager({
                       onChange={(e) =>
                         setResForm((p) => ({ ...p, open_hour: e.target.value }))
                       }
-                      className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
+                      className="h-11 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
                     />
                     <input
                       type="number"
@@ -3229,7 +3241,7 @@ export function OwnerBookingManager({
                       onChange={(e) =>
                         setResForm((p) => ({ ...p, close_hour: e.target.value }))
                       }
-                      className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
+                      className="h-11 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
                     />
                   </div>
                 </label>
@@ -3251,7 +3263,7 @@ export function OwnerBookingManager({
                         }))
                       }
                       placeholder="30%"
-                      className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
+                      className="h-11 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
                     />
                     <input
                       type="number"
@@ -3264,11 +3276,74 @@ export function OwnerBookingManager({
                         }))
                       }
                       placeholder="60m"
-                      className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
+                      className="h-11 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
                     />
                   </div>
                 </label>
               </div>
+
+              {/* v40-SIM2: weekly off-day & blackout dates */}
+              <fieldset className="space-y-2 rounded-xl border border-[var(--ps-border)] p-3" data-testid="resource-closed-days">
+                <legend className="px-1 font-bold text-[var(--ps-text-muted)]">Closed days (no online bookings)</legend>
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                  {WEEKDAY_SHORT.map((day, idx) => {
+                    const off = resForm.weekly_off_days.includes(idx);
+                    return (
+                      <button
+                        key={day}
+                        type="button"
+                        aria-pressed={off}
+                        data-testid={`resource-off-day-${idx}`}
+                        onClick={() =>
+                          setResForm((p) => ({
+                            ...p,
+                            weekly_off_days: off
+                              ? p.weekly_off_days.filter((d) => d !== idx)
+                              : [...p.weekly_off_days, idx],
+                          }))
+                        }
+                        className={`min-h-[44px] rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          off
+                            ? 'border-rose-500/50 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                        }`}
+                      >
+                        {day}
+                      </button>
+                    );
+                  })}
+                </div>
+                <CustomDateTimeInput
+                  label="Add a blackout date"
+                  mode="date"
+                  value=""
+                  onChange={(val) => {
+                    if (!val) return;
+                    setResForm((p) =>
+                      p.blackout_dates.includes(val) ? p : { ...p, blackout_dates: [...p.blackout_dates, val] }
+                    );
+                  }}
+                  testId="resource-blackout-date"
+                />
+                {resForm.blackout_dates.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {resForm.blackout_dates.map((date) => (
+                      <button
+                        key={date}
+                        type="button"
+                        aria-label={`Remove blackout date ${date}`}
+                        onClick={() =>
+                          setResForm((p) => ({ ...p, blackout_dates: p.blackout_dates.filter((d) => d !== date) }))
+                        }
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold cursor-pointer"
+                      >
+                        <span>{date}</span>
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </fieldset>
 
               {/* Dynamic Add-Ons */}
               <div className="space-y-2 pt-1">
@@ -3287,7 +3362,7 @@ export function OwnerBookingManager({
                         ],
                       }))
                     }
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--ps-border)] px-2 text-[11px] font-bold"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-[var(--ps-border)] px-2 text-[11px] font-bold"
                   >
                     <Plus className="h-3 w-3" />
                     Add
@@ -3307,7 +3382,7 @@ export function OwnerBookingManager({
                           ),
                         }))
                       }
-                      className="h-7 flex-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
+                      className="h-11 min-w-0 flex-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
                     />
                     <input
                       type="number"
@@ -3324,7 +3399,7 @@ export function OwnerBookingManager({
                           ),
                         }))
                       }
-                      className="h-7 w-20 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
+                      className="h-11 w-20 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2"
                     />
                     <label className="inline-flex items-center gap-1 text-[10px]">
                       <input
@@ -3351,7 +3426,7 @@ export function OwnerBookingManager({
                           addons: p.addons.filter((_, i) => i !== idx),
                         }))
                       }
-                      className="p-1 text-rose-500"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-rose-500"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

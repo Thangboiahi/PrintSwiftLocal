@@ -233,10 +233,12 @@ export interface ApiSlotAvailability {
   rateInr: number;
   isPeak: boolean;
   isPast: boolean;
+  isClosed?: boolean;
   isAvailable: boolean;
 }
 
 export interface ApiResourceAvailability {
+  isClosed?: boolean;
   resourceId: string;
   resourceName: string;
   resourceVertical: 'booking_venue' | 'hotel_stay';

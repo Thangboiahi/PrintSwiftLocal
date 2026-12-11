@@ -96,6 +96,10 @@ export interface ListingBookingResource {
   team_size_label?: string | null;
   deposit_percent?: number | null;
   floodlight_included?: boolean | null;
+  /** v40-SIM2: 0 = Sunday … 6 = Saturday (IST). */
+  weekly_off_days?: number[] | null;
+  /** v40-SIM2: YYYY-MM-DD (IST) dates closed for online booking. */
+  blackout_dates?: string[] | null;
   advance_percent: number;
   addons: ResourceAddon[];
   photos: string[];

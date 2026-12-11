@@ -74,22 +74,45 @@ export async function verifyVehiclePass(code: string, otp: string | null, opts: 
   };
 }
 
+/** v40-SIM2: restaurant table passes (DDT-…) seat the party; no code, operator-only. */
+export async function verifyTablePass(code: string): Promise<DeskFeedback> {
+  const res = await call('verify_table_reservation_qr', { p_reservation_code: code });
+  const party = `${res.guest_name ?? 'Guest'} · party of ${res.party_size ?? '?'}`;
+  if (!res.ok) {
+    if (res.code === 'already_checked_in') return { tone: 'error', title: 'Already checked in', detail: party, data: res };
+    return errorFeedback(res, 'Seating refused');
+  }
+  return { tone: 'success', title: 'Seated · reservation valid', detail: `${party} · ${code}`, data: res };
+}
+
 export async function verifyBookingPass(code: string, otp: string | null, opts: DeskOptions = {}): Promise<DeskFeedback> {
   if (/^VBK-/i.test(code)) return verifyVehiclePass(code, otp, opts);
+  if (/^DDT-/i.test(code)) return verifyTablePass(code);
   const res = await call('verify_booking_checkin_qr', {
     p_booking_code: code,
     p_otp: opts.otpOverride ?? otp,
     p_collect_balance: !!opts.collectBalance,
   });
-  if (!res.ok) return errorFeedback(res, 'Check-in refused');
+  if (!res.ok) {
+    if (res.code === 'balance_due') {
+      return {
+        tone: 'warning',
+        title: `Collect ${inr(res.balance_due_inr)} balance at check-in`,
+        detail: `${res.guest_name ?? 'Guest'} · ${code}`,
+        keepOpen: true,
+        data: res,
+      };
+    }
+    return errorFeedback(res, 'Check-in refused');
+  }
   if (res.replay) {
-    return { tone: 'warning', title: 'Already checked in', detail: `${res.guest_name ?? 'Guest'} · ${code}`, data: res };
+    return { tone: 'error', title: 'Already checked in', detail: `${res.guest_name ?? 'Guest'} · ${code}`, data: res };
   }
   const due = Number(res.balance_due_inr ?? 0);
   return {
     tone: 'success',
-    title: `Checked in: ${res.guest_name ?? code}`,
-    detail: due > 0 ? (res.balance_collected ? `Balance ${inr(due)} marked collected` : `Collect ${inr(due)} at the desk`) : `Booking ${code}`,
+    title: due > 0 ? `Checked in · ${inr(due)} collected` : 'Valid · Paid',
+    detail: `${res.guest_name ?? 'Guest'} · ${code}`,
     data: res,
   };
 }

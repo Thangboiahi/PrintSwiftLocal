@@ -271,7 +271,11 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
       vehicleTypes.map((vt) => ({
         value: vt.id,
         label: vt.name,
-        description: `Base ₹${vt.base_fare_inr} • ₹${vt.per_km_rate_inr}/km • Max ${vt.max_weight_kg} kg`,
+        description: `${
+          Number(vt.base_fare_inr) > 0 || Number(vt.per_km_rate_inr) > 0
+            ? `Base ₹${vt.base_fare_inr} • ₹${vt.per_km_rate_inr}/km`
+            : 'Fixed Route Fare'
+        } • Max ${vt.max_weight_kg} kg`,
       })),
     [vehicleTypes]
   );

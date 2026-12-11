@@ -5,25 +5,34 @@ import { QrCode } from 'lucide-react';
 
 import { buildScanUrl } from '@/lib/scanner/parse-scan-payload';
 
+const PASS_KINDS = {
+  vehicle: { testId: 'vehicle-checkin-pass', show: 'Show this at boarding.', pay: 'at boarding', needsCode: true },
+  venue: { testId: 'booking-checkin-pass', show: 'Show this on arrival.', pay: 'at check-in', needsCode: true },
+  table: { testId: 'table-checkin-pass', show: 'Show this to the host on arrival.', pay: '', needsCode: false },
+} as const;
+
 /**
- * v40-SIM1: Check-In Pass for a confirmed vehicle booking. Encodes `/q/b/<VBK-code>?o=<boarding code>`
- * so the owner / check-in staff can scan it with the desk scanner. `qrcode` is imported on demand so
+ * Check-In Pass for a confirmed vehicle, venue / stay or table booking. Encodes `/q/b/<code>?o=<code>`
+ * so the owner / desk staff can scan it with the desk scanner. `qrcode` is imported on demand so
  * the /activity bundle only pays for it when a pass is actually shown.
  */
 export function VehicleCheckinPassQr({
   bookingCode,
   boardingCode,
   balanceDueInr = 0,
+  kind = 'vehicle',
 }: {
   bookingCode: string;
   boardingCode: string | null;
   balanceDueInr?: number;
+  kind?: keyof typeof PASS_KINDS;
 }) {
+  const meta = PASS_KINDS[kind];
   const [src, setSrc] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (!open || !boardingCode) return;
+    if (!open || (meta.needsCode && !boardingCode)) return;
     let alive = true;
     const url = buildScanUrl(
       { kind: 'booking_pass', bookingCode, otp: boardingCode },
@@ -37,18 +46,18 @@ export function VehicleCheckinPassQr({
     return () => {
       alive = false;
     };
-  }, [open, bookingCode, boardingCode]);
+  }, [open, bookingCode, boardingCode, meta.needsCode]);
 
-  if (!boardingCode) return null;
+  if (meta.needsCode && !boardingCode) return null;
 
   return (
-    <div className="rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/5 p-2.5 space-y-2" data-testid={`vehicle-checkin-pass-${bookingCode}`}>
+    <div className="rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/5 p-2.5 space-y-2" data-testid={`${meta.testId}-${bookingCode}`}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-1 text-left text-xs font-extrabold text-[var(--ps-text)] cursor-pointer"
-        data-testid={`vehicle-checkin-pass-toggle-${bookingCode}`}
+        data-testid={`${meta.testId}-toggle-${bookingCode}`}
       >
         <span className="inline-flex items-center gap-1.5">
           <QrCode className="h-4 w-4 text-[var(--ps-accent)]" /> Check-In Pass
@@ -65,16 +74,17 @@ export function VehicleCheckinPassQr({
               width={200}
               height={200}
               className="h-[200px] w-[200px] rounded-lg bg-white p-1.5"
-              data-testid={`vehicle-checkin-pass-img-${bookingCode}`}
+              data-testid={`${meta.testId}-img-${bookingCode}`}
             />
           ) : (
             <div className="h-[200px] w-[200px] rounded-lg dd-shimmer" />
           )}
           <p className="text-center text-[11px] text-[var(--ps-text-muted)]">
-            Show this at boarding. Code <span className="font-mono font-bold text-[var(--ps-text)]">{boardingCode}</span>
+            {meta.show} Code{' '}
+            <span className="font-mono font-bold text-[var(--ps-text)]">{boardingCode || bookingCode}</span>
             {balanceDueInr > 0 && (
               <>
-                {' '}· Pay <strong className="text-amber-700 dark:text-amber-300">₹{balanceDueInr.toLocaleString('en-IN')}</strong> at boarding
+                {' '}· Pay <strong className="text-amber-700 dark:text-amber-300">₹{balanceDueInr.toLocaleString('en-IN')}</strong> {meta.pay}
               </>
             )}
           </p>

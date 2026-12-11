@@ -966,7 +966,7 @@ export default function HubManagerWorkspace({
     <div
       data-testid="hub-manager-workspace"
       data-selected-hub-slug={selectedHub?.slug || 'churachandpur'}
-      className="w-full min-w-0 max-w-full overflow-x-hidden text-[var(--ps-text)]"
+      className="w-full min-w-0 max-w-full overflow-x-clip text-[var(--ps-text)]"
     >
       <HubManagerNavShell
         groups={navGroups}

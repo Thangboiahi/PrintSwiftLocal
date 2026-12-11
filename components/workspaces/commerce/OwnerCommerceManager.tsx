@@ -2165,7 +2165,7 @@ export function OwnerCommerceManager({
                   key={t.id}
                   type="button"
                   onClick={() => setRestaurantTab(t.id)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
                     active
                       ? 'bg-orange-600 text-white shadow-2xs'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -2792,7 +2792,8 @@ export function OwnerCommerceManager({
                       key={s}
                       type="button"
                       onClick={() => setTableStatusFilter(s)}
-                      className={`h-8 rounded-xl px-2.5 text-xs font-semibold capitalize cursor-pointer ${
+                      data-testid={`table-filter-${s}`}
+                      className={`min-h-[44px] rounded-xl px-2.5 text-xs font-semibold capitalize cursor-pointer ${
                         tableStatusFilter === s
                           ? 'bg-orange-600 text-white'
                           : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
@@ -2827,7 +2828,7 @@ export function OwnerCommerceManager({
                       </tr>
                     ) : (
                       filteredTables.map((res) => (
-                        <tr key={res.id}>
+                        <tr key={res.id} data-testid={`owner-table-row-${res.reservation_code}`}>
                           <td className="py-2.5 pr-3 font-mono font-bold text-emerald-700 dark:text-emerald-300">
                             {res.reservation_code}
                           </td>
@@ -2864,7 +2865,7 @@ export function OwnerCommerceManager({
                                     onClick={() =>
                                       void handleTableStatus(res.id, 'confirmed')
                                     }
-                                    className="h-7 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white cursor-pointer"
+                                    className="min-h-[44px] rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white cursor-pointer"
                                   >
                                     Confirm
                                   </button>
@@ -2874,7 +2875,7 @@ export function OwnerCommerceManager({
                                     onClick={() =>
                                       void handleTableStatus(res.id, 'declined')
                                     }
-                                    className="h-7 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
+                                    className="min-h-[44px] rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
                                   >
                                     Decline
                                   </button>
@@ -2887,7 +2888,7 @@ export function OwnerCommerceManager({
                                   onClick={() =>
                                     void handleTableStatus(res.id, 'seated')
                                   }
-                                  className="h-7 rounded-lg bg-sky-600 px-2.5 text-[11px] font-bold text-white cursor-pointer"
+                                  className="min-h-[44px] rounded-lg bg-sky-600 px-2.5 text-[11px] font-bold text-white cursor-pointer"
                                 >
                                   Mark Seated
                                 </button>
@@ -2899,7 +2900,7 @@ export function OwnerCommerceManager({
                                   onClick={() =>
                                     void handleTableStatus(res.id, 'completed')
                                   }
-                                  className="h-7 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white cursor-pointer"
+                                  className="min-h-[44px] rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white cursor-pointer"
                                 >
                                   Complete
                                 </button>
@@ -3099,10 +3100,11 @@ export function OwnerCommerceManager({
                   ).map(([key, label]) => (
                     <label
                       key={key}
-                      className="inline-flex items-center gap-2 font-semibold text-[var(--ps-text)] cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-2 font-semibold text-[var(--ps-text)] cursor-pointer"
                     >
                       <input
                         type="checkbox"
+                        data-testid={`rest-setup-${key}`}
                         checked={restSetupDraft[key]}
                         onChange={(e) =>
                           setRestSetupDraft((p) => ({
@@ -3121,7 +3123,8 @@ export function OwnerCommerceManager({
                     type="button"
                     disabled={isSavingSetup}
                     onClick={() => void handleSaveRestaurantSetup()}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-orange-600 px-4 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60 cursor-pointer"
+                    data-testid="rest-setup-save"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-orange-600 px-4 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60 cursor-pointer"
                   >
                     {isSavingSetup ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -3223,7 +3226,7 @@ export function OwnerCommerceManager({
                   key={t.id}
                   type="button"
                   onClick={() => setShopTab(t.id)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
                     active
                       ? 'bg-sky-600 text-white shadow-2xs'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'

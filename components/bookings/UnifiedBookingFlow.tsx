@@ -2090,6 +2090,8 @@ export function UnifiedBookingFlow({
                                 <button
                                   key={slot.startAt}
                                   type="button"
+                                  data-testid="booking-slot"
+                                  data-start={slot.startAt}
                                   disabled={!slot.isAvailable}
                                   onClick={() => handleSlotClick(idx)}
                                   className={`min-h-[48px] rounded-xl border px-2.5 py-2 text-left transition-all ${
@@ -2132,7 +2134,7 @@ export function UnifiedBookingFlow({
                                       )
                                     ) : (
                                       <span className="text-[9px]">
-                                        {slot.isPast ? 'Past' : 'Booked'}
+                                        {slot.isPast ? 'Past' : slot.isClosed ? 'Closed' : 'Booked'}
                                       </span>
                                     )}
                                   </div>
@@ -2178,7 +2180,9 @@ export function UnifiedBookingFlow({
                               : 'Days'}
                           </p>
                           <p className="text-[11px] text-[var(--ps-text-muted)]">
-                            {activeResourceAvail?.isAvailable === false
+                            {activeResourceAvail?.isClosed
+                              ? 'Closed on these dates'
+                              : activeResourceAvail?.isAvailable === false
                               ? 'Already booked for these dates'
                               : 'Available for selected dates'}
                           </p>
@@ -2304,7 +2308,7 @@ export function UnifiedBookingFlow({
                             setRoomsCount((r) => Math.max(1, r - 1));
                           }}
                           aria-label="Decrease rooms"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -2323,7 +2327,7 @@ export function UnifiedBookingFlow({
                             );
                           }}
                           aria-label="Increase rooms"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -2341,7 +2345,7 @@ export function UnifiedBookingFlow({
                             setGuestsCount((g) => Math.max(1, g - 1));
                           }}
                           aria-label="Decrease guests"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -2364,7 +2368,7 @@ export function UnifiedBookingFlow({
                             );
                           }}
                           aria-label="Increase guests"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>

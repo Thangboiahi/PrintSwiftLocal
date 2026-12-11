@@ -1730,7 +1730,9 @@ export default function LandingClient({
                               {vehicle.name}
                             </p>
                             <p className="text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-400">
-                              ₹{oneWayStart} base · ₹{vehicle.per_km_rate_inr}/km
+                              {oneWayStart > 0 || Number(vehicle.per_km_rate_inr) > 0
+                                ? `₹${oneWayStart} base · ₹${vehicle.per_km_rate_inr}/km`
+                                : 'Fixed Route Fare'}
                             </p>
                           </div>
                         </Link>

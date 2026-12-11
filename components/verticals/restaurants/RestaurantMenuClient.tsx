@@ -295,6 +295,7 @@ export function RestaurantMenuClient({
   const [guestName, setGuestName] = useState(fullName || '');
   const [guestPhone, setGuestPhone] = useState('');
   const [specialRequest, setSpecialRequest] = useState('');
+  const [diningPref, setDiningPref] = useState('');
   const [isSubmittingTable, setIsSubmittingTable] = useState(false);
   const [tableConfirmed, setTableConfirmed] =
     useState<RestaurantTableReservation | null>(null);
@@ -410,6 +411,7 @@ export function RestaurantMenuClient({
         setGuestName('');
         setGuestPhone('');
         setSpecialRequest('');
+        setDiningPref('');
         setErrorMsg(null);
         setTableError(null);
         setCartRestoredForScope(`${listingId}:guest`);
@@ -876,7 +878,8 @@ export function RestaurantMenuClient({
           reservedFor: new Date(reservedFor).toISOString(),
           guestName: guestName.trim() || 'Guest',
           guestPhone: guestPhone.trim() || undefined,
-          specialRequest: specialRequest.trim() || undefined,
+          specialRequest:
+            [diningPref, specialRequest.trim()].filter(Boolean).join(' · ') || undefined,
         }),
       });
 
@@ -1750,11 +1753,13 @@ export function RestaurantMenuClient({
           <div
             onClick={() => !isSubmittingTable && setIsTableModalOpen(false)}
             data-scroll-lock="true"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Reserve a table"
             className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs overscroll-contain"
           >
             <div
-              role="dialog"
-              aria-modal="true"
+              data-testid="restaurant-table-modal"
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-md max-h-[88vh] overflow-y-auto overscroll-contain rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-4 shadow-2xl text-xs"
             >
@@ -1766,7 +1771,7 @@ export function RestaurantMenuClient({
                   type="button"
                   aria-label="Close table reservation dialog"
                   onClick={() => setIsTableModalOpen(false)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] cursor-pointer"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--ps-border)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1788,25 +1793,25 @@ export function RestaurantMenuClient({
                   <Link
                     href="/activity?tab=commerce"
                     onClick={() => setIsTableModalOpen(false)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-orange-600 px-3.5 text-xs font-bold text-white"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-orange-600 px-3.5 text-xs font-bold text-white"
                   >
                     <span>View in My Activity</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
                 </div>
               ) : (
-                <form onSubmit={handleReserveTable} className="space-y-3">
+                <form data-testid="restaurant-table-form" onSubmit={handleReserveTable} className="space-y-3">
                   <div className="grid grid-cols-2 gap-2.5">
                     <div className="space-y-1">
                       <span className="font-bold text-[var(--ps-text-muted)]">
                         Guests (max {profile.max_table_party_size})
                       </span>
-                      <div className="flex h-9 items-center justify-between rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-0.5">
+                      <div className="flex h-11 items-center justify-between rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-0.5">
                         <button
                           type="button"
                           aria-label="Decrease guests"
                           onClick={() => setPartySize((p) => Math.max(1, p - 1))}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md cursor-pointer"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-md cursor-pointer"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -1821,7 +1826,7 @@ export function RestaurantMenuClient({
                               Math.min(profile.max_table_party_size, p + 1)
                             )
                           }
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md cursor-pointer"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-md cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
@@ -1850,7 +1855,7 @@ export function RestaurantMenuClient({
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
                     placeholder="Your Full Name *"
-                    className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
                   />
                   <PhoneInput
                     variant="sm"
@@ -1858,12 +1863,34 @@ export function RestaurantMenuClient({
                     onChange={setGuestPhone}
                     placeholder="Phone / WhatsApp Number"
                   />
+                  <div role="group" aria-label="Dining preference" className="space-y-1">
+                    <span className="font-bold text-[var(--ps-text-muted)]">
+                      Seating preference (optional)
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {['Indoor', 'Outdoor', 'Family section', 'Window seat'].map((pref) => (
+                        <button
+                          key={pref}
+                          type="button"
+                          aria-pressed={diningPref === pref}
+                          onClick={() => setDiningPref((cur) => (cur === pref ? '' : pref))}
+                          className={`min-h-[44px] rounded-lg border px-2 text-xs font-semibold cursor-pointer ${
+                            diningPref === pref
+                              ? 'border-orange-600 bg-orange-600/12 text-[var(--ps-text)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          {pref}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <input
                     type="text"
                     value={specialRequest}
                     onChange={(e) => setSpecialRequest(e.target.value)}
-                    placeholder="Special request (e.g., window table, birthday)"
-                    className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
+                    placeholder="Special request (e.g., birthday, high chair)"
+                    className="h-11 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3"
                   />
 
                   {tableError && (
@@ -1883,7 +1910,7 @@ export function RestaurantMenuClient({
                           );
                         }
                       }}
-                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 font-bold text-white cursor-pointer"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 font-bold text-white cursor-pointer"
                     >
                       <span>Sign In to Reserve Table</span>
                     </button>
@@ -1891,7 +1918,7 @@ export function RestaurantMenuClient({
                     <button
                       type="submit"
                       disabled={isSubmittingTable}
-                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
                     >
                       {isSubmittingTable && (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

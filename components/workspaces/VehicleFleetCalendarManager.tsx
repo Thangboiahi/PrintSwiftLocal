@@ -669,7 +669,10 @@ export function VehicleFleetCalendarManager({
       vehicleTypes.map((vt) => ({
         value: vt.id,
         label: vt.name,
-        description: `Base ₹${vt.base_fare_inr} · ₹${vt.per_km_rate_inr}/km`,
+        description:
+          Number(vt.base_fare_inr) > 0 || Number(vt.per_km_rate_inr) > 0
+            ? `Base ₹${vt.base_fare_inr} · ₹${vt.per_km_rate_inr}/km`
+            : 'Fixed Route Fare',
       })),
     [vehicleTypes]
   );

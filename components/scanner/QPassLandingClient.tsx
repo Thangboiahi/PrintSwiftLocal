@@ -47,10 +47,18 @@ export function QPassLandingClient({ intent }: { intent: ScanIntent }) {
 
   const isStaffInvite = intent.kind === 'staff_invite';
   const selfPath = intentToAppPath(intent) ?? '/';
-  const label = SCAN_INTENT_LABELS[intent.kind];
-  const canCollect = intent.kind === 'booking_pass' || intent.kind === 'order_pass';
+  const label =
+    intent.kind === 'booking_pass' && intent.bookingCode.startsWith('DDT-')
+      ? 'Table reservation pass'
+      : SCAN_INTENT_LABELS[intent.kind];
+  // Table reservation passes carry no money and no code.
+  const isTablePass = intent.kind === 'booking_pass' && intent.bookingCode.startsWith('DDT-');
+  const canCollect = !isTablePass && (intent.kind === 'booking_pass' || intent.kind === 'order_pass');
 
-  const needsCode = (intent.kind === 'booking_pass' || intent.kind === 'order_pass' || intent.kind === 'event_ticket') && !intent.otp;
+  const needsCode =
+    !isTablePass &&
+    (intent.kind === 'booking_pass' || intent.kind === 'order_pass' || intent.kind === 'event_ticket') &&
+    !intent.otp;
   const balanceDue = result?.data?.code === 'balance_due';
 
   const run = async (override?: { collect?: boolean }) => {
@@ -111,7 +119,7 @@ export function QPassLandingClient({ intent }: { intent: ScanIntent }) {
           <div className="mt-4 space-y-2">
             {needsCode && (
               <label className="block space-y-1">
-                <span className="text-xs font-bold text-[var(--ps-text-muted)]">Boarding / pickup code from the customer</span>
+                <span className="text-xs font-bold text-[var(--ps-text-muted)]">Check-in / pickup code from the customer</span>
                 <input
                   inputMode="numeric"
                   autoComplete="one-time-code"

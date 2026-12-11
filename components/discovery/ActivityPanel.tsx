@@ -2468,6 +2468,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                   {visibleTableReservations.map((res) => (
                     <div
                       key={res.id}
+                      data-testid={`activity-table-card-${res.reservation_code}`}
                       className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-2.5 shadow-2xs"
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -2508,10 +2509,14 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                         )}
                       </div>
 
+                      {res.status === 'confirmed' && (
+                        <VehicleCheckinPassQr kind="table" bookingCode={res.reservation_code} boardingCode={null} />
+                      )}
+
                       <div className="flex justify-end pt-1">
                         <Link
                           href={`/listing/${encodeURIComponent(res.listing_id)}`}
-                          className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
                         >
                           <span>View Menu</span>
                           <ArrowRight className="h-3.5 w-3.5" />
@@ -3001,6 +3006,19 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                             </span>
                           </div>
                         </div>
+
+                        {rb.booking_status === 'confirmed' && showOtp && (
+                          <VehicleCheckinPassQr
+                            kind="venue"
+                            bookingCode={rb.booking_code}
+                            boardingCode={rb.checkin_otp_display_for_customer ?? null}
+                            balanceDueInr={
+                              ['paid_direct_confirmed', 'fully_prepaid_escrow'].includes(rb.payment_status)
+                                ? 0
+                                : Number(rb.balance_at_venue_inr || 0)
+                            }
+                          />
+                        )}
 
                         {showOtp && (
                           <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs">

@@ -154,15 +154,19 @@ export function CustomDateTimeInput({
     const rect = btn.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const panelWidth = Math.min(312, vw - 20);
-    const panelHeight = mode === 'datetime' ? 390 : 320;
+    const panelWidth = Math.min(340, vw - 20);
+    // Real rendered height (6-week grid, 44px cells); never taller than the screen.
+    const panelHeight = Math.min(mode === 'datetime' ? 532 : 466, vh - 20);
     const spaceBelow = vh - rect.bottom - 12;
     const placement: 'bottom' | 'top' =
       spaceBelow >= panelHeight || spaceBelow >= rect.top ? 'bottom' : 'top';
-    const top =
-      placement === 'bottom'
-        ? Math.min(rect.bottom + 6, vh - panelHeight - 10)
-        : Math.max(10, rect.top - panelHeight - 6);
+    const top = Math.max(
+      10,
+      Math.min(
+        placement === 'bottom' ? rect.bottom + 6 : rect.top - panelHeight - 6,
+        vh - panelHeight - 10
+      )
+    );
     const left = Math.max(10, Math.min(rect.left, vw - panelWidth - 10));
     setCoords({ top, left, width: panelWidth, placement });
   }, [mode]);
@@ -378,9 +382,10 @@ export function CustomDateTimeInput({
                   top: coords.top,
                   left: coords.left,
                   width: coords.width,
+                  maxHeight: 'calc(100dvh - 20px)',
                 }}
                 onWheel={(e) => e.stopPropagation()}
-                className="z-[140] overflow-hidden overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
+                className="z-[140] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl"
               >
                 {/* Month / Year Nav */}
                 <div className="flex items-center justify-between border-b border-[var(--ps-border)] bg-[var(--ps-bg)]/70 px-3 py-2.5">
@@ -453,7 +458,7 @@ export function CustomDateTimeInput({
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ps-text-muted)]">
                         <Clock className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                        Time
+                        <span className="sr-only sm:not-sr-only">Time</span>
                       </span>
 
                       <div className="flex items-center gap-1.5">
@@ -463,7 +468,7 @@ export function CustomDateTimeInput({
                             type="button"
                             aria-label="Decrease hour"
                             onClick={() => updateTime(-1, 0)}
-                            className="min-h-[44px] min-w-[40px] px-2 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            className="min-h-[44px] min-w-[36px] px-1.5 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                           >
                             −
                           </button>
@@ -474,7 +479,7 @@ export function CustomDateTimeInput({
                             type="button"
                             aria-label="Increase hour"
                             onClick={() => updateTime(1, 0)}
-                            className="min-h-[44px] min-w-[40px] px-2 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            className="min-h-[44px] min-w-[36px] px-1.5 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                           >
                             +
                           </button>
@@ -490,7 +495,7 @@ export function CustomDateTimeInput({
                             type="button"
                             aria-label="Decrease 5 minutes"
                             onClick={() => updateTime(0, -5)}
-                            className="min-h-[44px] min-w-[40px] px-2 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            className="min-h-[44px] min-w-[36px] px-1.5 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                           >
                             −
                           </button>
@@ -501,7 +506,7 @@ export function CustomDateTimeInput({
                             type="button"
                             aria-label="Increase 5 minutes"
                             onClick={() => updateTime(0, 5)}
-                            className="min-h-[44px] min-w-[40px] px-2 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            className="min-h-[44px] min-w-[36px] px-1.5 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                           >
                             +
                           </button>
