@@ -2,6 +2,21 @@ import { isUuid } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
+/**
+ * `staff_delegations.vertical_scopes` is a list for invites by name and a
+ * `{ scope: true }` map for QR joins. Returns null when neither yields a scope list.
+ */
+export function parseStaffScopes(raw: unknown): string[] | null {
+  if (Array.isArray(raw)) return raw.map((s) => String(s));
+  if (raw && typeof raw === 'object') {
+    const keys = Object.entries(raw as Record<string, unknown>)
+      .filter(([, enabled]) => Boolean(enabled))
+      .map(([k]) => k);
+    if (keys.length > 0) return keys;
+  }
+  return null;
+}
+
 export interface StaffPermissionsJson {
   can_edit_details?: boolean;
   can_manage_media?: boolean;
@@ -179,16 +194,7 @@ export async function fetchDelegations(
       resolvedUsername ||
       'Team Member';
 
-    let resolvedScopes: string[] = ['enquiries'];
-    if (Array.isArray(row.vertical_scopes)) {
-      resolvedScopes = row.vertical_scopes.map((s) => String(s));
-    } else if (row.vertical_scopes && typeof row.vertical_scopes === 'object') {
-      const obj = row.vertical_scopes as Record<string, unknown>;
-      const keys = Object.entries(obj)
-        .filter(([, enabled]) => Boolean(enabled))
-        .map(([k]) => k);
-      if (keys.length > 0) resolvedScopes = keys;
-    }
+    const resolvedScopes = parseStaffScopes(row.vertical_scopes) ?? ['enquiries'];
 
     return {
       id: row.id,
@@ -524,9 +530,7 @@ export async function fetchMyPendingStaffInvites(): Promise<PendingStaffInvite[]
     listing_title: String(row.listing_title || 'Business Listing'),
     listing_vertical: (row.listing_vertical as string | null) ?? null,
     owner_name: String(row.owner_name || 'Business Owner'),
-    vertical_scopes: Array.isArray(row.vertical_scopes)
-      ? (row.vertical_scopes as unknown[]).map((v) => String(v))
-      : [],
+    vertical_scopes: parseStaffScopes(row.vertical_scopes) ?? [],
     invited_at: row.invited_at ? String(row.invited_at) : null,
   })).filter((r) => r.id);
 }

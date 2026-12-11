@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import QRCode from 'qrcode';
+import { ean13Svg, normalizeEan13 } from '../../../lib/scanner/ean13';
 import { BASE_URL, OUT_DIR, SHOT_DIR, SIM_PASSWORD } from './helpers/env';
 import { flow } from './helpers/ledger';
 import { hubId, personaClient, planIdBySlug, sb, teardownE2e, verifyTeardown } from './helpers/supabase-verify';
@@ -15,6 +16,8 @@ import { hubId, personaClient, planIdBySlug, sb, teardownE2e, verifyTeardown } f
  *  - Verified Counter receipt check rejects unknown receipts
  *  - responsive 390×844 / 1440×900 × light / dark
  *  - bundle isolation: / and /explore load no scanner code, the wasm is self-hosted
+ *  - v40-S1b: staff seat guard on invite QR, hub popup skipped on /q links,
+ *    review forging blocked, SKU scan + POS barcode plan gates, homepage parity
  * Throwaway `*.qr.e2e@sim.ddoodle.in` accounts; removed in afterAll.
  *
  *   npx playwright test -c tests/e2e/full-sim 13-qr
@@ -143,6 +146,11 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  if (createdListings.length) {
+    for (const table of ['shop_orders', 'pos_register_shifts', 'review_reports', 'reviews', 'merchant_settlements', 'marketplace_products', 'staff_qr_invites', 'staff_delegations', 'listing_shop_profiles']) {
+      await sb.from(table).delete().in('listing_id', createdListings);
+    }
+  }
   if (eventListingId) {
     await sb.from('resource_bookings').delete().eq('listing_id', eventListingId);
     await sb.from('staff_qr_invites').delete().eq('listing_id', eventListingId);
@@ -328,4 +336,421 @@ test('S1-07 bundle isolation: / and /explore ship no scanner code; wasm is self-
   const external = wasmUrls.filter((u) => !u.startsWith(`${BASE_URL}/wasm/`));
   expect(external, 'external wasm fetches').toEqual([]);
   flow(CH, 'S1-07 bundle isolation', 'PASS', `0 scanner bytes on / + /explore; wasm: ${wasmUrls.length ? wasmUrls.join(',') : 'native BarcodeDetector'}`);
+});
+
+// ─── v40-S1b ─────────────────────────────────────────────────────────────────
+
+const NO_SEAT_MESSAGE = 'No free staff seats left on your current plan. Upgrade or add a Staff Seats pack first.';
+
+type SimUser = Awaited<ReturnType<typeof makeUser>>;
+interface ShopFixture { user: SimUser; listingId: string; subId: string | null; sku: string; productId: string }
+const shops: Record<'all' | 'starter' | 'free', ShopFixture> = {} as never;
+
+async function makeShop(label: 'all' | 'starter' | 'free', planSlug: string | null, n: number): Promise<ShopFixture> {
+  const user = await makeUser(`shop${label}`);
+  let subId: string | null = null;
+  if (planSlug) {
+    const { data, error } = await sb
+      .from('user_subscriptions')
+      .insert({
+        user_id: user.id,
+        plan_id: await planIdBySlug(planSlug),
+        status: 'active',
+        starts_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 30 * 86400_000).toISOString(),
+      })
+      .select('id')
+      .single();
+    if (error || !data) throw new Error(`subscription ${planSlug}: ${error?.message}`);
+    subId = data.id;
+  }
+  const hub = await hubId();
+  const { data: listing, error } = await sb
+    .from('listings')
+    .insert({
+      title: `QR e2e Shop ${label} ${RUN}`,
+      owner_id: user.id,
+      hub_id: hub,
+      status: 'published',
+      verification_status: 'approved',
+      listing_vertical: 'shop_catalogue',
+      root_key: 'shop_catalogue',
+      category: 'shop',
+      lat: 24.335,
+      lng: 93.699,
+      location: 'SRID=4326;POINT(93.699 24.335)',
+      custom_tags: ['v40e2e'],
+    })
+    .select('id')
+    .single();
+  if (error || !listing) throw new Error(`shop listing: ${error?.message}`);
+  createdListings.push(listing.id);
+  const prof = await sb.from('listing_shop_profiles').upsert({ listing_id: listing.id, hub_id: hub }, { onConflict: 'listing_id' });
+  if (prof.error) throw new Error(`shop profile: ${prof.error.message}`);
+  const sku = normalizeEan13(`89${String(Date.now()).slice(-9)}${n}`)!;
+  const { data: product, error: pErr } = await sb
+    .from('marketplace_products')
+    .insert({
+      listing_id: listing.id,
+      owner_id: user.id,
+      title: `QR Rice ${label}`,
+      category: 'Groceries & Daily',
+      price: 75,
+      unit: 'Piece',
+      unit_label: '1 kg',
+      sku,
+      is_published: true,
+      is_active: true,
+      in_stock: true,
+      track_inventory: true,
+      stock_quantity: 20,
+    })
+    .select('id')
+    .single();
+  if (pErr || !product) throw new Error(`product: ${pErr?.message}`);
+  return { user, listingId: listing.id, subId, sku, productId: product.id };
+}
+
+async function barcodePng(page: Page, code: string, file: string) {
+  const sheet = await page.context().newPage();
+  await sheet.setContent(`<body style="margin:0;background:#fff;padding:24px;display:inline-block">${ean13Svg(code, { moduleWidth: 4, height: 160 })}</body>`);
+  await sheet.locator('body').screenshot({ path: file });
+  await sheet.close();
+}
+
+function trackErrors(page: Page, sink: string[]) {
+  page.on('pageerror', (e) => sink.push(`pageerror ${e.message.slice(0, 200)}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) sink.push(`console ${m.text().slice(0, 200)}`);
+  });
+}
+
+async function overflowOf(page: Page) {
+  return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+}
+
+/** Signed-in desk tests start with a hub already chosen so the one-time popup cannot race the clicks. */
+async function presetHub(ctx: BrowserContext) {
+  await ctx.addInitScript(() => {
+    localStorage.setItem('psl_hub_selected', '1');
+    localStorage.setItem('psl_active_hub_slug', 'churachandpur');
+  });
+}
+
+async function openStockDesk(page: Page, listingId: string) {
+  await page.goto(`${BASE_URL}/workspace/owner?tab=shop_kitchen&listing=${listingId}`, { waitUntil: 'load' });
+  const tab = page.getByRole('button', { name: /^\s*Quick Stock \(/ }).first();
+  await tab.click({ timeout: 90_000 });
+  await expect(page.getByTestId('inventory-quota-meters')).toBeVisible({ timeout: 45_000 });
+}
+
+async function wedge(page: Page, code: string) {
+  await page.locator('body').click({ position: { x: 2, y: 2 } });
+  await page.keyboard.type(code, { delay: 8 });
+  await page.keyboard.press('Enter');
+}
+
+test('S1-08 (S1-F1) no free staff seat: invite refused in DB and disabled in the Team tab', async ({ browser }) => {
+  // `owner` (booking_starter, 1 seat) used its seat in S1-04.
+  const refused = await owner.client.rpc('create_staff_qr_invite', {
+    p_listing_id: eventListingId,
+    p_vertical_scopes: ['event_gate_scanner'],
+    p_permissions: null,
+  });
+  expect(refused.error?.code).toBe('P0001');
+  expect(refused.error?.message).toBe(NO_SEAT_MESSAGE);
+  const state = await owner.client.rpc('get_staff_seat_state', { p_listing_id: eventListingId });
+  expect(state.data).toMatchObject({ used: 1, limit: 1, has_free_seat: false });
+
+  shops.all = await makeShop('all', 'merchant_all_in_one_starter', 1);
+  shops.starter = await makeShop('starter', 'shop_catalogue_starter', 2);
+  shops.free = await makeShop('free', null, 3);
+  const freeRefused = await shops.free.user.client.rpc('create_staff_qr_invite', {
+    p_listing_id: shops.free.listingId,
+    p_vertical_scopes: ['enquiries'],
+    p_permissions: null,
+  });
+  expect(freeRefused.error?.message).toBe(NO_SEAT_MESSAGE);
+  const allowed = await shops.all.user.client.rpc('create_staff_qr_invite', {
+    p_listing_id: shops.all.listingId,
+    p_vertical_scopes: ['enquiries'],
+    p_permissions: null,
+  });
+  expect(allowed.error).toBeNull();
+  const foreign = await shops.free.user.client.rpc('get_staff_seat_state', { p_listing_id: eventListingId });
+  expect(foreign.error?.message || '').toMatch(/Forbidden/);
+
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await presetHub(ctx);
+  const page = await ctx.newPage();
+  await uiLogin(page, owner.email);
+  await page.goto(`${BASE_URL}/workspace/owner?tab=staff`, { waitUntil: 'load' });
+  await expect(page.getByTestId('staff-delegation-manager')).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId('staff-qr-seat-hint')).toContainText('1 / 1 seats used', { timeout: 45_000 });
+  await expect(page.getByTestId('open-staff-invite-qr-btn')).toBeDisabled();
+  await expect(page.getByTestId('open-staff-invite-qr-btn')).toContainText('Show Join Staff QR');
+  expect(await overflowOf(page)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: path.join(SHOT_DIR, 's1b-team-no-seat.png') });
+  await ctx.close();
+  flow(CH, 'S1-08 staff seat guard', 'PASS', 'P0001 for full + free owners; allowed with a free seat; button disabled with 1/1 hint');
+});
+
+test('S1-09 (S1-F2) brand-new visitor on a /q table link gets no hub popup', async ({ browser }) => {
+  const restId = fixtures.listings.restaurant.id;
+  const popup = (p: Page) => p.getByTestId('hub-welcome-select-churachandpur');
+
+  const control = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const c = await control.newPage();
+  await c.goto(`${BASE_URL}/explore`, { waitUntil: 'load' });
+  await expect(popup(c)).toBeVisible({ timeout: 30_000 });
+  await control.close();
+
+  for (const link of [`/q/l/${restId}?t=menu&table=3`, `/q/t/${restId}/3`, `/q/b/BKQ-${RUN}?o=1234`]) {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    await page.goto(`${BASE_URL}${link}`, { waitUntil: 'load' });
+    if (!link.startsWith('/q/b/')) {
+      await page.waitForURL((u) => u.pathname === `/listing/${restId}` && u.searchParams.get('table') === '3', { timeout: 60_000 });
+    }
+    await page.waitForTimeout(6_000);
+    await expect(popup(page), link).toHaveCount(0);
+    if (!link.startsWith('/q/b/')) {
+      expect(await page.evaluate(() => localStorage.getItem('psl_active_hub_slug'))).toBe('churachandpur');
+      await page.goto(`${BASE_URL}/explore`, { waitUntil: 'load' });
+      await page.waitForTimeout(4_000);
+      await expect(popup(page), `${link} then /explore`).toHaveCount(0);
+    }
+    await ctx.close();
+  }
+  flow(CH, 'S1-09 /q hub popup', 'PASS', '0 popups on listing/table/pass links; hub remembered; control /explore still asks');
+});
+
+test('S1-10 (S1-F3) verified review fields cannot be forged; a real POS receipt earns the badge', async ({ page }) => {
+  const shop = shops.all;
+  const sale = await shop.user.client.rpc('create_pos_counter_sale', {
+    p_listing_id: shop.listingId,
+    p_vertical_mode: 'shop',
+    p_items: [{ product_id: shop.productId, title: 'QR Rice all', sku: shop.sku, qty: 1, unit_price_inr: 75, is_custom: false }],
+    p_payment_method: 'cash',
+    p_cash_tendered_inr: 75,
+  });
+  expect(sale.error).toBeNull();
+  const receipt = String(sale.data?.receipt_code || '');
+  expect(receipt.length).toBeGreaterThan(3);
+
+  const buyer = await makeUser('forger');
+  const forged = {
+    verified_purchase_source: 'pos_counter',
+    verified_receipt_code: receipt,
+    verified_at: new Date().toISOString(),
+    is_verified_customer: true,
+  };
+  const ins = await buyer.client
+    .from('reviews')
+    .insert({ listing_id: shop.listingId, user_id: buyer.id, reviewer_name: 'Forger', author_name: 'Forger', rating: 4, comment: 'direct insert', ...forged })
+    .select('id')
+    .single();
+  expect(ins.error).toBeNull();
+  const reviewId = ins.data!.id as string;
+  const read = async () => (await sb.from('reviews').select('*').eq('id', reviewId).single()).data!;
+  const clean = { verified_purchase_source: null, verified_receipt_code: null, verified_at: null, is_verified_customer: false };
+  expect(await read()).toMatchObject(clean);
+
+  await buyer.client.from('reviews').update({ ...forged, owner_reply: 'forged reply', is_flagged: true }).eq('id', reviewId);
+  expect(await read()).toMatchObject({ ...clean, owner_reply: null });
+  expect((await read()).is_flagged).not.toBe(true);
+
+  // The listing owner may reply but may not rewrite the customer's rating or text.
+  await shop.user.client.from('reviews').update({ rating: 1, comment: 'rewritten', owner_reply: 'Thank you' }).eq('id', reviewId);
+  expect(await read()).toMatchObject({ rating: 4, comment: 'direct insert', owner_reply: 'Thank you' });
+
+  // Trusted RPCs still write their own columns.
+  const reporter = await makeUser('reporter');
+  const rep = await reporter.client.rpc('report_review_i4', { p_review_id: reviewId, p_reason: 'spam_fake' });
+  expect(rep.error).toBeNull();
+  expect(await read()).toMatchObject({ is_flagged: true, flag_reason: 'spam_fake' });
+  const flagged = await shop.user.client.rpc('flag_listing_review', { p_review_id: reviewId, p_reason: 'owner flag test' });
+  expect(flagged.error).toBeNull();
+  expect(await read()).toMatchObject({ is_flagged: true, flag_reason: 'owner flag test' });
+  const replied = await shop.user.client.rpc('reply_to_review_i4', { p_review_id: reviewId, p_reply_text: 'Thanks again' });
+  expect(replied.error).toBeNull();
+  expect((await read()).owner_reply).toBe('Thanks again');
+
+  const verified = await buyer.client.rpc('submit_verified_counter_review', {
+    p_listing_id: shop.listingId,
+    p_rating: 5,
+    p_comment: 'bought at the counter',
+    p_reviewer_name: 'Counter Buyer',
+    p_receipt_code: receipt,
+  });
+  expect(verified.error).toBeNull();
+  expect(await read()).toMatchObject({ verified_purchase_source: 'pos_counter', verified_receipt_code: receipt.toUpperCase(), is_verified_customer: true });
+
+  await page.goto(`${BASE_URL}/listing/${shop.listingId}?tab=reviews&hub=churachandpur&qr=1`, { waitUntil: 'load' });
+  const badge = page.getByText('Verified Counter Buyer', { exact: true }).first();
+  await badge.scrollIntoViewIfNeeded({ timeout: 90_000 });
+  await expect(badge).toBeVisible();
+  await page.screenshot({ path: path.join(SHOT_DIR, 's1b-verified-badge.png') });
+  flow(CH, 'S1-10 review integrity', 'PASS', `forged fields dropped; ${receipt} → Verified Counter Buyer; report/flag/reply RPCs still work`);
+});
+
+test('S1-11 inventory_sku_scan: gallery barcode fills SKU, quick check restocks, free tier locked', async ({ browser }) => {
+  for (const key of ['starter', 'all'] as const) {
+    const shop = shops[key];
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await presetHub(ctx);
+    const page = await ctx.newPage();
+    await uiLogin(page, shop.user.email);
+    await openStockDesk(page, shop.listingId);
+
+    const png = path.join(QR_DIR, `sku-${key}-${RUN}.png`);
+    await barcodePng(page, shop.sku, png);
+    await page.getByTestId('sku-quick-check-btn').click();
+    await page.getByTestId('scanner-gallery-input').setInputFiles(png);
+    await expect(page.getByTestId('sku-quick-card')).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByTestId('sku-quick-price')).toHaveText('₹75');
+    await expect(page.getByTestId('sku-quick-status')).toHaveText('Published');
+    await expect(page.getByTestId('sku-quick-scanner')).toHaveCount(0, { timeout: 15_000 });
+    const stockNow = async () => Number((await sb.from('marketplace_products').select('stock_quantity').eq('id', shop.productId).single()).data?.stock_quantity);
+    let expected = await stockNow();
+    for (const delta of [1, 5, 10]) {
+      await page.getByTestId(`sku-quick-add-${delta}`).click();
+      expected += delta;
+      await expect(page.getByTestId('sku-quick-stock')).toHaveText(`Stock: ${expected}`);
+      expect(await stockNow()).toBe(expected);
+    }
+    expect(await overflowOf(page)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: path.join(SHOT_DIR, `s1b-quick-stock-${key}.png`) });
+
+    // Add Product: the gallery barcode fills the SKU field and it is saved.
+    const newSku = normalizeEan13(`88${shop.sku.slice(2, 12)}`)!;
+    const newPng = path.join(QR_DIR, `sku-new-${key}-${RUN}.png`);
+    await barcodePng(page, newSku, newPng);
+    await page.getByRole('button', { name: 'Add Product', exact: true }).first().click();
+    await page.getByPlaceholder('e.g. Organic Hill Honey (500g Glass Jar)').fill(`QR Scanned ${key}`);
+    await page.getByTestId('sku-field-scan-btn').click();
+    await page.getByTestId('scanner-gallery-input').setInputFiles(newPng);
+    await expect(page.getByTestId('shop-product-sku-input')).toHaveValue(newSku, { timeout: 45_000 });
+    await expect(page.getByTestId('sku-field-scanner')).toHaveCount(0, { timeout: 15_000 });
+    await page.getByRole('button', { name: 'Save Product', exact: true }).click();
+    await page.getByRole('button', { name: 'Add Product', exact: true }).last().click();
+    await expect
+      .poll(async () => (await sb.from('marketplace_products').select('sku').eq('listing_id', shop.listingId).eq('title', `QR Scanned ${key}`).maybeSingle()).data?.sku, { timeout: 30_000 })
+      .toBe(newSku);
+    await ctx.close();
+  }
+
+  // Staff on the Quick Stock desk use the owner's entitlement.
+  const invite = await shops.all.user.client.rpc('create_staff_qr_invite', {
+    p_listing_id: shops.all.listingId,
+    p_vertical_scopes: ['kitchen_shop_stock'],
+    p_permissions: null,
+  });
+  expect(invite.error).toBeNull();
+  const stocker = await makeUser('stocker');
+  const claim = await stocker.client.rpc('claim_staff_qr_invite', { p_token: invite.data.token });
+  expect(claim.error).toBeNull();
+  const staffCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await presetHub(staffCtx);
+  const sp = await staffCtx.newPage();
+  await uiLogin(sp, stocker.email);
+  await sp.goto(`${BASE_URL}/workspace/staff`, { waitUntil: 'load' });
+  await sp.getByTestId('staff-quick-card-quick-stock').click({ timeout: 90_000 });
+  await sp.getByTestId('sku-quick-check-btn').click({ timeout: 45_000 });
+  await sp.getByTestId('scanner-gallery-input').setInputFiles(path.join(QR_DIR, `sku-all-${RUN}.png`));
+  await expect(sp.getByTestId('sku-quick-card')).toBeVisible({ timeout: 45_000 });
+  await expect(sp.getByTestId('sku-quick-scanner')).toHaveCount(0, { timeout: 15_000 });
+  const before = Number((await sb.from('marketplace_products').select('stock_quantity').eq('id', shops.all.productId).single()).data?.stock_quantity);
+  await sp.getByTestId('sku-quick-add-1').click();
+  await expect(sp.getByTestId('sku-quick-stock')).toHaveText(`Stock: ${before + 1}`);
+  await expect
+    .poll(async () => Number((await sb.from('marketplace_products').select('stock_quantity').eq('id', shops.all.productId).single()).data?.stock_quantity))
+    .toBe(before + 1);
+  await staffCtx.close();
+
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await presetHub(ctx);
+  const page = await ctx.newPage();
+  await uiLogin(page, shops.free.user.email);
+  await openStockDesk(page, shops.free.listingId);
+  await expect(page.getByTestId('sku-quick-check-locked')).toHaveAttribute('href', '/pricing');
+  await expect(page.getByTestId('sku-quick-check-btn')).toHaveCount(0);
+  await page.getByRole('button', { name: /^\s*Edit\s*$/ }).first().click();
+  await expect(page.getByTestId('sku-field-scan-locked')).toBeVisible();
+  await expect(page.getByTestId('sku-field-scan-btn')).toHaveCount(0);
+  await page.screenshot({ path: path.join(SHOT_DIR, 's1b-sku-locked-free.png') });
+  await ctx.close();
+  flow(CH, 'S1-11 SKU scan', 'PASS', 'starter + all-in-one: scan → price/status, +1/+5/+10, SKU saved; staff restock; free tier locked');
+});
+
+test('S1-12 pos_barcode_billing gates the camera button and the HID wedge', async ({ browser }) => {
+  // Shop Starter has no POS; grant POS only, so barcode billing stays off.
+  const { error } = await sb.from('user_subscriptions').update({ entitlement_overrides: { features: { can_use_pos: true } } }).eq('id', shops.starter.subId!);
+  expect(error).toBeNull();
+
+  for (const [key, allowed] of [['starter', false], ['all', true]] as const) {
+    const shop = shops[key];
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await presetHub(ctx);
+    const page = await ctx.newPage();
+    await uiLogin(page, shop.user.email);
+    await page.goto(`${BASE_URL}/workspace/pos?listing=${shop.listingId}`, { waitUntil: 'load' });
+    const camera = page.getByTestId('pos-camera-scan-btn');
+    const locked = page.getByTestId('pos-camera-scan-locked');
+    await expect(allowed ? camera : locked).toBeVisible({ timeout: 90_000 });
+    await expect(allowed ? locked : camera).toHaveCount(0);
+    const charge = page.getByTestId('pos-charge-btn').filter({ visible: true }).first();
+    await expect(charge).toContainText('Add Items to Bill');
+    await page.waitForTimeout(1_500);
+    await wedge(page, shop.sku);
+    if (allowed) {
+      await expect(charge).toContainText('Charge', { timeout: 20_000 });
+    } else {
+      await page.waitForTimeout(2_000);
+      await expect(charge).toContainText('Add Items to Bill');
+    }
+    await page.screenshot({ path: path.join(SHOT_DIR, `s1b-pos-${key}.png`) });
+    await ctx.close();
+  }
+  flow(CH, 'S1-12 POS barcode gate', 'PASS', 'false → locked pill, wedge ignored; true → camera button, wedge adds the item');
+});
+
+test('S1-13 homepage plan cards carry the same QR features as the plans (0 overflow, 0 errors)', async ({ browser }) => {
+  const keys = ['counter_qr_posters', 'inventory_sku_scan', 'pos_barcode_billing', 'qr_checkin_gate'];
+  const { data: plans } = await sb
+    .from('subscription_plans')
+    .select('slug, features')
+    .eq('is_active', true)
+    .eq('is_featured', true)
+    .eq('is_public_comparison', true)
+    .eq('target_scope', 'public');
+  const expected = new Map((plans || []).map((p) => [p.slug as string, keys.filter((k) => (p.features as Record<string, unknown>)?.[k] === true)]));
+
+  for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+    const ctx = await browser.newContext({ viewport: vp });
+    const page = await ctx.newPage();
+    const errors: string[] = [];
+    trackErrors(page, errors);
+    await page.goto(`${BASE_URL}/?hub=churachandpur&qr=1`, { waitUntil: 'load' });
+    const strip = page.getByTestId('landing-featured-plans-strip');
+    await strip.scrollIntoViewIfNeeded({ timeout: 90_000 });
+    let checked = 0;
+    for (const [slug, flags] of expected) {
+      if (!flags.length) continue;
+      const got = await strip.getByTestId(`landing-plan-qr-perks-${slug}`).locator('li').evaluateAll((els) => els.map((e) => e.getAttribute('data-perk')));
+      expect(got.sort(), `${slug} ${vp.width}`).toEqual([...flags].sort());
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(await overflowOf(page), `home ${vp.width}`).toBeLessThanOrEqual(1);
+    await strip.screenshot({ path: path.join(SHOT_DIR, `s1b-home-plans-${vp.width}.png`) });
+
+    await page.goto(`${BASE_URL}/pricing`, { waitUntil: 'load' });
+    await expect(page.getByText('Inventory SKU Barcode Scan & Restock').first()).toBeAttached({ timeout: 90_000 });
+    await expect(page.getByText('POS Barcode Billing (camera + USB scanner)').first()).toBeAttached();
+    expect(await overflowOf(page), `pricing ${vp.width}`).toBeLessThanOrEqual(1);
+    expect(errors, `errors ${vp.width}`).toEqual([]);
+    await ctx.close();
+  }
+  flow(CH, 'S1-13 homepage plan parity', 'PASS', `${[...expected].filter(([, f]) => f.length).length} featured plans match; 390 + 1440, 0 overflow, 0 errors`);
 });

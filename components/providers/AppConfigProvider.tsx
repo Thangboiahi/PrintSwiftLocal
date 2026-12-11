@@ -135,6 +135,24 @@ function readUrlHubParam(): string {
   }
 }
 
+/**
+ * Landing from a printed QR (`?qr=1&hub=<slug>`, added by the /q routes): remember
+ * the scanned place's hub for first-time visitors instead of asking them.
+ * Returns true when the current URL is a QR landing.
+ */
+export function adoptHubFromQrLanding(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (new URLSearchParams(window.location.search).get('qr') !== '1') return false;
+  } catch {
+    return false;
+  }
+  const urlHub = readUrlHubParam();
+  // Never overwrite a hub the visitor already picked.
+  if (urlHub && !readStoredHubSlug()) persistActiveHubSlug(urlHub, true);
+  return true;
+}
+
 export function hasSynchronousExplicitHubChoice(defaultHubId?: string | null): boolean {
   if (typeof window === 'undefined') return true;
   if (defaultHubId) return true;

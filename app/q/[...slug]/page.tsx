@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 
+import { createServerSupabaseReadClient } from '@/lib/pick-n-drop/fare';
 import { parseQPath } from '@/lib/scanner/parse-scan-payload';
 import { QPassLandingClient } from '@/components/scanner/QPassLandingClient';
 
@@ -28,6 +29,21 @@ function toSearch(sp: Search): string {
   return s ? `?${s}` : '';
 }
 
+/**
+ * `qr=1` (+ the listing's hub) lets the app adopt the hub silently, so a first-time
+ * visitor scanning a table tent or signboard is not stopped by the hub popup.
+ */
+async function qrLandingParams(listingId: string): Promise<string> {
+  try {
+    const db = createServerSupabaseReadClient();
+    const { data } = (await db?.from('listings').select('hub:service_hubs(slug)').eq('id', listingId).maybeSingle()) ?? {};
+    const hub = (data as { hub?: { slug?: string } | null } | null | undefined)?.hub?.slug;
+    return hub ? `qr=1&hub=${encodeURIComponent(hub)}` : 'qr=1';
+  } catch {
+    return 'qr=1';
+  }
+}
+
 export default async function QRoutePage({
   params,
   searchParams,
@@ -44,17 +60,19 @@ export default async function QRoutePage({
   const enc = encodeURIComponent;
   switch (intent.kind) {
     case 'listing':
-      return redirect(`/listing/${enc(intent.listingId)}`);
+      return redirect(`/listing/${enc(intent.listingId)}?${await qrLandingParams(intent.listingId)}`);
     case 'table':
-      return redirect(`/listing/${enc(intent.listingId)}?action=restaurant&table=${enc(intent.table)}`);
+      return redirect(
+        `/listing/${enc(intent.listingId)}?action=restaurant&table=${enc(intent.table)}&${await qrLandingParams(intent.listingId)}`
+      );
     case 'review':
       return redirect(
-        `/listing/${enc(intent.listingId)}?tab=reviews&t=review${intent.receiptCode ? `&rc=${enc(intent.receiptCode)}` : ''}`
+        `/listing/${enc(intent.listingId)}?tab=reviews&t=review${intent.receiptCode ? `&rc=${enc(intent.receiptCode)}` : ''}&${await qrLandingParams(intent.listingId)}`
       );
     case 'print_drop':
-      return redirect(`/listing/${enc(intent.listingId)}?action=print`);
+      return redirect(`/listing/${enc(intent.listingId)}?action=print&${await qrLandingParams(intent.listingId)}`);
     case 'promo':
-      return redirect(`/pricing?promo=${enc(intent.code)}`);
+      return redirect(`/pricing?promo=${enc(intent.code)}&qr=1`);
     default:
       return <QPassLandingClient intent={intent} />;
   }

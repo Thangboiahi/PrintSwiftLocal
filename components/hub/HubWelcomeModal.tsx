@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  adoptHubFromQrLanding,
   hasSynchronousExplicitHubChoice,
   useHub,
 } from '@/components/providers/AppConfigProvider';
@@ -64,11 +65,12 @@ export function HubWelcomeModal() {
     pathname.startsWith('/login') ||
     pathname.startsWith('/signup') ||
     pathname.startsWith('/auth') ||
-    pathname.startsWith('/onboarding');
+    pathname.startsWith('/onboarding') ||
+    pathname.startsWith('/q/');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (isSuppressedRoute) {
+    if (isSuppressedRoute || adoptHubFromQrLanding()) {
       setIsOpen(false);
       return;
     }
@@ -87,6 +89,7 @@ export function HubWelcomeModal() {
     }
     setIsOpen(true);
   }, [
+    pathname,
     isSuppressedRoute,
     welcomeBanner,
     hasExplicitHubChoice,

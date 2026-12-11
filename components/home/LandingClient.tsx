@@ -39,6 +39,7 @@ import {
   Users,
   Wallet,
   Wifi,
+  QrCode,
 } from 'lucide-react';
 import {
   FALLBACK_VEHICLE_TYPES,
@@ -2803,10 +2804,11 @@ export default function LandingClient({
                       ? 'quarterly'
                       : 'monthly';
 
-                const perks =
-                  Array.isArray(plan.displayPerks) && plan.displayPerks.length > 0
-                    ? plan.displayPerks.slice(0, 6)
-                    : [];
+                // QR & scanner capabilities get their own compact chip row so the
+                // 6-line cap never hides them (parity with /pricing).
+                const allPerks = Array.isArray(plan.displayPerks) ? plan.displayPerks : [];
+                const perks = allPerks.filter((p) => p.category !== 'qr').slice(0, 6);
+                const qrPerks = allPerks.filter((p) => p.category === 'qr');
 
                 return (
                   <motion.div
@@ -2932,13 +2934,32 @@ export default function LandingClient({
                         )}
                       </div>
 
-                      {/* Dynamic Enabled Perks Only (max 6) */}
+                      {/* Dynamic Enabled Perks Only (max 6 + QR chips) */}
                       {perks.length > 0 && (
                         <ul className="mt-3 space-y-1.5 border-t border-[var(--ps-border)]/70 pt-2.5 text-[11.5px] text-[var(--ps-text)]">
                           {perks.map((perk) => (
                             <li key={perk.key} className="flex items-start gap-1.5">
                               <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                               <span className="leading-snug">{perk.text}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {qrPerks.length > 0 && (
+                        <ul
+                          aria-label="QR and scanner features"
+                          data-testid={`landing-plan-qr-perks-${plan.slug}`}
+                          className="mt-2.5 flex flex-wrap gap-1"
+                        >
+                          {qrPerks.map((perk) => (
+                            <li
+                              key={perk.key}
+                              data-perk={perk.key}
+                              title={perk.text}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text)]"
+                            >
+                              <QrCode className="h-3 w-3 shrink-0 text-[var(--ps-accent)]" />
+                              <span>{perk.label}</span>
                             </li>
                           ))}
                         </ul>

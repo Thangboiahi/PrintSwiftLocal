@@ -469,3 +469,26 @@ Spec `tests/e2e/full-sim/13-qr-scanner-suite.spec.ts` ran against the production
 - S1-F2 (P2): a brand-new user who opens a `/q/...` link after signing up sees the one-time hub welcome modal over the pass landing. It works, but it is one extra tap.
 - S1-F3 (P2, design): `trg_fn_reviews_guard_and_stamp_i4` still uses `current_user` to tell client from trusted writes (the D-15 pattern). The v40-S1 code uses the JWT role, but this older trigger was not changed.
 - First Load JS: `/` 546 → 550 kB and shared 125 → 126 kB against the pre-Milestone-A build; that baseline also predates v40-F1/P2, so the delta is not all v40-S1. The scanner libraries themselves add 0 bytes to `/` and `/explore` (S1-07 + manifest scan); the header button stub is the only always-loaded piece.
+
+## v40-S1b — Scanner closeout (2026-12-11)
+
+Migration `20261228_v40s1b_scanner_closeout.sql` applied. Spec 13 extended to 13 tests and run against the production build: **13/13 PASS.**
+
+| ID | Check | Result |
+|---|---|---|
+| S1-08 | S1-F1: full and no-seat owners get `P0001` from `create_staff_qr_invite`; a free seat allows it; "Show Join Staff QR" disabled with `1 / 1 seats used` | PASS |
+| S1-09 | S1-F2: brand-new visitor on `/q/*` listing, table and pass links sees no hub popup; hub remembered; plain `/explore` still asks | PASS |
+| S1-10 | S1-F3: forged `verified_purchase_source` / `verified_receipt_code` dropped; a real POS receipt shows "Verified Counter Buyer"; report, flag and reply still work | PASS |
+| S1-11 | `inventory_sku_scan`: barcode fills SKU, quick check +1/+5/+10 on Starter and All-in-One, staff restock, locked on Free Tier | PASS |
+| S1-12 | `pos_barcode_billing`: false → locked pill and HID wedge ignored; true → camera button and wedge add | PASS |
+| S1-13 | Homepage plan cards show the QR/scanner perks of 7 featured plans; 390 and 1440 px, 0 overflow, 0 console/page errors | PASS |
+
+**Closed:** S1-F1, S1-F2, S1-F3.
+
+**Found and fixed during this run:**
+- S1-F4 (P1, from v40-S1): staff who joined by QR saw only the enquiries desk. `claim_staff_qr_invite` stores `vertical_scopes` as a `{scope: true}` map and the Staff Desk read only lists. Fixed in the client (`parseStaffScopes` in `lib/supabase/delegations.ts`); the server permission check already accepted both shapes.
+- Homepage plan cards cut the QR perks off after six items. They now have their own chip row.
+
+**Open (P2):** when an existing staff member claims a QR invite again, `claim_staff_qr_invite` replaces their earlier scope list with the invite scopes.
+
+**Teardown:** 0 e2e auth users, profiles, listings, products, tickets, staff QR invites, delegations, orphan rows or new storage objects (checked by SQL).

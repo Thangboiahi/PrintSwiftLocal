@@ -92,6 +92,7 @@ import { PosShiftModal } from '@/components/workspaces/pos/PosShiftModal';
 import { PosRecentReceiptsDrawer } from '@/components/workspaces/pos/PosRecentReceiptsDrawer';
 import { PosHardwareModal } from '@/components/workspaces/pos/PosHardwareModal';
 import { useOwnerCapabilities } from '@/lib/subscriptions/entitlements';
+import { useScannerEntitlements } from '@/lib/scanner/use-scanner-entitlements';
 
 export interface PosTerminalClientProps {
   authorizedHats: CanonicalWorkspaceHat[];
@@ -610,13 +611,21 @@ export function PosTerminalClient({
     toast.info(`Unknown barcode: ${code}. Add as custom item?`);
   }, []);
 
+  // v40-S1b: camera + HID barcode billing is a plan feature (`pos_barcode_billing`).
+  const scannerEnt = useScannerEntitlements(
+    selectedListing?.owner_id ?? null,
+    selectedListing?.id ?? null,
+    isSuperAdmin
+  );
+  const canBarcodeBill = !scannerEnt.isLoading && scannerEnt.posBarcodeBilling;
+
   const {
     isReady: isScannerReady,
     resolveProduct: resolvePosProduct,
     isMuted: isSoundMuted,
     toggleMute: toggleSoundMute,
   } = usePosBarcodeScanner({
-    enabled: Boolean(selectedListing) && canUsePos && !isCameraScannerOpen,
+    enabled: Boolean(selectedListing) && canUsePos && canBarcodeBill && !isCameraScannerOpen,
     products,
     includeVaultDrafts,
     onProductScanned: handleBarcodeProductScanned,
@@ -1628,7 +1637,7 @@ export function PosTerminalClient({
             >
               <Barcode className="h-4 w-4 text-[var(--ps-accent)]" />
               <span className="hidden xl:inline text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                {isScannerReady ? 'Scanner' : 'Scanner Off'}
+                {isScannerReady && canBarcodeBill ? 'Scanner' : 'Scanner Off'}
               </span>
               <button
                 type="button"
@@ -1644,16 +1653,29 @@ export function PosTerminalClient({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsCameraScannerOpen(true)}
-              data-testid="pos-camera-scan-btn"
-              title="Scan SKU barcodes with the camera"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-            >
-              <ScanLine className="h-4 w-4 text-[var(--ps-accent)]" />
-              <span className="hidden sm:inline">Scan</span>
-            </button>
+            {canBarcodeBill ? (
+              <button
+                type="button"
+                onClick={() => setIsCameraScannerOpen(true)}
+                data-testid="pos-camera-scan-btn"
+                title="Scan SKU barcodes with the camera"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              >
+                <ScanLine className="h-4 w-4 text-[var(--ps-accent)]" />
+                <span className="hidden sm:inline">Scan</span>
+              </button>
+            ) : !scannerEnt.isLoading ? (
+              <Link
+                href="/pricing"
+                data-testid="pos-camera-scan-locked"
+                title="Barcode billing is not on this plan. Upgrade or add Counter POS."
+                aria-label="Barcode billing is locked. See plans"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+              >
+                <Lock className="h-4 w-4" />
+                <span className="hidden sm:inline">Scan · Upgrade</span>
+              </Link>
+            ) : null}
 
             {/* POS Hardware Settings (v36a) */}
             <button
@@ -3033,7 +3055,7 @@ export function PosTerminalClient({
       {/* POS HARDWARE CONFIGURATION MODAL (v36a)                           */}
       {/* ================================================================= */}
       <LazyUniversalScannerModal
-        open={isCameraScannerOpen}
+        open={isCameraScannerOpen && canBarcodeBill}
         onClose={() => setIsCameraScannerOpen(false)}
         mode="continuous"
         title="Scan items into the bill"

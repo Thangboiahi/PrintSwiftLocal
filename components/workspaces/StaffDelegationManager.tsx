@@ -267,6 +267,12 @@ export function StaffDelegationManager({
   const [editScopesDraft, setEditScopesDraft] = useState<string[]>([]);
   const [isQrInviteOpen, setIsQrInviteOpen] = useState(false);
   const [editSubmitAttempted, setEditSubmitAttempted] = useState(false);
+  // v40-S1b: same seat numbers create_staff_qr_invite enforces (active + pending).
+  const [qrSeats, setQrSeats] = useState<{
+    used: number;
+    limit: number | null;
+    has_free_seat: boolean;
+  } | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
 
@@ -311,6 +317,14 @@ export function StaffDelegationManager({
     }
   }, [currentAuthUserId, entitlements]);
 
+  const loadQrSeats = useCallback(async () => {
+    if (!validListingId || !currentAuthUserId || !isSupabaseConfigured()) return;
+    const { data, error } = await supabase.rpc('get_staff_seat_state', {
+      p_listing_id: validListingId,
+    });
+    setQrSeats(error || !data ? null : (data as { used: number; limit: number | null; has_free_seat: boolean }));
+  }, [validListingId, currentAuthUserId]);
+
   const loadDelegations = useCallback(async () => {
     if (!validListingId) {
       setDelegations([]);
@@ -338,9 +352,16 @@ export function StaffDelegationManager({
     const timer = window.setTimeout(() => {
       void loadDelegations();
       void loadSeatSummary();
+      void loadQrSeats();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadDelegations, loadSeatSummary]);
+  }, [loadDelegations, loadSeatSummary, loadQrSeats]);
+
+  // Invites, revokes and restores change the list; re-read the seat count with it.
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadQrSeats(), 0);
+    return () => window.clearTimeout(timer);
+  }, [delegations, loadQrSeats]);
 
   const activeVertical: ListingVertical = useMemo(() => {
     if (inviteTargetListingId && availableListings) {
@@ -427,6 +448,8 @@ export function StaffDelegationManager({
   const isStaffQuotaReached =
     isStaffingDisabled ||
     (seatQuota.limit !== null && effectiveUsedSeats >= seatQuota.limit);
+
+  const noFreeQrSeat = qrSeats ? !qrSeats.has_free_seat : isStaffQuotaReached;
 
   const authUserId = authUser?.id;
   const existingStaffIds = useMemo(() => {
@@ -847,13 +870,13 @@ export function StaffDelegationManager({
           {validListingId && (
             <button
               type="button"
-              disabled={isStaffQuotaReached}
+              disabled={noFreeQrSeat}
               onClick={() => setIsQrInviteOpen(true)}
               data-testid="open-staff-invite-qr-btn"
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <QrCode className="h-4 w-4" />
-              <span>Invite by QR</span>
+              <span>Show Join Staff QR</span>
             </button>
           )}
           <button
@@ -868,6 +891,18 @@ export function StaffDelegationManager({
           </button>
         </div>
       </div>
+
+      {validListingId && qrSeats && !qrSeats.has_free_seat && (
+        <p
+          data-testid="staff-qr-seat-hint"
+          className="text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+        >
+          {qrSeats.used} / {qrSeats.limit ?? 0} seats used —{' '}
+          <a href="/pricing" className="inline-flex min-h-[44px] items-center underline">
+            Upgrade for more seats
+          </a>
+        </p>
+      )}
 
       {/* Live Staff Seat Meter */}
       <div

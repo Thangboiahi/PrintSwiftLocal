@@ -80,6 +80,7 @@ import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitl
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { bindSavedEntityImage } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
+import { ShopSkuQuickCheck, SkuScanButton } from '@/components/scanner/ShopSkuTools';
 import { PosReceiptModal } from '@/components/workspaces/pos/PosReceiptModal';
 import {
   buildPosReceiptFromOrderRow,
@@ -126,6 +127,7 @@ interface MarketplaceStockRow {
   shop_category_tag: string | null;
   thumbnail_url?: string | null;
   stock_count?: number | null;
+  sku?: string | null;
   sku_variant_note?: string | null;
   supports_pick_n_drop?: boolean | null;
   in_stock: boolean;
@@ -161,6 +163,7 @@ interface ShopProductDraft {
   unit: string;
   unit_label: string;
   stock_count: string;
+  sku: string;
   sku_variant_note: string;
   supports_pick_n_drop: boolean;
   in_stock: boolean;
@@ -179,6 +182,7 @@ const EMPTY_SHOP_PRODUCT_DRAFT: ShopProductDraft = {
   unit: 'Piece',
   unit_label: '1 Piece',
   stock_count: '',
+  sku: '',
   sku_variant_note: '',
   supports_pick_n_drop: true,
   in_stock: true,
@@ -302,6 +306,7 @@ export function OwnerCommerceManager({
       hub_id: string | null;
       listing_vertical: string;
       payment_refund_policy: string | null;
+      owner_id: string | null;
     }>
   >([]);
   const [selectedListingId, setSelectedListingId] = useState<string>(
@@ -446,18 +451,19 @@ export function OwnerCommerceManager({
           hub_id: string | null;
           locality: string;
           payment_refund_policy: string | null;
+          owner_id: string | null;
         }
       >();
 
       if (isSupabaseConfigured() && ids.length > 0) {
         let { data, error } = await supabase
           .from('listings')
-          .select('id, listing_vertical, hub_id, locality, payment_refund_policy')
+          .select('id, listing_vertical, hub_id, locality, payment_refund_policy, owner_id')
           .in('id', ids);
         if (error) {
           const fallback = await supabase
             .from('listings')
-            .select('id, listing_vertical, hub_id, locality')
+            .select('id, listing_vertical, hub_id, locality, owner_id')
             .in('id', ids);
           data = fallback.data as typeof data;
           error = fallback.error;
@@ -472,6 +478,7 @@ export function OwnerCommerceManager({
                 typeof r.payment_refund_policy === 'string'
                   ? r.payment_refund_policy
                   : null,
+              owner_id: r.owner_id ? String(r.owner_id) : null,
             });
           }
         }
@@ -487,6 +494,7 @@ export function OwnerCommerceManager({
           listing_vertical:
             dbMeta?.listing_vertical || l.listing_vertical || 'standard',
           payment_refund_policy: dbMeta?.payment_refund_policy ?? null,
+          owner_id: dbMeta?.owner_id ?? l.ownerId ?? l.owner_id ?? null,
         };
       });
 
@@ -530,8 +538,8 @@ export function OwnerCommerceManager({
 
   const selectedListingOwnerId = useMemo(() => {
     const raw = listings.find((l) => l.id === selectedListing?.id);
-    return raw?.ownerId || user?.id || null;
-  }, [listings, selectedListing?.id, user?.id]);
+    return raw?.ownerId || selectedListing?.owner_id || user?.id || null;
+  }, [listings, selectedListing?.id, selectedListing?.owner_id, user?.id]);
 
   const {
     entitlements,
@@ -1575,6 +1583,7 @@ export function OwnerCommerceManager({
           productDraft.stock_count.trim() !== ''
             ? Math.max(0, Number(productDraft.stock_count) || 0)
             : null,
+        sku: productDraft.sku.trim() || null,
         sku_variant_note: productDraft.sku_variant_note.trim() || null,
         supports_pick_n_drop: productDraft.supports_pick_n_drop,
         ...(itemYoutubeEntitled ? { youtube_url: normalizedProdYt } : {}),
@@ -1666,9 +1675,12 @@ export function OwnerCommerceManager({
       if (uploadedProductPath) {
         await discardUploadedTempPaths([uploadedProductPath], accessToken);
       }
+      const message = (err as { message?: string } | null)?.message;
       setStatus(
         'error',
-        err instanceof Error ? err.message : 'Failed to save product.'
+        /uq_marketplace_products_listing_sku/.test(message || '')
+          ? 'Another product in this shop already uses that SKU.'
+          : message || 'Failed to save product.'
       );
     } finally {
       setIsSavingProduct(false);
@@ -3495,6 +3507,22 @@ export function OwnerCommerceManager({
                   ) : undefined
                 }
               />
+              {selectedListing && (
+                <ShopSkuQuickCheck
+                  ownerId={selectedListingOwnerId}
+                  listingId={selectedListing.id}
+                  isSuperAdmin={user?.role === 'super_admin'}
+                  onStockChanged={(productId, stock) =>
+                    setStockProducts((prev) =>
+                      prev.map((p) =>
+                        p.id === productId
+                          ? { ...p, stock_quantity: stock, stock_count: stock, track_inventory: true, in_stock: stock > 0 }
+                          : p
+                      )
+                    )
+                  }
+                />
+              )}
               <div
                 data-testid="inventory-quota-meters"
                 className="grid grid-cols-1 gap-2 sm:grid-cols-2"
@@ -3821,6 +3849,7 @@ export function OwnerCommerceManager({
                                             prod.stock_count != null
                                               ? String(prod.stock_count)
                                               : '',
+                                          sku: prod.sku || '',
                                           sku_variant_note:
                                             prod.sku_variant_note || '',
                                           supports_pick_n_drop:
@@ -4771,6 +4800,32 @@ export function OwnerCommerceManager({
                     className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
                   />
                 </label>
+
+                <div className="space-y-1 sm:col-span-2">
+                  <label htmlFor="shop-product-sku" className="font-semibold text-[var(--ps-text-muted)]">
+                    SKU / Barcode (Optional)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="shop-product-sku"
+                      data-testid="shop-product-sku-input"
+                      value={productDraft.sku}
+                      onChange={(e) =>
+                        setProductDraft((p) => ({ ...p, sku: e.target.value }))
+                      }
+                      placeholder="Type or scan the barcode"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs text-[var(--ps-text)]"
+                    />
+                    {selectedListing && (
+                      <SkuScanButton
+                        ownerId={selectedListingOwnerId}
+                        listingId={selectedListing.id}
+                        isSuperAdmin={user?.role === 'super_admin'}
+                        onValue={(sku) => setProductDraft((p) => ({ ...p, sku }))}
+                      />
+                    )}
+                  </div>
+                </div>
 
                 <label className="space-y-1">
                   <span className="font-semibold text-[var(--ps-text-muted)]">

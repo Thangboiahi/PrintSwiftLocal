@@ -38,6 +38,7 @@ import {
   fetchMyPendingStaffInvites,
   leaveStaffAssignment,
   normalizePermissionsJson,
+  parseStaffScopes,
   respondToStaffInvite,
   STAFF_INVITES_CHANGED_EVENT,
   type PendingStaffInvite,
@@ -59,6 +60,10 @@ const StaffSubTabSkeleton = () => (
   </div>
 );
 
+const ShopSkuQuickCheck = dynamic(
+  () => import('@/components/scanner/ShopSkuTools').then((m) => m.ShopSkuQuickCheck),
+  { ssr: false }
+);
 const OwnerCommerceManager = dynamic(
   () =>
     import('./commerce/OwnerCommerceManager').then(
@@ -221,9 +226,7 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
           const joinedListing = Array.isArray(raw.listings)
             ? (raw.listings[0] as Record<string, unknown> | undefined)
             : (raw.listings as Record<string, unknown> | null);
-          const scopes = Array.isArray(raw.vertical_scopes)
-            ? (raw.vertical_scopes as unknown[]).map((s) => String(s))
-            : [];
+          const scopes = parseStaffScopes(raw.vertical_scopes) ?? [];
           mergedInvitesMap.set(id, {
             id,
             listing_id: String(raw.listing_id || ''),
@@ -356,9 +359,7 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
           Boolean(ownerMeta?.planExpired);
 
         const perms = normalizePermissionsJson(row.permissions);
-        const scopes = Array.isArray(row.vertical_scopes)
-          ? (row.vertical_scopes as unknown[]).map((s) => String(s))
-          : ['enquiries'];
+        const scopes = parseStaffScopes(row.vertical_scopes) ?? ['enquiries'];
 
         mappedAssignments.push({
           delegationId: String(row.id || ''),
@@ -1301,6 +1302,13 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
                   </button>
                 )}
               </div>
+
+              {activeAssignment.listingVertical === 'shop_catalogue' && (
+                <ShopSkuQuickCheck
+                  ownerId={activeAssignment.ownerId}
+                  listingId={activeAssignment.listingId}
+                />
+              )}
 
               {(scopedListingsForDesk[0]?.businessDetails?.catalogue || [])
                 .length === 0 ? (
