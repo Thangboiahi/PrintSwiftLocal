@@ -983,9 +983,16 @@ test('SIM1-00 /admin Plans renders Vehicle & Fleet Starter + "+3 Vehicles & Rout
     await settle(a.page, 2000);
     await a.page.getByTestId('superadmin-desktop-sidebar-scroll-body').getByRole('button', { name: /Pricing|Plans/ }).first().click();
     await settle(a.page, 2500);
-    await expect(a.page.getByText('Vehicle & Fleet Starter').first()).toBeVisible({ timeout: 30_000 });
-    await expect(a.page.getByText('+3 Vehicles & Routes Pack').first()).toBeVisible();
+    await expect(a.page.getByRole('heading', { name: 'Vehicle & Fleet Starter' }).first()).toBeVisible({ timeout: 30_000 });
     expect(await overflowX(a.page)).toBeLessThanOrEqual(1);
+    await designCheck(a, CH, 'sim1-admin-base-plans');
+    // Add-on packs live under their own "Stackable Add-Ons" sub-tab.
+    await a.page.getByRole('tab', { name: /Stackable Add-Ons/ }).first().click();
+    await settle(a.page, 1500);
+    await expect(a.page.getByText('+3 Vehicles & Routes Pack').first()).toBeVisible({ timeout: 30_000 });
+    expect(await overflowX(a.page)).toBeLessThanOrEqual(1);
+    await designCheck(a, CH, 'sim1-admin-addon-packs');
+    flow(CH, 'admin plans', 'PASS', 'Vehicle & Fleet Starter + "+3 Vehicles & Routes Pack" render, 0 overflow');
   } finally {
     await a.close();
   }

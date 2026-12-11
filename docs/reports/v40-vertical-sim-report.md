@@ -65,6 +65,10 @@ Earlier in this wave (same migration): booking columns + guard trigger, `get_veh
 - **No owner `blocked_dates` editor.** Maintenance is entered as calendar blocks; the block form keeps the picker's default times.
 - **Intermittent React #418** (hydration) appeared on 3 loads during development runs (owner workspace listings/vehicles tabs, one `/q/b` staff load) in the production build. 9 dev-server loads of the same pages with the same sessions showed no mismatch, and the final from-scratch run logged 0 page errors. Root cause not pinned down.
 
+## 4b. `/admin` Plans check (SIM1-00)
+
+Run on 2026-12-11 with `SIM1_ADMIN_CHECK=true` (super-admin session minted server-side; no password typed). PASS at 1440: **Vehicle & Fleet Starter** (`vehicle_booking_starter`, ₹399/30d) shows under **Base Plans**, and **+3 Vehicles & Routes Pack** (`addon_extra_vehicles`, ₹199/30d) shows under the **Stackable Add-Ons** sub-tab. 0 overflow and 0 console/page errors. The first attempt failed only because the spec looked for the add-on on the Base Plans tab; the spec now opens the Add-Ons tab.
+
 ## 5. Teardown
 
 `teardownE2e` + `verifyTeardown` remove all `*.sim1.e2e@` users, every row keyed to them (bookings, OTPs, blocks, vehicles, delegations, invites, intents, subscriptions, reviews, saves, notifications, media) and their Storage objects. `audit_logs` rows remain by contract (immutable, append-only).
