@@ -19,7 +19,7 @@ export type PropertyType =
   | 'commercial'
   | 'room_pg';
 
-export type AreaUnit = 'sqm' | 'sqft' | 'acre' | 'hectare';
+export type AreaUnit = 'sqm' | 'sqft' | 'acre' | 'hectare' | 'sangam';
 
 export type LinearUnit = 'm' | 'km' | 'ft';
 

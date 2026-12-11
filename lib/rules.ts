@@ -61,6 +61,9 @@ export const DEFAULT_AREA_UNIT: AreaUnit = 'sqm';
 const SQM_TO_SQFT = 10.763910416709722;
 const SQM_TO_ACRE = 1 / 4046.8564224;
 const SQM_TO_HECTARE = 1 / 10000;
+// v40-P2 (C10-02): Manipur Sangam = 27,225 sq.ft (mirrors SQFT_PER_SANGAM in lib/real-estate/helpers.ts).
+const SQFT_PER_SANGAM_UNIT = 27225;
+const SQM_TO_SANGAM = SQM_TO_SQFT / SQFT_PER_SANGAM_UNIT;
 
 export function convertFromSqm(valueSqm: number, targetUnit: AreaUnit): number {
   if (!Number.isFinite(valueSqm) || valueSqm < 0) return 0;
@@ -73,6 +76,8 @@ export function convertFromSqm(valueSqm: number, targetUnit: AreaUnit): number {
       return Number((valueSqm * SQM_TO_ACRE).toFixed(4));
     case 'hectare':
       return Number((valueSqm * SQM_TO_HECTARE).toFixed(4));
+    case 'sangam':
+      return Number((valueSqm * SQM_TO_SANGAM).toFixed(4));
   }
 }
 
@@ -87,6 +92,8 @@ export function convertToSqm(valueInUnit: number, sourceUnit: AreaUnit): number 
       return Number((valueInUnit / SQM_TO_ACRE).toFixed(2));
     case 'hectare':
       return Number((valueInUnit / SQM_TO_HECTARE).toFixed(2));
+    case 'sangam':
+      return Number((valueInUnit / SQM_TO_SANGAM).toFixed(2));
   }
 }
 
@@ -100,6 +107,8 @@ export function getAreaUnitSymbol(unit: AreaUnit): string {
       return 'acres';
     case 'hectare':
       return 'ha';
+    case 'sangam':
+      return 'Sangam';
   }
 }
 
@@ -109,7 +118,7 @@ export function formatArea(valueSqm: number | undefined, unit: AreaUnit = 'sqm')
   }
   const converted = convertFromSqm(valueSqm, unit);
   const symbol = getAreaUnitSymbol(unit);
-  if (unit === 'acre' || unit === 'hectare') {
+  if (unit === 'acre' || unit === 'hectare' || unit === 'sangam') {
     return `${converted.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${symbol}`;
   }
   return `${converted.toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${symbol}`;

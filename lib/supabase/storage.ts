@@ -88,6 +88,12 @@ export function resolveRemoteMediaUrl(rawUrl?: string | null): string {
     return trimmed;
   }
 
+  // v40-P2 (C11-01): assets shipped in /public (sample panoramas, icons) are
+  // served by Next.js itself — never rewrite them into Storage URLs (404).
+  if (/^\/(samples|icons|map-styles|wasm)\//.test(trimmed)) {
+    return trimmed;
+  }
+
   // Convert relative bucket paths or local static placeholder paths to remote Supabase Storage URLs
   const cleanObjectPath = trimmed
     .replace(/^\/+/, '')

@@ -3993,19 +3993,37 @@ export function PrintOrderClient({
                             Order {customConfirmation.order_code}
                           </p>
                           <h2 className="text-base sm:text-lg font-bold text-[var(--ps-text)]">
-                            Quote Requested — Shop will review and send price &amp; ETA to your Activity ledger
+                            Your files are with {listing.title}. They&apos;ll send you a price.
                           </h2>
                           <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
-                            No payment is charged yet. Once <strong>{listing.title}</strong> sends your quote, you can review the price and accept it directly from My Activity.
+                            You haven&apos;t paid anything, and nothing is printed until you say yes.
                           </p>
                         </div>
                       </div>
+
+                      <ol
+                        data-testid="print-custom-next-steps"
+                        className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 text-xs text-[var(--ps-text)] leading-relaxed"
+                      >
+                        <li className="flex gap-2">
+                          <span className="font-bold text-[var(--ps-accent)]">1.</span>
+                          <span>The shop checks your files and replies with a price and a ready-by time.</span>
+                        </li>
+                        <li className="flex gap-2">
+                          <span className="font-bold text-[var(--ps-accent)]">2.</span>
+                          <span>You&apos;ll get a notification. Open <strong>My Activity → Print</strong> to see the quote.</span>
+                        </li>
+                        <li className="flex gap-2">
+                          <span className="font-bold text-[var(--ps-accent)]">3.</span>
+                          <span>If the price works for you, accept and pay. If not, decline — it costs you nothing.</span>
+                        </li>
+                      </ol>
 
                       <div className="flex flex-wrap items-center gap-2.5 pt-1">
                         <Link
                           href="/activity?tab=print"
                           data-testid="custom-open-activity-btn"
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground hover:opacity-95 transition-opacity"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-theme-primary px-4 text-xs font-bold text-theme-primary-foreground hover:opacity-95 transition-opacity"
                         >
                           <span>Open My Activity</span>
                           <ArrowRight className="h-3.5 w-3.5" />
@@ -4018,7 +4036,7 @@ export function PrintOrderClient({
                             setCustomFiles([]);
                             setCustomInstructions('');
                           }}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                         >
                           <span>Request Another Quote</span>
                         </button>

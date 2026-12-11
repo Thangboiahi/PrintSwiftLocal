@@ -1500,13 +1500,14 @@ function SettingsContent() {
               {t('areaUnitTitle')}
             </h2>
           </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
             {(
               [
                 { id: 'sqm', label: 'Square Metres (m²)' },
                 { id: 'sqft', label: 'Square Feet (ft²)' },
                 { id: 'acre', label: 'Acres' },
                 { id: 'hectare', label: 'Hectares (ha)' },
+                { id: 'sangam', label: 'Sangam (27,225 ft²)' },
               ] as Array<{ id: AreaUnit; label: string }>
             ).map((unit) => (
               <button

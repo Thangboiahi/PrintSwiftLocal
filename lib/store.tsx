@@ -372,7 +372,7 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
       const raw = window.localStorage.getItem('printswift_unified_settings_v1');
       if (!raw) return;
       const saved = (JSON.parse(raw) as { areaUnit?: unknown }).areaUnit;
-      if (saved === 'sqm' || saved === 'sqft' || saved === 'acre' || saved === 'hectare') {
+      if (saved === 'sqm' || saved === 'sqft' || saved === 'acre' || saved === 'hectare' || saved === 'sangam') {
         setAreaUnit(saved);
       }
     } catch {

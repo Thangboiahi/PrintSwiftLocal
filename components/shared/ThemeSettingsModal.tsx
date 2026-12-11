@@ -1041,13 +1041,14 @@ export function ThemeSettingsModal({ open, onClose }: ThemeSettingsModalProps) {
             <p className="text-xs text-[var(--ps-text-muted)] mb-2.5">
               All property and polygon measurements are stored canonically in square metres (m²) and converted cleanly for display.
             </p>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
               {(
                 [
                   { id: 'sqm', label: 'm² (Default)' },
                   { id: 'sqft', label: 'ft²' },
                   { id: 'acre', label: 'Acres' },
                   { id: 'hectare', label: 'Hectares' },
+                  { id: 'sangam', label: 'Sangam' },
                 ] as Array<{ id: AreaUnit; label: string }>
               ).map((u) => (
                 <button

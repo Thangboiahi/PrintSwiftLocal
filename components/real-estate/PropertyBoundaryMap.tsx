@@ -399,6 +399,7 @@ export function PropertyBoundaryMap({
                 { id: 'sqft', label: 'ft²' },
                 { id: 'acre', label: 'Acres' },
                 { id: 'hectare', label: 'Ha' },
+                { id: 'sangam', label: 'Sangam' },
               ] as Array<{ id: AreaUnit; label: string }>
             ).map((u) => (
               <button

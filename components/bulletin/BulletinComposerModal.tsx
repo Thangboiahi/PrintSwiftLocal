@@ -102,6 +102,11 @@ export interface EditableBulletinRecord {
   venue_lng?: number | null;
 }
 
+/** v40-P2 (D-16): `civic_institution_free` cap — 12 notices / month, 8 live, 4 images each. */
+export const CIVIC_MONTHLY_NOTICE_CAP = 12;
+export const CIVIC_ACTIVE_NOTICE_CAP = 8;
+export const CIVIC_MAX_IMAGES_PER_NOTICE = 4;
+
 export interface PrelinkedCivicInstitution {
   id: string;
   title: string;
@@ -847,6 +852,49 @@ export function BulletinComposerModal({
       role === 'hub_manager'
   );
 
+  // v40-P2 (D-16): Civic 12-8-4 cap mirrors enforce_bulletin_quota() for
+  // authorised civic reps (admins / hub managers bypass it in the DB too).
+  const isCivicCapped = isOfficialInstitutionPost && !isDirectInstitutionalPublish;
+  const [civicUsage, setCivicUsage] = useState<{ monthly: number; active: number } | null>(null);
+  useEffect(() => {
+    if (!isOpen || !isCivicCapped || !user?.id || !officialInstitutionId || !isSupabaseConfigured) {
+      setCivicUsage(null);
+      return;
+    }
+    let cancelled = false;
+    const monthStart = new Date();
+    monthStart.setDate(1);
+    monthStart.setHours(0, 0, 0, 0);
+    const nowIso = new Date().toISOString();
+    void Promise.all([
+      supabase
+        .from('bulletins')
+        .select('id', { count: 'exact', head: true })
+        .eq('author_id', user.id)
+        .eq('linked_listing_id', officialInstitutionId)
+        .gte('created_at', monthStart.toISOString()),
+      supabase
+        .from('bulletins')
+        .select('id', { count: 'exact', head: true })
+        .eq('author_id', user.id)
+        .eq('linked_listing_id', officialInstitutionId)
+        .in('status', ['published', 'pending_review'])
+        .or(`expires_at.is.null,expires_at.gt.${nowIso}`),
+    ]).then(([monthlyRes, activeRes]) => {
+      if (cancelled) return;
+      setCivicUsage({ monthly: monthlyRes.count ?? 0, active: activeRes.count ?? 0 });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isCivicCapped, user?.id, officialInstitutionId]);
+  const civicEditingSelf =
+    isEditing && editingBulletin?.linked_listing_id === officialInstitutionId;
+  const civicMonthlyBlocked =
+    isCivicCapped && !civicEditingSelf && (civicUsage?.monthly ?? 0) >= CIVIC_MONTHLY_NOTICE_CAP;
+  const civicActiveBlocked =
+    isCivicCapped && !civicEditingSelf && (civicUsage?.active ?? 0) >= CIVIC_ACTIVE_NOTICE_CAP;
+
   // Derived entitlements & remaining quota
   const monthlyLimit = isPrivileged ? null : activeSub?.max_monthly_posts ?? 0;
   const activeLimit = isPrivileged ? null : activeSub?.max_active_bulletins ?? 0;
@@ -873,7 +921,9 @@ export function BulletinComposerModal({
   );
   const maxImagesAllowed = isPrivileged
     ? 8
-    : isOfficialInstitutionPost
+    : isCivicCapped
+      ? CIVIC_MAX_IMAGES_PER_NOTICE
+      : isOfficialInstitutionPost
       ? Math.max(6, rawPlanMaxImages)
       : requiresPayPerPublish
         ? Math.max(3, rawPlanMaxImages)
@@ -993,7 +1043,15 @@ export function BulletinComposerModal({
     const isUnchangedExistingImages =
       isEditing && stagedFlyers.items.length === 0;
     if (totalImagesCount > maxImagesAllowed && !isUnchangedExistingImages) {
-      errs.imageUrls = `At most ${maxImagesAllowed} image${maxImagesAllowed === 1 ? '' : 's'} allowed on your current plan.`;
+      errs.imageUrls = isCivicCapped
+        ? `Official civic notices allow at most ${maxImagesAllowed} images.`
+        : `At most ${maxImagesAllowed} image${maxImagesAllowed === 1 ? '' : 's'} allowed on your current plan.`;
+    }
+
+    if (civicMonthlyBlocked) {
+      errs.civicQuota = `This institution has used all ${CIVIC_MONTHLY_NOTICE_CAP} official notices for this month. The count resets on the 1st.`;
+    } else if (civicActiveBlocked) {
+      errs.civicQuota = `This institution already has ${CIVIC_ACTIVE_NOTICE_CAP} live notices. Archive an older notice before posting a new one.`;
     }
 
     return errs;
@@ -1011,6 +1069,9 @@ export function BulletinComposerModal({
     imageUrls.length,
     stagedFlyers.items.length,
     maxImagesAllowed,
+    isCivicCapped,
+    civicMonthlyBlocked,
+    civicActiveBlocked,
     isEditing,
     editingBulletin?.youtube_video_id,
     youtubeParsed.videoId,
@@ -1662,7 +1723,9 @@ export function BulletinComposerModal({
                     <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
                       {requiresPayPerPublish
                         ? `Your ${activeSub?.plan_name || 'Default Free Tier'} has ${monthlyUsed}/${monthlyLimit ?? 0} monthly quota used (${activeUsed}/${activeLimit ?? 0} active). Submit to pick a 3–30 day Pay-Per slab, or compare advertiser plans.`
-                        : `Up to ${maxImagesAllowed} image${maxImagesAllowed === 1 ? '' : 's'} per post${
+                        : isCivicCapped
+                          ? `Official notice quota: ${civicUsage?.monthly ?? 0}/${CIVIC_MONTHLY_NOTICE_CAP} this month • ${civicUsage?.active ?? 0}/${CIVIC_ACTIVE_NOTICE_CAP} live • up to ${CIVIC_MAX_IMAGES_PER_NOTICE} images per notice.`
+                          : `Up to ${maxImagesAllowed} image${maxImagesAllowed === 1 ? '' : 's'} per post${
                             allowYouTubeInput
                               ? ' • YouTube video embeds enabled'
                               : ' • YouTube embeds locked on current plan'
