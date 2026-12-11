@@ -91,6 +91,13 @@ export async function POST(req: NextRequest) {
         ? 'pick_n_drop'
         : 'takeaway';
 
+    // v40-S1: scanned table QR (/q/t/<listing>/<n>) → online dine-in with the table label.
+    const rawTable = String(body.tableLabel ?? body.table_label ?? '').trim();
+    const tableLabel =
+      fulfillmentMode !== 'pick_n_drop' && /^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/.test(rawTable)
+        ? (/^\d+$/.test(rawTable) ? `Table ${rawTable}` : rawTable)
+        : null;
+
     const requestedRailRaw = String(
       body.paymentRail ?? body.payment_rail ?? ''
     ).trim();
@@ -256,7 +263,8 @@ export async function POST(req: NextRequest) {
         packaging_fee_inr: quote.packaging_fee_inr,
         delivery_fee_inr: quote.delivery_fee_inr,
         total_amount_inr: finalOrderTotalInr,
-        fulfillment_mode: fulfillmentMode,
+        fulfillment_mode: tableLabel ? 'dine_in' : fulfillmentMode,
+        table_or_token_label: tableLabel,
         payment_rail: quote.payment_rail,
         estimated_prep_mins: quote.estimated_prep_mins,
         pickup_otp_hash: pickupOtpHash,

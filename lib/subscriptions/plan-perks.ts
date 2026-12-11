@@ -588,6 +588,36 @@ export function extractPlanDisplayPerks(
     });
   }
 
+  if (state.inventory_sku_scan) {
+    perks.push({
+      key: 'inventory_sku_scan',
+      label: 'SKU Barcode Scan',
+      scope: 'feature',
+      category: 'qr',
+      text: 'Inventory SKU Barcode Scan & Restock',
+    });
+  }
+
+  if (state.pos_barcode_billing) {
+    perks.push({
+      key: 'pos_barcode_billing',
+      label: 'Barcode Billing',
+      scope: 'feature',
+      category: 'qr',
+      text: 'POS Barcode Billing (camera + USB scanner)',
+    });
+  }
+
+  if (state.qr_checkin_gate) {
+    perks.push({
+      key: 'qr_checkin_gate',
+      label: 'QR Check-in & Gate',
+      scope: 'feature',
+      category: 'qr',
+      text: 'QR Check-in, Event Gate & Site-Visit Scanner',
+    });
+  }
+
   if (state.auto_verify_listings || state.auto_verify_bulletins) {
     const label =
       state.auto_verify_listings && state.auto_verify_bulletins

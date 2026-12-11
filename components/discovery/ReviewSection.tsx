@@ -35,6 +35,7 @@ export interface SupabaseReviewRow {
   comment?: string | null;
   owner_reply?: string | null;
   is_verified_customer?: boolean | null;
+  verified_purchase_source?: string | null;
   is_flagged?: boolean | null;
   created_at?: string | null;
   updated_at?: string | null;
@@ -107,6 +108,13 @@ export function ReviewSection({
   const [rating, setRating] = useState<number>(5);
   const [hoveredStar, setHoveredStar] = useState<number | null>(null);
   const [comment, setComment] = useState('');
+  // v40-S1: Verified Counter Buyer — bill code from the POS receipt (?rc= from the review QR).
+  const [receiptCode, setReceiptCode] = useState('');
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const rc = new URLSearchParams(window.location.search).get('rc');
+    if (rc && /^[A-Za-z0-9-]{4,40}$/.test(rc.trim())) setReceiptCode(rc.trim().toUpperCase());
+  }, []);
   const [touched, setTouched] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -382,8 +390,25 @@ export function ReviewSection({
         throw new Error('Backend is not configured right now.');
       }
 
+      const cleanReceipt = receiptCode.trim().toUpperCase();
+      if (cleanReceipt) {
+        const { data: vRes, error: vErr } = await supabase.rpc('submit_verified_counter_review', {
+          p_listing_id: listingId,
+          p_rating: rating,
+          p_comment: trimmedComment,
+          p_reviewer_name: trimmedName,
+          p_receipt_code: cleanReceipt,
+        });
+        const v = (vRes ?? {}) as { ok?: boolean; error?: string; review_id?: string };
+        if (vErr || !v.ok) {
+          throw new Error(vErr?.message || v.error || 'That bill code could not be verified.');
+        }
+      }
+
       // Prefer Phase I-4 atomic 1-review-per-user upsert RPC (server computes is_verified_customer)
-      const { data: rpcRow, error: rpcErr } = await supabase.rpc(
+      const { data: rpcRow, error: rpcErr } = cleanReceipt
+        ? await supabase.from('reviews').select('*').eq('listing_id', listingId).eq('user_id', activeUid).maybeSingle()
+        : await supabase.rpc(
         'upsert_my_listing_review_i4',
         {
           p_listing_id: listingId,
@@ -755,7 +780,7 @@ export function ReviewSection({
                               className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
                             >
                               <ShieldCheck className="h-3 w-3 shrink-0" />
-                              <span>Verified Customer</span>
+                              <span>{rev.verified_purchase_source === 'pos_counter' ? 'Verified Counter Buyer' : 'Verified Customer'}</span>
                             </span>
                           )}
                           {isMine && (
@@ -1016,6 +1041,23 @@ export function ReviewSection({
                     </span>
                   </div>
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="review-receipt-code" className="block font-bold text-[var(--ps-text)]">
+                  Bill / receipt code <span className="font-normal text-[var(--ps-text-muted)]">(optional — earns a Verified Counter Buyer badge)</span>
+                </label>
+                <input
+                  id="review-receipt-code"
+                  value={receiptCode}
+                  onChange={(e) => setReceiptCode(e.target.value.toUpperCase().slice(0, 40))}
+                  placeholder="e.g. RCPT-8F2K1A"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={isSubmitting}
+                  data-testid="review-receipt-code-input"
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 font-mono text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
+                />
               </div>
 
               <div className="space-y-1.5">

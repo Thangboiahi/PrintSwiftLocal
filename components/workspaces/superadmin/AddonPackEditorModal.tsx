@@ -376,13 +376,16 @@ type ExtraComboFieldKey =
   | 'online_payment'
   | 'pnd_dispatch'
   | 'monthly_bulletin_posts'
-  | 'counter_qr_posters';
+  | 'counter_qr_posters'
+  | 'inventory_sku_scan'
+  | 'pos_barcode_billing'
+  | 'qr_checkin_gate';
 
 const PRIMARY_DELTA_KEYS_BY_TYPE: Record<AddonTypeKey, readonly ExtraComboFieldKey[]> = {
   storefront_slot: ['max_listings'],
   property_pack: ['max_real_estate_listings', 'real_estate_poly'],
   staff_seats: ['max_staff'],
-  pos_desk: ['can_use_pos', 'counter_qr_posters'],
+  pos_desk: ['can_use_pos', 'counter_qr_posters', 'pos_barcode_billing', 'inventory_sku_scan', 'qr_checkin_gate'],
   print_ordering: ['print_order', 'print_custom_digital'],
   catalogue_items: ['max_marketplace_items', 'max_menu_items'],
   boost: ['active_boost_slots'],
@@ -410,6 +413,9 @@ const ALL_COMBO_DELTA_KEYS: readonly ExtraComboFieldKey[] = [
   'pnd_dispatch',
   'monthly_bulletin_posts',
   'counter_qr_posters',
+  'inventory_sku_scan',
+  'pos_barcode_billing',
+  'qr_checkin_gate',
 ];
 
 function isDeltaKeyActive(
@@ -483,6 +489,12 @@ function isDeltaKeyActive(
       );
     case 'counter_qr_posters':
       return state.counter_qr_posters;
+    case 'inventory_sku_scan':
+      return state.inventory_sku_scan;
+    case 'pos_barcode_billing':
+      return state.pos_barcode_billing;
+    case 'qr_checkin_gate':
+      return state.qr_checkin_gate;
   }
 }
 
@@ -543,6 +555,9 @@ function createFallbackFreeTierBaseline(): PlanFormState {
     print_order: false,
     print_custom_digital: false,
     counter_qr_posters: false,
+    inventory_sku_scan: false,
+    pos_barcode_billing: false,
+    qr_checkin_gate: false,
     staffing_enabled: false,
     max_staff: { value: 0, unlimited: false },
     can_post_bulletin: false,
@@ -1716,6 +1731,48 @@ export function AddonPackEditorModal({
             onChange={(next) =>
               setState((prev) => ({ ...prev, counter_qr_posters: next }))
             }
+          />
+        );
+      case 'inventory_sku_scan':
+        return (
+          <PillSwitch
+            key={key}
+            label="Unlock Inventory SKU Scan"
+            description="Scan shelf barcodes to find & restock products"
+            badge="SKU"
+            checked={state.inventory_sku_scan}
+            onChange={(next) =>
+              setState((prev) => ({ ...prev, inventory_sku_scan: next }))
+            }
+            testId="addon-delta-inventory-sku-scan"
+          />
+        );
+      case 'pos_barcode_billing':
+        return (
+          <PillSwitch
+            key={key}
+            label="Unlock POS Barcode Billing"
+            description="Camera & USB scanner billing at the counter"
+            badge="Scan"
+            checked={state.pos_barcode_billing}
+            onChange={(next) =>
+              setState((prev) => ({ ...prev, pos_barcode_billing: next }))
+            }
+            testId="addon-delta-pos-barcode-billing"
+          />
+        );
+      case 'qr_checkin_gate':
+        return (
+          <PillSwitch
+            key={key}
+            label="Unlock QR Check-in & Event Gate"
+            description="Scan guest passes, tickets & site-visit QRs"
+            badge="Gate"
+            checked={state.qr_checkin_gate}
+            onChange={(next) =>
+              setState((prev) => ({ ...prev, qr_checkin_gate: next }))
+            }
+            testId="addon-delta-qr-checkin-gate"
           />
         );
       case 'print_order':

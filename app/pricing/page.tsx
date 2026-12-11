@@ -4,6 +4,7 @@ import PricingComparisonClient, {
   normalizePublicComparisonPlans,
   type PublicComparisonPlan,
 } from '@/components/pricing/PricingComparisonClient';
+import { PendingPromoStasher } from '@/components/scanner/PendingPromoStasher';
 import { getPublicSupabaseConfig } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
@@ -85,12 +86,17 @@ export default async function PricingPage({
     params.focus.trim().toLowerCase() === 'addons';
 
   const initialPlans = await fetchInitialPublicPlans();
+  const rawPromo = typeof params?.promo === 'string' ? params.promo.trim().toUpperCase() : '';
+  const pendingPromo = /^[A-Z0-9_-]{3,32}$/.test(rawPromo) ? rawPromo : null;
   return (
+    <>
+    <PendingPromoStasher code={pendingPromo} />
     <PricingComparisonClient
       initialPlans={initialPlans}
       initialPlanSlug={initialPlanSlug}
       initialBillingCycle={initialBillingCycle}
       initialFocusAddons={initialFocusAddons}
     />
+    </>
   );
 }

@@ -256,6 +256,12 @@ function isCapabilityFieldActive(
       return state.print_custom_digital;
     case 'counter_qr_posters':
       return state.counter_qr_posters;
+    case 'inventory_sku_scan':
+      return state.inventory_sku_scan;
+    case 'pos_barcode_billing':
+      return state.pos_barcode_billing;
+    case 'qr_checkin_gate':
+      return state.qr_checkin_gate;
     case 'staffing_enabled':
       return state.staffing_enabled;
     case 'max_staff':
@@ -2211,6 +2217,39 @@ export function BasePlanEditorModal({
                               setState((prev) => ({
                                 ...prev,
                                 counter_qr_posters: next,
+                              }))
+                            }
+                          />
+                          <PillSwitch
+                            label="Inventory SKU Barcode Scan"
+                            description="Scan EAN/UPC shelf codes to find & restock products"
+                            checked={state.inventory_sku_scan}
+                            onChange={(next) =>
+                              setState((prev) => ({
+                                ...prev,
+                                inventory_sku_scan: next,
+                              }))
+                            }
+                          />
+                          <PillSwitch
+                            label="POS Barcode Billing"
+                            description="Camera & USB scanner billing at the counter"
+                            checked={state.pos_barcode_billing}
+                            onChange={(next) =>
+                              setState((prev) => ({
+                                ...prev,
+                                pos_barcode_billing: next,
+                              }))
+                            }
+                          />
+                          <PillSwitch
+                            label="QR Check-in & Event Gate"
+                            description="Scan guest passes, tickets & site-visit QRs"
+                            checked={state.qr_checkin_gate}
+                            onChange={(next) =>
+                              setState((prev) => ({
+                                ...prev,
+                                qr_checkin_gate: next,
                               }))
                             }
                           />

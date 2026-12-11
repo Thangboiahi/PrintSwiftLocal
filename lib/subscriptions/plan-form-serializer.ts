@@ -89,6 +89,9 @@ export type PlanCapabilityFieldKey =
   | 'print_order'
   | 'print_custom_digital'
   | 'counter_qr_posters'
+  | 'inventory_sku_scan'
+  | 'pos_barcode_billing'
+  | 'qr_checkin_gate'
   | 'staffing_enabled'
   | 'max_staff'
   | 'can_post_bulletin'
@@ -412,6 +415,9 @@ export const UNIVERSAL_CORE_CAPABILITIES: readonly PlanCapabilityFieldKey[] = [
   'featured_boost_enabled',
   'active_boost_slots',
   'counter_qr_posters',
+  'inventory_sku_scan',
+  'pos_barcode_billing',
+  'qr_checkin_gate',
   'auto_verify_listings',
   'auto_verify_bulletins',
 ] as const;
@@ -633,6 +639,9 @@ export interface PlanFormState {
   print_order: boolean;
   print_custom_digital: boolean;
   counter_qr_posters: boolean;
+  inventory_sku_scan: boolean;
+  pos_barcode_billing: boolean;
+  qr_checkin_gate: boolean;
 
   // Group 4 — Growth, Staff & Trust
   staffing_enabled: boolean;
@@ -894,6 +903,9 @@ export function createDefaultPlanFormState(
     print_order: true,
     print_custom_digital: true,
     counter_qr_posters: true,
+    inventory_sku_scan: false,
+    pos_barcode_billing: false,
+    qr_checkin_gate: true,
 
     // Growth, Staff & Trust
     staffing_enabled: true,
@@ -946,6 +958,9 @@ export function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState 
     print_order: false,
     print_custom_digital: false,
     counter_qr_posters: false,
+    inventory_sku_scan: false,
+    pos_barcode_billing: false,
+    qr_checkin_gate: false,
     staffing_enabled: false,
     max_staff: { value: 0, unlimited: false },
     can_post_bulletin: false,
@@ -1078,6 +1093,9 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       print_order: false,
       print_custom_digital: false,
       counter_qr_posters: true,
+      inventory_sku_scan: false,
+      pos_barcode_billing: false,
+      qr_checkin_gate: true,
       staffing_enabled: true,
       max_staff: { value: 3, unlimited: false },
       can_post_bulletin: true,
@@ -1149,6 +1167,9 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       print_order: false,
       print_custom_digital: false,
       counter_qr_posters: true,
+      inventory_sku_scan: false,
+      pos_barcode_billing: false,
+      qr_checkin_gate: true,
       staffing_enabled: true,
       max_staff: { value: 4, unlimited: false },
       can_post_bulletin: true,
@@ -1221,6 +1242,9 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       print_order: true,
       print_custom_digital: true,
       counter_qr_posters: true,
+      inventory_sku_scan: false,
+      pos_barcode_billing: false,
+      qr_checkin_gate: true,
       staffing_enabled: true,
       max_staff: { value: 3, unlimited: false },
       can_post_bulletin: true,
@@ -1304,6 +1328,9 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       print_order: false,
       print_custom_digital: false,
       counter_qr_posters: true,
+      inventory_sku_scan: false,
+      pos_barcode_billing: false,
+      qr_checkin_gate: true,
       staffing_enabled: true,
       max_staff: { value: 3, unlimited: false },
       can_post_bulletin: true,
@@ -1714,6 +1741,10 @@ export function hydratePlanFormState(
     [feat.counter_qr_posters],
     !isAddon && !isDefaultFree
   );
+  // v40-S1 scanner entitlements (default off; plans opt in).
+  const inventorySkuScan = readBoolFlag([feat.inventory_sku_scan], false);
+  const posBarcodeBilling = readBoolFlag([feat.pos_barcode_billing], false);
+  const qrCheckinGate = readBoolFlag([feat.qr_checkin_gate], false);
 
   // Growth, Staff & Trust
   const maxStaff = parseQuotaFromSources(
@@ -1878,6 +1909,9 @@ export function hydratePlanFormState(
     print_order: printOrder,
     print_custom_digital: printCustomDigital,
     counter_qr_posters: counterQrPosters,
+    inventory_sku_scan: inventorySkuScan,
+    pos_barcode_billing: posBarcodeBilling,
+    qr_checkin_gate: qrCheckinGate,
 
     staffing_enabled: staffingEnabled,
     max_staff: maxStaff,
@@ -2260,6 +2294,15 @@ export function serializePlanFormState(
     if (state.counter_qr_posters) {
       features.counter_qr_posters = true;
     }
+    if (state.inventory_sku_scan) {
+      features.inventory_sku_scan = true;
+    }
+    if (state.pos_barcode_billing) {
+      features.pos_barcode_billing = true;
+    }
+    if (state.qr_checkin_gate) {
+      features.qr_checkin_gate = true;
+    }
 
     if (state.staffing_enabled || isPositiveQuota(state.max_staff)) {
       const sCap = isPositiveQuota(state.max_staff)
@@ -2448,6 +2491,9 @@ export function serializePlanFormState(
       featured_map_pin: Boolean(state.featured_boost_enabled),
       featured_slot_requests: Boolean(state.featured_boost_enabled),
       counter_qr_posters: Boolean(state.counter_qr_posters),
+      inventory_sku_scan: Boolean(state.inventory_sku_scan),
+      pos_barcode_billing: Boolean(state.pos_barcode_billing),
+      qr_checkin_gate: Boolean(state.qr_checkin_gate),
       auto_verify_listings: Boolean(state.auto_verify_listings),
       auto_verify_bulletins: Boolean(state.auto_verify_bulletins),
     };
@@ -2707,6 +2753,9 @@ export function computeStackedEntitlements(
     basePlanState.print_custom_digital || addonState.print_custom_digital;
   const counter_qr_posters =
     basePlanState.counter_qr_posters || addonState.counter_qr_posters;
+  const inventory_sku_scan = basePlanState.inventory_sku_scan || addonState.inventory_sku_scan;
+  const pos_barcode_billing = basePlanState.pos_barcode_billing || addonState.pos_barcode_billing;
+  const qr_checkin_gate = basePlanState.qr_checkin_gate || addonState.qr_checkin_gate;
   const staffing_enabled =
     basePlanState.staffing_enabled ||
     addonState.staffing_enabled ||
@@ -2753,6 +2802,9 @@ export function computeStackedEntitlements(
     print_order,
     print_custom_digital,
     counter_qr_posters,
+    inventory_sku_scan,
+    pos_barcode_billing,
+    qr_checkin_gate,
     staffing_enabled,
     max_staff,
     can_post_bulletin,
@@ -2903,6 +2955,9 @@ export function computeStackedEntitlements(
   pushFeatureDiff('print_custom_digital', 'Custom Design & Flex Quotes', basePlanState.print_custom_digital, addonState.print_custom_digital);
   pushFeatureDiff('real_estate_poly', 'Real Estate Boundary Polygons', basePlanState.real_estate_poly, addonState.real_estate_poly);
   pushFeatureDiff('counter_qr_posters', 'Counter & Table QR Posters', basePlanState.counter_qr_posters, addonState.counter_qr_posters);
+  pushFeatureDiff('inventory_sku_scan', 'Inventory SKU Barcode Scan', basePlanState.inventory_sku_scan, addonState.inventory_sku_scan);
+  pushFeatureDiff('pos_barcode_billing', 'POS Barcode Billing', basePlanState.pos_barcode_billing, addonState.pos_barcode_billing);
+  pushFeatureDiff('qr_checkin_gate', 'QR Check-in & Event Gate', basePlanState.qr_checkin_gate, addonState.qr_checkin_gate);
   pushFeatureDiff('staffing_enabled', 'Staff Delegation', basePlanState.staffing_enabled, addonState.staffing_enabled);
   pushFeatureDiff('can_post_bulletin', 'Community Bulletins', basePlanState.can_post_bulletin, addonState.can_post_bulletin);
   pushFeatureDiff('featured_boost_enabled', 'Featured Spotlight Boost', basePlanState.featured_boost_enabled, addonState.featured_boost_enabled);

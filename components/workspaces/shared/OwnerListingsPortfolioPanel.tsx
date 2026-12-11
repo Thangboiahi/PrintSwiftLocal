@@ -37,7 +37,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
-import { CounterQrPosterModal } from '@/components/workspaces/shared/CounterQrPosterModal';
+import { useScannerEntitlements } from '@/lib/scanner/use-scanner-entitlements';
+
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import { CompletenessIndicator } from '@/components/shared/CompletenessIndicator';
@@ -51,6 +52,8 @@ import {
 } from '@/lib/taxonomy/categories';
 import { deriveListingPriceLabel } from '@/lib/utils/share';
 import type { Listing } from '@/lib/types';
+
+const QrKitStudioModal = dynamic(() => import('@/components/scanner/QrKitStudioModal'), { ssr: false });
 
 // v40s: Layouts / Colonies manager + splitter stay in their own owner-only chunks.
 const PropertyLayoutsManager = dynamic(
@@ -336,6 +339,7 @@ export function OwnerListingsPortfolioPanel({
   >({});
   const [renewTarget, setRenewTarget] = useState<Listing | null>(null);
   const [qrPosterTarget, setQrPosterTarget] = useState<Listing | null>(null);
+  const qrKitEnt = useScannerEntitlements(qrPosterTarget?.ownerId ?? null, qrPosterTarget?.id ?? null);
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(0);
   const [openActionMenu, setOpenActionMenu] = useState<{
@@ -1960,7 +1964,7 @@ export function OwnerListingsPortfolioPanel({
                               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
                             >
                               <QrCode className="h-3.5 w-3.5" />
-                              <span>Counter QR Poster</span>
+                              <span>QR Kit Studio</span>
                             </button>
                           )}
                         <button
@@ -2100,7 +2104,7 @@ export function OwnerListingsPortfolioPanel({
                   className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer"
                 >
                   <QrCode className="h-3.5 w-3.5 shrink-0" />
-                  <span>Counter QR Poster</span>
+                  <span>QR Kit Studio</span>
                 </button>
               )}
 
@@ -2226,11 +2230,20 @@ export function OwnerListingsPortfolioPanel({
           document.body
         )}
 
-      <CounterQrPosterModal
-        open={Boolean(qrPosterTarget)}
-        listing={qrPosterTarget}
-        onClose={() => setQrPosterTarget(null)}
-      />
+      {qrPosterTarget && (
+        <QrKitStudioModal
+          open
+          listing={{
+            id: qrPosterTarget.id,
+            title: qrPosterTarget.title,
+            vertical: String(qrPosterTarget.listing_vertical || qrPosterTarget.root_key || ''),
+          }}
+          brandedUnlocked={qrKitEnt.counterQrPosters}
+          entitlementLoading={qrKitEnt.isLoading}
+          onUpgrade={() => window.location.assign('/pricing')}
+          onClose={() => setQrPosterTarget(null)}
+        />
+      )}
 
       {confirmDialogNode}
     </section>

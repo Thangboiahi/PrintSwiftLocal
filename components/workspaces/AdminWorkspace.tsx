@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DeskScannerButton } from '@/components/scanner/DeskScannerButton';
 import dynamic from 'next/dynamic';
 import {
   AlertTriangle,
@@ -653,6 +654,9 @@ function SuperAdminGovernanceSection({
           <p className="text-xs text-[var(--ps-text-muted)]">
             Promote or demote registered users across Visitor, Staff, Owner, and Admin tiers, or toggle global platform settings protected by Row Level Security.
           </p>
+          <div className="mt-2">
+            <DeskScannerButton label="Scan any DD oodle pass" testId="admin-scan-btn" />
+          </div>
         </div>
 
         {/* Platform Settings: show_sample_data Toggle Card */}

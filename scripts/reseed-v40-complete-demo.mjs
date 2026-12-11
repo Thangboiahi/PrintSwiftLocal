@@ -27,6 +27,7 @@ import {
   runV40CompleteDemoSeed,
 } from '../lib/dev/demo-seed-engine.ts';
 import { runRealEstateFullSeed } from './seed-real-estate-full-v40.mjs';
+import { runQrScannerFixturesSeed } from './seed-qr-scanner-fixtures-v40.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -94,6 +95,13 @@ async function main() {
     }
   } catch (err) {
     result.warnings.push(`Real-estate v40r seed skipped: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // v40-S1: QR & scanner fixtures (EAN-13 SKUs, café tables 1–6, ticketed event, RE signboards)
+  try {
+    result.qrScannerV40s1 = await runQrScannerFixturesSeed(supabaseAdmin);
+  } catch (err) {
+    result.warnings.push(`QR scanner v40-S1 seed skipped: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   // Write docs/reports/v40_sim_manifest.json

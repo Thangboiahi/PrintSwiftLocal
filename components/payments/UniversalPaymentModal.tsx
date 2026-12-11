@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Smartphone,
   Tag,
+  ScanLine,
   X,
   Zap,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ import {
 import { mapDuplicateUtrError } from '@/lib/mediator/types';
 import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 import { AvailableOffersPicker } from '@/components/payments/AvailableOffersPicker';
+import { LazyUniversalScannerModal } from '@/components/scanner/LazyUniversalScannerModal';
 import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAcceptance';
 
 const PAYMENT_PURPOSE_LABELS: Record<PaymentPurpose, string> = {
@@ -289,6 +291,17 @@ export function UniversalPaymentModal({
 
   // Promo code state
   const [promoInput, setPromoInput] = useState('');
+  const [isPromoScannerOpen, setIsPromoScannerOpen] = useState(false);
+  // v40-S1: promo QR (/q/promo/<code> → /pricing?promo=) leaves the code here for checkout.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const pending = window.sessionStorage.getItem('dd_pending_promo');
+      if (pending && /^[A-Z0-9_-]{3,32}$/.test(pending)) setPromoInput((cur) => cur || pending);
+    } catch {
+      // storage blocked
+    }
+  }, []);
   const [appliedPromoInfo, setAppliedPromoInfo] = useState<{
     intentId: string;
     code: string;
@@ -1099,6 +1112,20 @@ export function UniversalPaymentModal({
               )}
             </div>
 
+            <LazyUniversalScannerModal
+              open={isPromoScannerOpen}
+              onClose={() => setIsPromoScannerOpen(false)}
+              mode="single"
+              title="Scan a promo QR"
+              accept={['promo', 'text']}
+              onScan={(scan) => {
+                const code = (scan.intent.kind === 'promo' ? scan.intent.code : scan.raw).trim().toUpperCase().slice(0, 32);
+                setPromoInput(code);
+                void handleApplyPromo(code);
+                return { tone: 'success', title: `Promo ${code}`, detail: 'Applying to this checkout…' };
+              }}
+              testId="payment-promo-scanner"
+            />
             {/* Compact Promo Code Strip */}
             <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 space-y-1.5">
               <div className="flex items-center gap-1.5">
@@ -1117,6 +1144,17 @@ export function UniversalPaymentModal({
                     className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono uppercase tracking-wide text-[var(--ps-text)] placeholder:normal-case placeholder:font-sans placeholder:tracking-normal placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setIsPromoScannerOpen(true)}
+                  disabled={isApplyingPromo || isExpired}
+                  aria-label="Scan a promo QR"
+                  title="Scan a promo QR"
+                  data-testid="payment-promo-scan-btn"
+                  className="h-8 w-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] inline-flex items-center justify-center shrink-0 disabled:opacity-50 cursor-pointer"
+                >
+                  <ScanLine className="w-3.5 h-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleApplyPromo()}

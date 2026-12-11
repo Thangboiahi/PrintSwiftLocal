@@ -211,6 +211,13 @@ export function RestaurantMenuClient({
   } | null>(null);
   const { activeHub } = useAppConfig();
   const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
+  // v40-S1: table QR (/q/t/<listing>/<n> → ?table=<n>) turns the order into online dine-in.
+  const [scannedTable, setScannedTable] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const t = new URLSearchParams(window.location.search).get('table');
+    if (t && /^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/.test(t.trim())) setScannedTable(t.trim());
+  }, []);
   const [cookingInstructions, setCookingInstructions] = useState('');
   const [fetchedListingPolicy, setFetchedListingPolicy] = useState<string | null>(
     null
@@ -789,6 +796,7 @@ export function RestaurantMenuClient({
           dropoffLng: dropoffCoords?.lng,
           cookingInstructions: cookingInstructions.trim() || undefined,
           promoCode: appliedPromoCode || undefined,
+          tableLabel: effectiveFulfillmentMode !== 'pick_n_drop' ? scannedTable || undefined : undefined,
         }),
       });
 
@@ -901,6 +909,23 @@ export function RestaurantMenuClient({
           : 'rounded-2xl border border-orange-500/30 bg-[var(--ps-surface)] p-3.5 sm:p-4 shadow-xs space-y-4'
       }
     >
+      {scannedTable && (
+        <div
+          data-testid="restaurant-table-banner"
+          className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl bg-orange-500/12 px-3 text-xs font-bold text-orange-800 dark:text-orange-200"
+        >
+          <span>
+            Ordering for {/^\d+$/.test(scannedTable) ? `Table ${scannedTable}` : scannedTable} · served at your table
+          </span>
+          <button
+            type="button"
+            onClick={() => setScannedTable(null)}
+            className="inline-flex min-h-[44px] items-center px-2 underline cursor-pointer"
+          >
+            Not at a table
+          </button>
+        </div>
+      )}
       {/* Header Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
         <div className="flex items-center gap-2.5">

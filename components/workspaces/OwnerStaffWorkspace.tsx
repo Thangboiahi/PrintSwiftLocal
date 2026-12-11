@@ -44,6 +44,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { DeskScannerButton } from '@/components/scanner/DeskScannerButton';
 import { useAppStore, useAuth } from '@/lib/store';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
@@ -1842,6 +1843,7 @@ export default function OwnerStaffWorkspace({
     canUseFeature('pick_n_drop_merchant_dispatch') ||
     canUseFeature('pick_n_drop_dispatch');
   const canBulletins = canUseFeature('bulletin_posting');
+  const canQrCheckinGate = isStaffMode || canUseFeature('qr_checkin_gate');
   const canPosCounter =
     Boolean(entRecord.can_use_pos || entRecord.allow_pos) ||
     canUseFeature('counter_qr_posters');
@@ -2023,7 +2025,7 @@ export default function OwnerStaffWorkspace({
               : 'Bookings, Stays & Bus 🔒',
             shortLabel: canBookingsStays ? 'Bookings & Bus' : 'Bookings & Bus 🔒',
             icon: Calendar,
-            hidden: isStaffMode && !staffAllowsScope('booking_checkin'),
+            hidden: isStaffMode && !staffAllowsScope('booking_checkin') && !staffAllowsScope('event_gate_scanner'),
             badge:
               liveOwnerBadges.ownerBookings > 0
                 ? liveOwnerBadges.ownerBookings
@@ -3364,6 +3366,15 @@ export default function OwnerStaffWorkspace({
       {/* TAB: REAL ESTATE DESK (NEVER STRAND IN-FLIGHT ITEMS OR PAY-PER PROPERTIES) */}
       {activeTab === 'real_estate' && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <DeskScannerButton
+              label="Scan site-visit QR"
+              mode="single"
+              accept={['site_visit']}
+              locked={!canQrCheckinGate}
+              testId="owner-site-visit-scan-btn"
+            />
+          </div>
           {!canRealEstate && (
             <OwnerCapabilityLockCard
               title="Real Estate Plan Slots Locked — Upgrade Plan, Add-On, or Use Pay-Per Pass"
@@ -3452,6 +3463,24 @@ export default function OwnerStaffWorkspace({
       {/* TAB: BOOKINGS, STAYS & BUS DESK (ALWAYS DISPLAY EXISTING IN-FLIGHT BOOKINGS) */}
       {activeTab === 'bookings_stays' && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2" data-testid="owner-desk-scan-toolbar">
+            <DeskScannerButton
+              label="Scan guest pass"
+              accept={['booking_pass', 'event_ticket', 'order_pass']}
+              locked={!canQrCheckinGate}
+              testId="owner-booking-scan-btn"
+            />
+            <DeskScannerButton
+              label="Event gate"
+              mode="event_gate"
+              accept={['event_ticket', 'booking_pass']}
+              locked={!canQrCheckinGate}
+              testId="owner-event-gate-btn"
+            />
+            <span className="text-[11px] text-[var(--ps-text-muted)]">
+              Phones, USB and Bluetooth scanners all work.
+            </span>
+          </div>
           {!canBookingsStays && (
             <OwnerCapabilityLockCard
               title="Bookings, Stays & Bus Desk Locked — Existing Bookings Accessible"

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { DeskScannerButton } from '@/components/scanner/DeskScannerButton';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import {
@@ -995,6 +996,7 @@ export default function HubManagerWorkspace({
                   <MapPin className="h-2.5 w-2.5" />
                   {selectedHub?.state || 'Manipur'}
                 </span>
+                <DeskScannerButton label="Scan pass" testId="hub-scan-btn" className="!min-h-[44px]" />
                 {isPreviewMode && (
                   <span
                     data-testid="hub-manager-preview-badge"

@@ -1,0 +1,113 @@
+{
+  "seededAt": "2026-12-11T02:42:59.558Z",
+  "seedTag": "v40s1-qr-demo",
+  "listings": {
+    "shop": {
+      "id": "79b1f5d4-2881-41f6-8377-8c558552e970",
+      "ownerEmail": "owner.shop@sim.ddoodle.in"
+    },
+    "restaurant": {
+      "id": "3891a76a-94e9-4c38-a5fb-940345b96e0d",
+      "ownerEmail": "owner.restaurant@sim.ddoodle.in",
+      "tables": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6"
+      ]
+    },
+    "event": {
+      "id": "71726b0a-74b7-4dd2-b4c7-0f23d6c99301",
+      "resourceId": "51175adc-474c-4baa-af62-9732cef0f45c",
+      "ownerEmail": "owner.booking@sim.ddoodle.in",
+      "demoTicket": "TKT-QRDEMO1"
+    }
+  },
+  "skus": [
+    "8901234560013",
+    "8901234560020",
+    "8901234560037",
+    "8901234560044",
+    "8901234560051",
+    "8901234560068",
+    "8901234560075",
+    "8901234560082"
+  ],
+  "qr": {
+    "shopStorefront": "https://ddoodle.in/q/l/79b1f5d4-2881-41f6-8377-8c558552e970",
+    "shopReview": "https://ddoodle.in/q/rv/79b1f5d4-2881-41f6-8377-8c558552e970",
+    "restaurantTables": [
+      "https://ddoodle.in/q/t/3891a76a-94e9-4c38-a5fb-940345b96e0d/1",
+      "https://ddoodle.in/q/t/3891a76a-94e9-4c38-a5fb-940345b96e0d/2",
+      "https://ddoodle.in/q/t/3891a76a-94e9-4c38-a5fb-940345b96e0d/3",
+      "https://ddoodle.in/q/t/3891a76a-94e9-4c38-a5fb-940345b96e0d/4",
+      "https://ddoodle.in/q/t/3891a76a-94e9-4c38-a5fb-940345b96e0d/5",
+      "https://ddoodle.in/q/t/3891a76a-94e9-4c38-a5fb-940345b96e0d/6"
+    ],
+    "eventTicketDemo": "https://ddoodle.in/q/e/TKT-QRDEMO1",
+    "realEstateSignboards": [
+      {
+        "id": "de5ab476-a1bd-4dca-8ca9-971a4f2de23a",
+        "title": "New Lamka Sunrise Enclave — Plot #2",
+        "url": "https://ddoodle.in/q/l/de5ab476-a1bd-4dca-8ca9-971a4f2de23a"
+      },
+      {
+        "id": "647072af-2309-44d1-8e97-c76599b8d4dd",
+        "title": "Dorcas Veng 2BHK Family Home for Rent",
+        "url": "https://ddoodle.in/q/l/647072af-2309-44d1-8e97-c76599b8d4dd"
+      },
+      {
+        "id": "73743e50-eddc-483c-ac35-e1b895b820d4",
+        "title": "New Lamka Sunrise Enclave — Plot #6",
+        "url": "https://ddoodle.in/q/l/73743e50-eddc-483c-ac35-e1b895b820d4"
+      },
+      {
+        "id": "50e8f33f-ebdd-4134-bc75-a22746db3bca",
+        "title": "Tedim Road Shop Space for Lease, Lamka Bazar",
+        "url": "https://ddoodle.in/q/l/50e8f33f-ebdd-4134-bc75-a22746db3bca"
+      },
+      {
+        "id": "8b8fd710-4402-415c-9856-4866895d8630",
+        "title": "Hiangtam Lamka 2BHK Flat for Rent (2nd Floor)",
+        "url": "https://ddoodle.in/q/l/8b8fd710-4402-415c-9856-4866895d8630"
+      },
+      {
+        "id": "8da90845-1ff0-48e3-98d4-2da0adb9a5a6",
+        "title": "Rengkai Bible Hill Corner Patta Plot (10,850 sq.ft)",
+        "url": "https://ddoodle.in/q/l/8da90845-1ff0-48e3-98d4-2da0adb9a5a6"
+      },
+      {
+        "id": "e3287bf1-4734-4a37-b67e-d3c7b6d9bef8",
+        "title": "College Veng Student PG — Shared Room",
+        "url": "https://ddoodle.in/q/l/e3287bf1-4734-4a37-b67e-d3c7b6d9bef8"
+      },
+      {
+        "id": "709b5c61-d2f2-468d-85c0-91efaedb26c3",
+        "title": "Tuibong 3BHK House with Garden Plot for Sale",
+        "url": "https://ddoodle.in/q/l/709b5c61-d2f2-468d-85c0-91efaedb26c3"
+      },
+      {
+        "id": "da71391a-2ad9-405b-84aa-b804c41c4bcb",
+        "title": "New Lamka Sunrise Enclave — Plot #5",
+        "url": "https://ddoodle.in/q/l/da71391a-2ad9-405b-84aa-b804c41c4bcb"
+      },
+      {
+        "id": "ccea7b18-d6d2-4827-b7df-bcd98274e49d",
+        "title": "New Lamka Sunrise Enclave — Plot #4",
+        "url": "https://ddoodle.in/q/l/ccea7b18-d6d2-4827-b7df-bcd98274e49d"
+      },
+      {
+        "id": "efc937b0-80b9-4e46-908a-af99bacb8ed1",
+        "title": "New Lamka Sunrise Enclave — Plot #1",
+        "url": "https://ddoodle.in/q/l/efc937b0-80b9-4e46-908a-af99bacb8ed1"
+      },
+      {
+        "id": "eae581b4-e61f-4612-ae72-797834c63306",
+        "title": "New Lamka Sunrise Enclave — Plot #3",
+        "url": "https://ddoodle.in/q/l/eae581b4-e61f-4612-ae72-797834c63306"
+      }
+    ]
+  }
+}

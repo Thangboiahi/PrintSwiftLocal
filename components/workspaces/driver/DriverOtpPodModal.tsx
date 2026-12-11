@@ -8,11 +8,13 @@ import {
   ImagePlus,
   KeyRound,
   Lock,
+  ScanLine,
   ShieldCheck,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
 import { FormModal } from '@/components/ui/FormModal';
+import { LazyUniversalScannerModal } from '@/components/scanner/LazyUniversalScannerModal';
 import {
   compressPodImageToWebp,
   type CompressedPodResult,
@@ -43,6 +45,7 @@ export function DriverOtpPodModal({
   onVerified,
 }: DriverOtpPodModalProps) {
   const [otpInput, setOtpInput] = useState('');
+  const [isOtpScannerOpen, setIsOtpScannerOpen] = useState(false);
   const [otpTouched, setOtpTouched] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
@@ -373,6 +376,33 @@ export function DriverOtpPodModal({
             {otpError}
           </p>
         )}
+        <button
+          type="button"
+          onClick={() => setIsOtpScannerOpen(true)}
+          data-testid="driver-otp-scan-btn"
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+        >
+          <ScanLine className="h-4 w-4" /> Scan customer’s pass QR instead
+        </button>
+        <LazyUniversalScannerModal
+          open={isOtpScannerOpen}
+          onClose={() => setIsOtpScannerOpen(false)}
+          mode="single"
+          title="Scan the customer’s handover QR"
+          onScan={(scan) => {
+            // Zero-trust: the QR only fills the input; driver_verify_handover_otp still checks it server-side.
+            const i = scan.intent;
+            const fromPass = 'otp' in i && typeof i.otp === 'string' ? i.otp : null;
+            const digits = (fromPass ?? scan.raw).replace(/\D/g, '').slice(0, 6);
+            if (digits.length < 4) {
+              return { tone: 'error', title: 'No handover code in that QR', detail: 'Ask the customer to read out the code.' };
+            }
+            setOtpInput(digits);
+            setServerError(null);
+            return { tone: 'success', title: 'Code filled in', detail: 'Tap verify to complete the handover.' };
+          }}
+          testId="driver-otp-scanner"
+        />
       </div>
 
       {/* POD Capture & Client-Side WebP Compression */}

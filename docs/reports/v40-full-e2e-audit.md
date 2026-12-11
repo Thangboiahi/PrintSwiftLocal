@@ -447,3 +447,25 @@ The SQL is in `supabase/migrations/20261224_v40q2_ch6_11_fixes.sql` (applied). S
 - Pick N Drop create entry.
 - `consume_bulletin_post_pass` fires AFTER INSERT only.
 - C11-01 to C11-03.
+
+## v40-S1 — Universal POS & QR Scanner (2026-12-11)
+
+Spec `tests/e2e/full-sim/13-qr-scanner-suite.spec.ts` ran against the production build (`next start`) with throwaway `*.qr.e2e@sim.ddoodle.in` accounts. **7/7 PASS.**
+
+| ID | Check | Result |
+|---|---|---|
+| S1-01 | `/q` deep links: listing, table=3, promo stash, anon pass landing | PASS |
+| S1-02 | Header scanner: gallery decode of a generated QR PNG → `/listing`; HID wedge EAN-13 `8901234560013` → `/explore?q=` | PASS |
+| S1-03 | Event gate RPC: `wrong_otp` → `admitted` → `already_admitted`; stranger 42501; plaintext OTP vaulted | PASS |
+| S1-04 | Staff QR invite claimed in the UI (390×844) → new gate staff admits a ticket; token single-use | PASS |
+| S1-05 | Verified Counter receipt check rejects an unknown receipt (`not_found`) | PASS |
+| S1-06 | Responsive 390×844 / 1440×900 × light / dark: pass landing + scanner sheet, 0 overflow, 44px targets | PASS |
+| S1-07 | Bundle isolation: no scanner code on `/` and `/explore`; wasm fetched only from `/wasm/zxing_reader.wasm` | PASS |
+
+**Teardown:** 0 e2e auth users, profiles, listings, tickets, resources or staff QR invites left (checked in `afterAll` and again by SQL).
+
+**Findings (open):**
+- S1-F1 (P2): `create_staff_qr_invite` does not check the plan's staff-seat limit, so an owner on a plan with no seats can print an invite that fails at claim time ("Delegated staff seats are not enabled…"). The claim error is clear, but the check should move to invite creation.
+- S1-F2 (P2): a brand-new user who opens a `/q/...` link after signing up sees the one-time hub welcome modal over the pass landing. It works, but it is one extra tap.
+- S1-F3 (P2, design): `trg_fn_reviews_guard_and_stamp_i4` still uses `current_user` to tell client from trusted writes (the D-15 pattern). The v40-S1 code uses the JWT role, but this older trigger was not changed.
+- First Load JS: `/` 546 → 550 kB and shared 125 → 126 kB against the pre-Milestone-A build; that baseline also predates v40-F1/P2, so the delta is not all v40-S1. The scanner libraries themselves add 0 bytes to `/` and `/explore` (S1-07 + manifest scan); the header button stub is the only always-loaded piece.

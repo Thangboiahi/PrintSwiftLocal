@@ -171,6 +171,8 @@ const OWNER_COLUMNS: [string, string][] = [
   ['referrals', 'referred_user_id'],
   ['referrals', 'referrer_id'],
   ['partner_applications', 'applicant_id'],
+  ['staff_qr_invites', 'claimed_by'],
+  ['staff_qr_invites', 'owner_id'],
   ['staff_delegations', 'staff_id'],
   ['marketplace_products', 'owner_id'],
   ['vehicle_availability_blocks', 'created_by'],

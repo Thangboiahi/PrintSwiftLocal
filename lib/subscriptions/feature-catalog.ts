@@ -45,6 +45,9 @@ export type SubscriptionFeatureKey =
   | 'bulletin_posting'
   | 'featured_slot_requests'
   | 'counter_qr_posters'
+  | 'inventory_sku_scan'
+  | 'pos_barcode_billing'
+  | 'qr_checkin_gate'
   // Backwards-compatible legacy aliases
   | 'pick_n_drop_dispatch'
   | 'real_estate_verified_boost'
@@ -318,6 +321,30 @@ export const SUBSCRIPTION_FEATURE_CATALOG: readonly SubscriptionFeatureMeta[] =
       group: 'Team & Growth',
       verticalGroup: 'Team & Growth',
       description: 'Generate print-ready QR storefront & restaurant table ordering posters.',
+      defaultValue: false,
+    },
+    {
+      key: 'inventory_sku_scan',
+      label: 'Inventory SKU Barcode Scan & Restock',
+      group: 'Team & Growth',
+      verticalGroup: 'Team & Growth',
+      description: 'Scan EAN/UPC shelf codes to find, count and restock products.',
+      defaultValue: false,
+    },
+    {
+      key: 'pos_barcode_billing',
+      label: 'POS Barcode Billing (camera + USB scanner)',
+      group: 'Team & Growth',
+      verticalGroup: 'Team & Growth',
+      description: 'Bill at the counter by scanning product barcodes with the phone camera or a USB/Bluetooth scanner.',
+      defaultValue: false,
+    },
+    {
+      key: 'qr_checkin_gate',
+      label: 'QR Check-in, Event Gate & Site-Visit Scanner',
+      group: 'Team & Growth',
+      verticalGroup: 'Team & Growth',
+      description: 'Scan guest booking passes, event tickets and site-visit QRs with replay protection.',
       defaultValue: false,
     },
   ] as const;

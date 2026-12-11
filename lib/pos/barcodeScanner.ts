@@ -124,6 +124,8 @@ export interface UsePosBarcodeScannerOptions {
 
 export interface UsePosBarcodeScannerResult {
   isReady: boolean;
+  /** v40-S1: same SKU / id / title lookup the HID listener uses (camera scans reuse it). */
+  resolveProduct: (code: string) => PosProductItem | null;
   isMuted: boolean;
   toggleMute: () => void;
   lastScannedCode: string | null;
@@ -367,6 +369,7 @@ export function usePosBarcodeScanner({
 
   return {
     isReady,
+    resolveProduct: resolveScannedProduct,
     isMuted,
     toggleMute,
     lastScannedCode,

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { HeaderScanButton } from '@/components/scanner/HeaderScanButton';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -870,6 +871,11 @@ export function AdvertiserWorkspace() {
                   {activeHub?.name || 'Churachandpur'} Bulletin Hub
                 </p>
               </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-[var(--ps-text-muted)]">
+              <HeaderScanButton className="border border-[var(--ps-border)]" />
+              <span>Scan a bulletin or promo QR to test it</span>
             </div>
 
             <button

@@ -68,6 +68,7 @@ import {
   type NotificationCategory,
 } from '@/lib/supabase/notifications';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
+import { HeaderScanButton } from '@/components/scanner/HeaderScanButton';
 import { BrandLogoStatus } from '@/components/ui/BrandStatusLogo';
 import { HubSwitcherPill } from '@/components/hub/HubSwitcherPill';
 import { RoleToggleModal } from '@/components/profile/RoleToggleModal';
@@ -1370,6 +1371,7 @@ export function Header({
 
           {/* Right: Notifications, Sign-In / Avatar, and Hat-Aware Hamburger Drawer (My Activity lives in drawer) */}
           <div className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {isMounted && <HeaderScanButton />}
             {!isMounted || (isAuthLoading && !isAuthenticated) ? (
               <div
                 aria-hidden="true"

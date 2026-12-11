@@ -41,6 +41,7 @@ import {
   resolveSocialLinkHref,
 } from '@/components/navigation/Header';
 import { PendingStaffInvitesPanel } from '@/components/shared/PendingStaffInvitesPanel';
+import { ProfileQrCodesCard } from '@/components/scanner/ProfileQrCodesCard';
 import { ProtectedRoute } from '@/components/shared/ProtectedRoute';
 import ProfileLoading from './loading';
 import {
@@ -1755,6 +1756,8 @@ function ProfileContent() {
 
           {/* Pending staff invitations (opt-in acceptance) */}
           <PendingStaffInvitesPanel />
+
+          <ProfileQrCodesCard userId={authUser?.id} />
 
           {/* 2. Unified My Workspaces Launchpad */}
           {(workspaceLaunchCards.length > 0 ||

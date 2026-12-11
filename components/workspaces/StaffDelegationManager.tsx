@@ -7,6 +7,7 @@ import {
   Edit3,
   PauseCircle,
   PlayCircle,
+  QrCode,
   Search,
   Send,
   Shield,
@@ -47,6 +48,9 @@ import {
 } from '@/lib/supabase/delegations';
 import type { ListingVertical } from '@/lib/verticals/types';
 import { useToastMessage } from '@/lib/hooks/useToastNotice';
+import dynamic from 'next/dynamic';
+
+const StaffInviteQrModal = dynamic(() => import('@/components/scanner/StaffInviteQrModal'), { ssr: false });
 
 export interface StagedStaffDelegation {
   staff_id: string;
@@ -143,6 +147,12 @@ const VERTICAL_SCOPE_OPTIONS: Array<{
     key: 'booking_checkin',
     label: 'Booking Calendar',
     description: 'Manage slots, walk-in blocks & Check-In OTPs',
+    verticals: ['booking_venue', 'hotel_stay', 'restaurant_food'],
+  },
+  {
+    key: 'event_gate_scanner',
+    label: 'Event Gate Scanner',
+    description: 'Scan event tickets & booking passes at the gate (no other access)',
     verticals: ['booking_venue', 'hotel_stay', 'restaurant_food'],
   },
   {
@@ -255,6 +265,7 @@ export function StaffDelegationManager({
   const [editPermissionsDraft, setEditPermissionsDraft] =
     useState<StaffPermissionsJson>({});
   const [editScopesDraft, setEditScopesDraft] = useState<string[]>([]);
+  const [isQrInviteOpen, setIsQrInviteOpen] = useState(false);
   const [editSubmitAttempted, setEditSubmitAttempted] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
@@ -378,6 +389,8 @@ export function StaffDelegationManager({
           );
         case 'property_visits':
           return hasFeature(entitlements, 'real_estate_site_visit_queue');
+        case 'event_gate_scanner':
+          return hasFeature(entitlements, 'qr_checkin_gate');
         default:
           return true;
       }
@@ -831,6 +844,18 @@ export function StaffDelegationManager({
         </div>
 
         <div className="flex items-center gap-2 sm:shrink-0">
+          {validListingId && (
+            <button
+              type="button"
+              disabled={isStaffQuotaReached}
+              onClick={() => setIsQrInviteOpen(true)}
+              data-testid="open-staff-invite-qr-btn"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <QrCode className="h-4 w-4" />
+              <span>Invite by QR</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={isStaffQuotaReached}
@@ -1492,6 +1517,20 @@ export function StaffDelegationManager({
           </div>
         </div>
       </FormModal>
+
+      {validListingId && isQrInviteOpen && (
+        <StaffInviteQrModal
+          open
+          onClose={() => {
+            setIsQrInviteOpen(false);
+            void loadDelegations();
+            void loadSeatSummary();
+          }}
+          listingId={validListingId}
+          listingTitle={listingTitle ?? undefined}
+          scopeOptions={relevantVerticalScopes.map((o) => ({ key: o.key, label: o.label }))}
+        />
+      )}
 
       {confirmDialog}
     </section>

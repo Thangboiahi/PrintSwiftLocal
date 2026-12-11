@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { InlineQrCode } from '@/components/ui/InlineQrCode';
 import Link from 'next/link';
 import {
   ArrowUpRight,
@@ -9,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   KeyRound,
+  QrCode,
   Loader2,
   Printer,
   RotateCcw,
@@ -102,6 +104,8 @@ interface PassbookItem {
   createdAt: string;
   otpLabel?: string | null;
   otpCode?: string | null;
+  /** v40-S1: relative /q path the desk scanner verifies (pass QR). */
+  passQrPath?: string | null;
   primaryActionLabel?: string | null;
   primaryActionHref?: string | null;
   onPrimaryAction?: () => void;
@@ -380,6 +384,7 @@ export function ActivityTwoStagePassbook({
         createdAt: o.created_at,
         otpLabel: 'Pickup OTP',
         otpCode: isActive ? o.pickup_otp_display_for_customer || null : null,
+        passQrPath: isActive && o.pickup_otp_display_for_customer ? `/q/o/${encodeURIComponent(o.id)}?o=${encodeURIComponent(o.pickup_otp_display_for_customer)}` : null,
         primaryActionLabel: needsPay ? 'Pay / Upload UTR' : 'View Shop',
         primaryActionHref: needsPay ? null : listingBaseHref,
         onPrimaryAction: needsPay ? () => onPayShopOrder(o) : undefined,
@@ -441,6 +446,7 @@ export function ActivityTwoStagePassbook({
         createdAt: o.created_at,
         otpLabel: 'Pickup OTP',
         otpCode: isActive ? o.pickup_otp_display_for_customer || null : null,
+        passQrPath: isActive && o.pickup_otp_display_for_customer ? `/q/o/${encodeURIComponent(o.id)}?o=${encodeURIComponent(o.pickup_otp_display_for_customer)}` : null,
         primaryActionLabel: needsPay ? 'Pay / Upload UTR' : 'View Menu',
         primaryActionHref: needsPay ? null : listingBaseHref,
         onPrimaryAction: needsPay ? () => onPayFoodOrder(o) : undefined,
@@ -562,6 +568,7 @@ export function ActivityTwoStagePassbook({
         createdAt: o.created_at,
         otpLabel: 'Collection Code',
         otpCode: isActive ? o.collection_otp_display_for_customer || null : null,
+        passQrPath: isActive && o.collection_otp_display_for_customer ? `/q/o/${encodeURIComponent(o.id)}?o=${encodeURIComponent(o.collection_otp_display_for_customer)}` : null,
         primaryActionLabel: explorePndHref
           ? 'Deliver via Pick N Drop'
           : 'Open Print Studio',
@@ -605,6 +612,14 @@ export function ActivityTwoStagePassbook({
         otpCode: isActive
           ? b.checkin_otp_display_for_customer || b.checkin_otp || null
           : null,
+        passQrPath:
+          isActive && b.booking_code
+            ? `/q/b/${encodeURIComponent(b.booking_code)}${
+                b.checkin_otp_display_for_customer || b.checkin_otp
+                  ? `?o=${encodeURIComponent(String(b.checkin_otp_display_for_customer || b.checkin_otp))}`
+                  : ''
+              }`
+            : null,
         primaryActionLabel: needsPay ? 'Pay Advance' : 'View Listing',
         primaryActionHref: needsPay
           ? null
@@ -1134,6 +1149,23 @@ export function ActivityTwoStagePassbook({
                           {item.otpCode}
                         </span>
                       </div>
+                    )}
+
+                    {item.passQrPath && (
+                      <details className="group rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]" data-testid={`activity-pass-qr-${item.id}`}>
+                        <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 px-3 text-xs font-bold text-[var(--ps-text)]">
+                          <QrCode className="h-4 w-4 text-[var(--ps-accent)]" />
+                          Show pass QR at the counter
+                        </summary>
+                        <div className="flex flex-col items-center gap-1 px-3 pb-3">
+                          <InlineQrCode
+                            value={`${process.env.NEXT_PUBLIC_SITE_URL || (typeof window !== 'undefined' ? window.location.origin : 'https://ddoodle.in')}${item.passQrPath}`}
+                            size={200}
+                            className="rounded-lg bg-white p-2"
+                          />
+                          <span className="text-[10px] text-[var(--ps-text-muted)]">Staff scan this to check you in. Keep it private.</span>
+                        </div>
+                      </details>
                     )}
 
                     {(item.onPrimaryAction || item.primaryActionHref) && (

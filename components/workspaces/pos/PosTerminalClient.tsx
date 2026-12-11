@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   Banknote,
   Barcode,
+  ScanLine,
   Bus,
   Check,
   CheckCircle2,
@@ -77,6 +78,8 @@ import {
   type PosVerticalMode,
 } from '@/lib/pos/types';
 import { usePosBarcodeScanner } from '@/lib/pos/barcodeScanner';
+import { LazyUniversalScannerModal, type ScanFeedback } from '@/components/scanner/LazyUniversalScannerModal';
+import type { ParsedScan } from '@/lib/scanner/parse-scan-payload';
 import {
   getPosHardwareConfig,
   kickCashDrawer,
@@ -596,6 +599,8 @@ export function PosTerminalClient({
     toast.warning(`Out of stock: "${product.title}"`);
   }, []);
 
+  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
+
   const handleBarcodeUnknown = useCallback((code: string) => {
     setCustomTitle(`Item ${code}`);
     setCustomPrice('');
@@ -607,10 +612,11 @@ export function PosTerminalClient({
 
   const {
     isReady: isScannerReady,
+    resolveProduct: resolvePosProduct,
     isMuted: isSoundMuted,
     toggleMute: toggleSoundMute,
   } = usePosBarcodeScanner({
-    enabled: Boolean(selectedListing) && canUsePos,
+    enabled: Boolean(selectedListing) && canUsePos && !isCameraScannerOpen,
     products,
     includeVaultDrafts,
     onProductScanned: handleBarcodeProductScanned,
@@ -618,6 +624,24 @@ export function PosTerminalClient({
     onUnknownBarcode: handleBarcodeUnknown,
     searchInputRef,
   });
+
+  // v40-S1: camera / gallery / manual SKU scanning (continuous mode).
+  const handleCameraScan = useCallback(
+    (scan: ParsedScan): ScanFeedback => {
+      const code = scan.intent.kind === 'product_barcode' ? scan.intent.value : scan.raw.trim();
+      const product = resolvePosProduct(code);
+      if (!product) {
+        return { tone: 'error', title: 'Unknown barcode', detail: `${code} is not in this catalogue.` };
+      }
+      const hasStock = !product.track_inventory || (product.in_stock && (product.stock_quantity ?? 0) > 0);
+      if (!hasStock) {
+        return { tone: 'warning', title: `Out of stock: ${product.title}`, detail: product.sku || undefined };
+      }
+      handleAddProductToCart(product);
+      return { tone: 'success', title: `Added ${product.title}`, detail: product.sku ? `SKU ${product.sku}` : undefined };
+    },
+    [resolvePosProduct, handleAddProductToCart]
+  );
 
   const handleAddMenuItemToCart = useCallback((item: PosMenuItem) => {
     if (!item.in_stock) {
@@ -1619,6 +1643,17 @@ export function PosTerminalClient({
                 )}
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setIsCameraScannerOpen(true)}
+              data-testid="pos-camera-scan-btn"
+              title="Scan SKU barcodes with the camera"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+            >
+              <ScanLine className="h-4 w-4 text-[var(--ps-accent)]" />
+              <span className="hidden sm:inline">Scan</span>
+            </button>
 
             {/* POS Hardware Settings (v36a) */}
             <button
@@ -2997,6 +3032,18 @@ export function PosTerminalClient({
       {/* ================================================================= */}
       {/* POS HARDWARE CONFIGURATION MODAL (v36a)                           */}
       {/* ================================================================= */}
+      <LazyUniversalScannerModal
+        open={isCameraScannerOpen}
+        onClose={() => setIsCameraScannerOpen(false)}
+        mode="continuous"
+        title="Scan items into the bill"
+        hint="EAN-13 / UPC / Code-128 SKUs add one unit per scan"
+        accept={['product_barcode', 'text']}
+        onScan={handleCameraScan}
+        manualPlaceholder="SKU or barcode"
+        testId="pos-camera-scanner"
+      />
+
       <PosHardwareModal
         isOpen={isHardwareModalOpen}
         onClose={() => setIsHardwareModalOpen(false)}
