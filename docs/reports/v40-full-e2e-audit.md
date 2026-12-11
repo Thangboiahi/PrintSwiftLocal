@@ -492,3 +492,21 @@ Migration `20261228_v40s1b_scanner_closeout.sql` applied. Spec 13 extended to 13
 **Open (P2):** when an existing staff member claims a QR invite again, `claim_staff_qr_invite` replaces their earlier scope list with the invite scopes.
 
 **Teardown:** 0 e2e auth users, profiles, listings, products, tickets, staff QR invites, delegations, orphan rows or new storage objects (checked by SQL).
+
+## v40-S1c — Repeat staff invite merges desks (2026-12-11)
+
+Migration `20261229_v40s1c_staff_qr_scope_union.sql` applied and replayed. Spec 13: **14/14 PASS**.
+
+| ID | Check | Result |
+|---|---|---|
+| S1-14 | Active staff added by name (list) and by QR (map) keep Desk A and gain Desk B; permissions merge; seats stay 3 / 3; a revoked member rejoins with the new invite only | PASS |
+
+**Closes** the open P2 from v40-S1b. Correction to that note: QR-joined staff already kept their desks. The overwrite affected desks stored as a list (staff added by name) and permissions.
+
+**Also fixed:** a revoked, declined or departed member no longer gets their old desks back by claiming a new invite. A still-pending invite by name is likewise replaced by the QR invite.
+
+**Unchanged by design (S1-F1):** with all seats used, the owner cannot create a new invite, even one meant for existing staff. Edit that member's desks in the Team tab instead.
+
+**Run note:** the first run stopped at S1-12 when the workspace access check timed out against Supabase and the POS page showed its retry screen; the full re-run passed 14/14.
+
+**Teardown:** 0 e2e auth users, profiles, listings, products, tickets, staff QR invites, delegations, orphan subscriptions or new storage objects.

@@ -754,3 +754,64 @@ test('S1-13 homepage plan cards carry the same QR features as the plans (0 overf
   }
   flow(CH, 'S1-13 homepage plan parity', 'PASS', `${[...expected].filter(([, f]) => f.length).length} featured plans match; 390 + 1440, 0 overflow, 0 errors`);
 });
+
+test('S1-14 repeat staff QR invite adds desks to active staff without using another seat', async () => {
+  const { user: shopOwner, listingId } = shops.all;
+  const mint = async (scope: string, perms: string[] | null = null) => {
+    const { data, error } = await shopOwner.client.rpc('create_staff_qr_invite', {
+      p_listing_id: listingId,
+      p_vertical_scopes: [scope],
+      p_permissions: perms,
+    });
+    expect(error).toBeNull();
+    return data.token as string;
+  };
+  const claim = async (who: SimUser, token: string) => {
+    const { error } = await who.client.rpc('claim_staff_qr_invite', { p_token: token });
+    expect(error).toBeNull();
+  };
+  const rowOf = async (who: SimUser) =>
+    (await sb.from('staff_delegations').select('status, vertical_scopes, permissions').eq('listing_id', listingId).eq('staff_id', who.id).single()).data!;
+  const seatsUsed = async () => (await shopOwner.client.rpc('get_staff_seat_state', { p_listing_id: listingId })).data.used as number;
+
+  const stocker = (await sb.from('staff_delegations').select('staff_id').eq('listing_id', listingId).single()).data!.staff_id as string;
+  const { data: stockerAuth } = await sb.auth.admin.getUserById(stocker);
+  const qrStaff: SimUser = { id: stocker, email: stockerAuth.user!.email!, client: (await personaClient(stockerAuth.user!.email!)).client };
+  const listStaff = await makeUser('liststaff');
+  const leaver = await makeUser('leaver');
+
+  // Invites are minted while seats are free; the plan (3 seats) is full when they are claimed.
+  const forList = await mint('orders', ['can_reply_reviews']);
+  const forQr = await mint('orders');
+  const forLeaver = await mint('enquiries');
+  for (const [who, scope] of [[listStaff, 'enquiries'], [leaver, 'print_ops']] as const) {
+    const { error } = await sb.from('staff_delegations').insert({
+      listing_id: listingId,
+      staff_id: who.id,
+      status: 'active',
+      vertical_scopes: [scope],
+      permissions: { can_reply_enquiries: true, can_reply_reviews: false },
+    });
+    expect(error).toBeNull();
+  }
+  expect(await seatsUsed()).toBe(3);
+
+  // Added by name (list of desks) and joined by QR (map of desks) both keep Desk A.
+  await claim(listStaff, forList);
+  const listRow = await rowOf(listStaff);
+  expect(listRow.vertical_scopes).toEqual(['enquiries', 'orders']);
+  expect(listRow.permissions).toMatchObject({ can_reply_enquiries: true, can_reply_reviews: true });
+  await claim(qrStaff, forQr);
+  expect((await rowOf(qrStaff)).vertical_scopes).toEqual({ kitchen_shop_stock: true, orders: true });
+  expect(await seatsUsed()).toBe(3);
+
+  // A revoked member rejoins with the new invite only.
+  const revoke = await sb.from('staff_delegations').update({ status: 'revoked' }).eq('listing_id', listingId).eq('staff_id', leaver.id);
+  expect(revoke.error).toBeNull();
+  await claim(leaver, forLeaver);
+  const back = await rowOf(leaver);
+  expect(back.status).toBe('active');
+  expect(back.vertical_scopes).toEqual({ enquiries: true });
+  expect(back.permissions).toEqual([]);
+  flow(CH, 'S1-14 repeat staff invite', 'PASS', 'list + map staff keep Desk A and gain Desk B; seats stay 3/3; revoked desks do not return');
+});
