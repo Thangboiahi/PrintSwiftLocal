@@ -168,7 +168,9 @@ export async function pickCustomSelect(page: Page, trigger: string | Locator, op
   await t.scrollIntoViewIfNeeded().catch(() => {});
   await t.click();
   await page.waitForTimeout(300);
-  const optionLoc = page.locator('[role="radio"], [role="option"]');
+  // Prefer options inside the open picker portal so inline radio cards on the page never match.
+  const portal = page.locator('[data-custom-select-portal="true"]').filter({ visible: true }).last();
+  const optionLoc = (await portal.count()) ? portal.locator('[role="radio"], [role="option"]') : page.locator('[role="radio"], [role="option"]');
   if (search) {
     const box = page.locator('input[type="text"]:focus, [role="dialog"] input[type="text"], [role="listbox"] ~ * input, input[placeholder^="Search"]').last();
     await box.fill(search).catch(() => {});

@@ -85,6 +85,7 @@ import {
 } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import { DeskScannerButton } from '@/components/scanner/DeskScannerButton';
 
 export interface VehicleFleetCalendarManagerProps {
   /** 'listing' | 'calendar' locks to one view (for DriverWorkspace tabs); 'both' renders internal tabs (for OwnerWorkspace) */
@@ -1191,6 +1192,30 @@ export function VehicleFleetCalendarManager({
     }
   };
 
+  // v40-SIM1: 1-tap confirm / decline for Pay-at-Counter requests (server checks operator rights).
+  const handleOwnerDecision = async (booking: HydratedBookingRow, decision: 'confirm' | 'decline') => {
+    setBusyKey(`confirm-${booking.id}`);
+    setBanner(null);
+    try {
+      const { data, error } = await supabase.rpc('owner_confirm_vehicle_booking', {
+        p_booking_id: booking.id,
+        p_decision: decision,
+      });
+      if (error) throw new Error(error.message);
+      const res = (data || {}) as { ok?: boolean; status?: string; error?: string };
+      if (!res.ok) throw new Error(res.error || 'Could not update this booking.');
+      const nextStatus = (res.status || (decision === 'confirm' ? 'confirmed' : 'cancelled')) as HydratedBookingRow['status'];
+      setBookings((prev) => prev.map((b) => (b.id === booking.id ? { ...b, status: nextStatus } : b)));
+      const msg = decision === 'confirm' ? `${booking.booking_code} confirmed — collect ₹${booking.balance_due_inr.toLocaleString('en-IN')} at the counter.` : `${booking.booking_code} declined.`;
+      setBanner({ type: 'success', text: msg });
+      onNotice?.({ type: 'success', text: msg });
+    } catch (err) {
+      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Could not update this booking.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleVerifyBookingOtp = async (
     booking: HydratedBookingRow,
     stage: 'start' | 'end'
@@ -1262,6 +1287,8 @@ export function VehicleFleetCalendarManager({
             <button
               type="button"
               onClick={() => setInnerTab('listing')}
+              data-testid="fleet-inner-tab-listing"
+              aria-pressed={activeView === 'listing'}
               className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 activeView === 'listing'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
@@ -1274,6 +1301,8 @@ export function VehicleFleetCalendarManager({
             <button
               type="button"
               onClick={() => setInnerTab('calendar')}
+              data-testid="fleet-inner-tab-calendar"
+              aria-pressed={activeView === 'calendar'}
               className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 activeView === 'calendar'
                   ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
@@ -1427,7 +1456,7 @@ export function VehicleFleetCalendarManager({
               {selectedListingId !== 'new' && (
                 <Link
                   href={`/vehicles/${encodeURIComponent(selectedListingId)}`}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]"
                 >
                   <span>View Public Page</span>
                   <ExternalLink className="h-3 w-3" />
@@ -1459,13 +1488,13 @@ export function VehicleFleetCalendarManager({
               <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                 Listing Title *
               </label>
-              <input
+              <input aria-label="Listing Title"
                 type="text"
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Tuibong Stand Bolero 4WD Charter"
-                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
               />
             </div>
 
@@ -1473,13 +1502,13 @@ export function VehicleFleetCalendarManager({
               <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                 Stand Locality *
               </label>
-              <input
+              <input aria-label="Stand Locality"
                 type="text"
                 required
                 value={standLocality}
                 onChange={(e) => setStandLocality(e.target.value)}
                 placeholder="e.g. Tuibong Bus Stand"
-                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
               />
             </div>
           </div>
@@ -1538,7 +1567,7 @@ export function VehicleFleetCalendarManager({
             <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
               Description &amp; Terms
             </label>
-            <textarea
+            <textarea aria-label="Description &amp; Terms"
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -1552,12 +1581,12 @@ export function VehicleFleetCalendarManager({
               <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                 Vehicle Registration No.
               </label>
-              <input
+              <input aria-label="Vehicle Registration No."
                 type="text"
                 value={vehicleRegNo}
                 onChange={(e) => setVehicleRegNo(e.target.value.toUpperCase())}
                 placeholder="e.g. MN-02-B-4821"
-                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs uppercase text-[var(--ps-text)]"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs uppercase text-[var(--ps-text)]"
               />
             </div>
             <div>
@@ -1602,7 +1631,7 @@ export function VehicleFleetCalendarManager({
                 <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                   Total Seats
                 </label>
-                <input
+                <input aria-label="Total Seats"
                   type="number"
                   min={1}
                   max={60}
@@ -1611,33 +1640,33 @@ export function VehicleFleetCalendarManager({
                     setTotalSeats(e.target.value);
                     if (!availableSeats) setAvailableSeats(e.target.value);
                   }}
-                  className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                   Avail. Seats
                 </label>
-                <input
+                <input aria-label="Avail. Seats"
                   type="number"
                   min={0}
                   max={60}
                   value={availableSeats}
                   onChange={(e) => setAvailableSeats(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                   Advance %
                 </label>
-                <input
+                <input aria-label="Advance %"
                   type="number"
                   min={0}
                   max={100}
                   value={advancePercent}
                   onChange={(e) => setAdvancePercent(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
                 />
               </div>
             </div>
@@ -1814,6 +1843,7 @@ export function VehicleFleetCalendarManager({
                     setSeatLayout(preset);
                     setTotalSeats(String(countSeats(preset)));
                   }}
+                  data-testid="fleet-seat-suggest-btn"
                   className="min-h-[44px] w-full rounded-xl border border-dashed border-[var(--ps-accent)]/50 text-xs font-bold text-[var(--ps-accent)] cursor-pointer"
                 >
                   Suggest a layout for this vehicle
@@ -1828,39 +1858,39 @@ export function VehicleFleetCalendarManager({
               <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                 Hourly Rate (₹)
               </label>
-              <input
+              <input aria-label="Hourly Rate (₹)"
                 type="number"
                 min={0}
                 value={rateHourly}
                 onChange={(e) => setRateHourly(e.target.value)}
                 placeholder="e.g. 300"
-                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
               />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                 Daily Charter (₹)
               </label>
-              <input
+              <input aria-label="Daily Charter (₹)"
                 type="number"
                 min={0}
                 value={rateDaily}
                 onChange={(e) => setRateDaily(e.target.value)}
                 placeholder="e.g. 3500"
-                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
               />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
                 Per-Km Rate (₹)
               </label>
-              <input
+              <input aria-label="Per-Km Rate (₹)"
                 type="number"
                 min={0}
                 value={ratePerKm}
                 onChange={(e) => setRatePerKm(e.target.value)}
                 placeholder="e.g. 22"
-                className="h-9 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
               />
             </div>
           </div>
@@ -1961,40 +1991,40 @@ export function VehicleFleetCalendarManager({
                 value={routeOrigin}
                 onChange={(e) => setRouteOrigin(e.target.value)}
                 placeholder="Origin"
-                className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
+                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
               />
               <input
                 type="text"
                 value={routeDest}
                 onChange={(e) => setRouteDest(e.target.value)}
                 placeholder="Destination"
-                className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
+                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
               />
               <input
                 type="text"
                 value={routeDepartureTime}
                 onChange={(e) => setRouteDepartureTime(e.target.value)}
                 placeholder="Dep. e.g. 06:30 AM"
-                className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
+                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
               />
               <input
                 type="number"
                 value={routeFare}
                 onChange={(e) => setRouteFare(e.target.value)}
                 placeholder="Fare ₹"
-                className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs"
+                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs"
               />
               <input
                 type="number"
                 value={routeFullFare}
                 onChange={(e) => setRouteFullFare(e.target.value)}
                 placeholder="Full Car ₹ (opt)"
-                className="h-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs"
+                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs"
               />
               <button
                 type="button"
                 onClick={handleAddFixedRoute}
-                className="col-span-2 sm:col-span-1 inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-xs font-bold text-[var(--ps-accent-fg)]"
+                className="col-span-2 sm:col-span-1 inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-xs font-bold text-[var(--ps-accent-fg)]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add</span>
@@ -2110,6 +2140,7 @@ export function VehicleFleetCalendarManager({
                   <span>Add Photos</span>
                   <input
                     type="file"
+                    data-testid="fleet-gallery-file-input"
                     multiple
                     accept="image/jpeg,image/png,image/webp"
                     className="hidden"
@@ -2142,9 +2173,11 @@ export function VehicleFleetCalendarManager({
                           )
                         }
                         aria-label="Remove vehicle photo"
-                        className="absolute right-0.5 top-0.5 rounded bg-black/70 p-1 text-white cursor-pointer"
+                        className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1 text-white cursor-pointer"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <span className="rounded bg-black/70 p-1">
+                          <Trash2 className="h-3 w-3" />
+                        </span>
                       </button>
                     </div>
                   ))}
@@ -2166,9 +2199,11 @@ export function VehicleFleetCalendarManager({
                         type="button"
                         onClick={() => stagedGallery.removeItem(item.id)}
                         aria-label="Remove staged vehicle photo"
-                        className="absolute right-0.5 top-0.5 rounded bg-black/70 p-1 text-white cursor-pointer"
+                        className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1 text-white cursor-pointer"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <span className="rounded bg-black/70 p-1">
+                          <Trash2 className="h-3 w-3" />
+                        </span>
                       </button>
                     </div>
                   ))}
@@ -2187,6 +2222,7 @@ export function VehicleFleetCalendarManager({
                   <span>Choose 360°</span>
                   <input
                     type="file"
+                    data-testid="fleet-panorama-file-input"
                     accept="image/jpeg,image/png,image/webp"
                     className="hidden"
                     onChange={(e) => {
@@ -2506,13 +2542,13 @@ export function VehicleFleetCalendarManager({
                     value={blockNotes}
                     onChange={(e) => setBlockNotes(e.target.value)}
                     placeholder="Optional note (e.g. Imphal airport pickup for Pu Thang)"
-                    className="h-9 flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+                    className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
                   />
                   <button
                     type="submit"
                     disabled={busyKey === 'add-block'}
                     data-testid="fleet-add-block-btn"
-                    className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
                   >
                     {busyKey === 'add-block' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2569,7 +2605,7 @@ export function VehicleFleetCalendarManager({
                         disabled={busyKey === `del-block-${blk.id}`}
                         onClick={() => void handleDeleteBlock(blk.id)}
                         aria-label="Delete calendar block"
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20"
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20"
                       >
                         {busyKey === `del-block-${blk.id}` ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2592,10 +2628,10 @@ export function VehicleFleetCalendarManager({
                   Scheduled Vehicle Bookings ({bookings.length})
                 </h2>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Verify Start OTP on pickup and End OTP on dropoff to track
-                  trip completion and driver balance collection.
+                  Scan the customer&apos;s Check-In Pass at boarding (or type their code), then verify the End OTP on dropoff.
                 </p>
               </div>
+              <DeskScannerButton label="Scan pass" mode="continuous" accept={['booking_pass']} testId="fleet-scan-pass-btn" />
             </div>
 
             {bookings.length === 0 ? (
@@ -2631,8 +2667,20 @@ export function VehicleFleetCalendarManager({
                               <Users className="h-3 w-3" />
                               {bk.booking_mode === 'full_vehicle'
                                 ? 'Full Vehicle'
-                                : `${bk.seats_booked} Seat(s)`}
+                                : Array.isArray(bk.seat_labels) && bk.seat_labels.length > 0
+                                  ? `Seats ${bk.seat_labels.join(', ')}`
+                                  : `${bk.seats_booked} Seat(s)`}
                             </span>
+                            {bk.payment_policy === 'pay_at_counter' && (
+                              <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                Pay at Counter
+                              </span>
+                            )}
+                            {bk.checked_in_at && (
+                              <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                Checked in
+                              </span>
+                            )}
                           </div>
                           <p className="font-semibold text-[var(--ps-text)]">
                             {bk.vehicle_title}
@@ -2687,6 +2735,29 @@ export function VehicleFleetCalendarManager({
                             {bk.customer_name}
                           </strong>
                         </span>
+                        {bk.status === 'pending_payment_confirm' && !bk.payment_intent_id && (
+                          <span className="flex w-full gap-2 sm:w-auto">
+                            <button
+                              type="button"
+                              disabled={busyKey === `confirm-${bk.id}`}
+                              onClick={() => void handleOwnerDecision(bk, 'confirm')}
+                              data-testid={`fleet-booking-confirm-${bk.booking_code}`}
+                              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white disabled:opacity-60 sm:flex-none"
+                            >
+                              {busyKey === `confirm-${bk.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyKey === `confirm-${bk.id}`}
+                              onClick={() => void handleOwnerDecision(bk, 'decline')}
+                              data-testid={`fleet-booking-decline-${bk.booking_code}`}
+                              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-rose-500/35 px-3 text-xs font-bold text-rose-600 dark:text-rose-400 disabled:opacity-60"
+                            >
+                              Decline
+                            </button>
+                          </span>
+                        )}
                         {bk.customer_phone && (
                           <a
                             href={`tel:${bk.customer_phone}`}
@@ -2718,7 +2789,7 @@ export function VehicleFleetCalendarManager({
                               }))
                             }
                             placeholder="6-digit customer OTP"
-                            className="h-8 flex-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs font-bold tracking-widest"
+                            className="min-h-[44px] flex-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs font-bold tracking-widest"
                           />
                           <button
                             type="button"
@@ -2726,7 +2797,7 @@ export function VehicleFleetCalendarManager({
                             onClick={() =>
                               void handleVerifyBookingOtp(bk, stage)
                             }
-                            className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] disabled:opacity-50"
+                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] disabled:opacity-50"
                           >
                             {isBusy ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />

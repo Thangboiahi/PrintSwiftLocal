@@ -72,6 +72,8 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import type { PanoramaScene } from '@/lib/types';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
+import { VehicleSeatMatrix } from '@/components/vehicles/VehicleSeatMatrix';
+import { countSeats, parseSeatLayout } from '@/lib/vehicles/seat-matrix';
 
 export interface VehicleBookedWindow {
   id: string;
@@ -195,25 +197,29 @@ export function VehicleDetailClient({
   const [activeImgIdx, setActiveImgIdx] = useState<number>(0);
   const [showPanorama, setShowPanorama] = useState<boolean>(false);
 
+  // v40-SIM1: every saved 360° tour (panorama_360_urls), falling back to the legacy single URL.
   const panoramaScenes = useMemo<PanoramaScene[]>(() => {
-    const panoUrl = resolveRemoteMediaUrl(vehicle.panorama_url);
-    if (!panoUrl) return [];
-    return [
-      {
-        id: `veh-pano-${vehicle.id}`,
-        name: `${vehicle.title} — 360° Interior`,
-        imageUrl: panoUrl,
-        width: 4096,
-        height: 2048,
-        order: 0,
-        isPrimary: true,
-        isEquirectangular: true,
-        isSyntheticDemo: false,
-        initialYaw: 0,
-        initialPitch: 0,
-      },
+    const raw = [
+      ...(Array.isArray(vehicle.panorama_360_urls) ? vehicle.panorama_360_urls : []),
+      ...(vehicle.panorama_url ? [vehicle.panorama_url] : []),
     ];
-  }, [vehicle.id, vehicle.panorama_url, vehicle.title]);
+    const urls = Array.from(
+      new Set(raw.map((u) => resolveRemoteMediaUrl(u)).filter((u): u is string => !!u))
+    );
+    return urls.map((imageUrl, idx) => ({
+      id: `veh-pano-${vehicle.id}-${idx}`,
+      name: urls.length > 1 ? `${vehicle.title} — 360° View ${idx + 1}` : `${vehicle.title} — 360° Interior`,
+      imageUrl,
+      width: 4096,
+      height: 2048,
+      order: idx,
+      isPrimary: idx === 0,
+      isEquirectangular: true,
+      isSyntheticDemo: false,
+      initialYaw: 0,
+      initialPitch: 0,
+    }));
+  }, [vehicle.id, vehicle.panorama_url, vehicle.panorama_360_urls, vehicle.title]);
 
   // Schedule & availability windows (live refreshable)
   const [blocks, setBlocks] =
@@ -270,6 +276,28 @@ export function VehicleDetailClient({
   );
   const [seatsBooked, setSeatsBooked] = useState<number>(
     vehicle.booking_mode === 'per_seat' ? 1 : Math.max(1, vehicle.total_seats || 4)
+  );
+  // v40-SIM1: pick exact seats on the 2D matrix when the owner shared one.
+  const seatLayout = useMemo(() => parseSeatLayout(vehicle.seat_layout_json), [vehicle.seat_layout_json]);
+  const [selectedSeats, setSelectedSeats] = useState<string[]>([]);
+  const [takenSeats, setTakenSeats] = useState<string[]>([]);
+  const usesSeatPicker = bookingMode === 'per_seat' && !!seatLayout && countSeats(seatLayout) > 0;
+  const toggleSeat = useCallback((label: string) => {
+    setSelectedSeats((prev) => {
+      const next = prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label];
+      if (next.length > 0) setSeatsBooked(next.length);
+      return next;
+    });
+  }, []);
+  const paymentPolicy = (vehicle.payment_policy || 'percentage_escrow') as
+    | 'full_online'
+    | 'fixed_token_plus_cash'
+    | 'percentage_escrow'
+    | 'pay_at_counter';
+  const isPayAtCounter = paymentPolicy === 'pay_at_counter';
+  const blockedDateSet = useMemo(
+    () => new Set((Array.isArray(vehicle.blocked_dates) ? vehicle.blocked_dates : []).map((d) => String(d).slice(0, 10))),
+    [vehicle.blocked_dates]
   );
 
   // Build pricing / route options dynamically from vehicle's rates and fixed_routes
@@ -480,8 +508,17 @@ export function VehicleDetailClient({
           : base;
     }
 
+    // Mirrors create_vehicle_booking_with_intent (server stays authoritative).
     const advancePct = Math.max(5, Math.min(100, Number(vehicle.advance_percent || 20)));
-    const advanceAmount = Math.max(1, Math.round((totalFare * advancePct) / 100));
+    const policy = vehicle.payment_policy || 'percentage_escrow';
+    const advanceAmount =
+      policy === 'full_online'
+        ? totalFare
+        : policy === 'pay_at_counter'
+          ? 0
+          : policy === 'fixed_token_plus_cash'
+            ? Math.min(totalFare, Math.max(1, Math.round(Number(vehicle.fixed_token_inr || 100))))
+            : Math.max(1, Math.round((totalFare * advancePct) / 100));
     const balanceDue = Math.max(0, totalFare - advanceAmount);
 
     return {
@@ -494,6 +531,8 @@ export function VehicleDetailClient({
       balanceDue,
     };
   }, [
+    vehicle.payment_policy,
+    vehicle.fixed_token_inr,
     startLocal,
     endLocal,
     bookingMode,
@@ -522,6 +561,22 @@ export function VehicleDetailClient({
           blk.end_time
         )}).`;
       }
+    }
+
+    if (blockedDateSet.size > 0) {
+      const cur = new Date(s);
+      cur.setHours(0, 0, 0, 0);
+      while (cur.getTime() < e) {
+        const key = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+        if (blockedDateSet.has(key)) {
+          return `Not available on ${cur.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} — the owner blocked this date.`;
+        }
+        cur.setDate(cur.getDate() + 1);
+      }
+    }
+
+    if (usesSeatPicker && selectedSeats.some((l) => takenSeats.includes(l))) {
+      return `Seat(s) ${selectedSeats.filter((l) => takenSeats.includes(l)).join(', ')} were just taken — pick others.`;
     }
 
     let overlappingSeats = 0;
@@ -559,7 +614,34 @@ export function VehicleDetailClient({
     bookingMode,
     seatsBooked,
     vehicle.total_seats,
+    blockedDateSet,
+    usesSeatPicker,
+    selectedSeats,
+    takenSeats,
   ]);
+
+  // v40-SIM1: live taken-seat labels for the chosen window (no customer data).
+  useEffect(() => {
+    if (!usesSeatPicker || !isSupabaseConfigured()) return;
+    const s = new Date(startLocal);
+    const e = new Date(endLocal);
+    if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e <= s) return;
+    let alive = true;
+    void Promise.resolve(
+      supabase.rpc('get_vehicle_taken_seats', {
+        p_vehicle_listing_id: vehicle.id,
+        p_start_time: s.toISOString(),
+        p_end_time: e.toISOString(),
+      })
+    ).then(({ data }) => {
+      if (!alive) return;
+      const labels = (data as { taken_labels?: string[] } | null)?.taken_labels;
+      setTakenSeats(Array.isArray(labels) ? labels : []);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [usesSeatPicker, startLocal, endLocal, vehicle.id, bookedWindows]);
 
   // Payment modal, policy & FormModal reservation state
   const [vehiclePaymentPolicy, setVehiclePaymentPolicy] =
@@ -617,9 +699,11 @@ export function VehicleDetailClient({
     return null;
   }, [riderPhone]);
 
+  const seatPickError = usesSeatPicker && selectedSeats.length === 0 ? 'Tap at least one seat on the seat map.' : null;
   const isReserveFormValid =
     fareBreakdown.validWindow &&
     !overlapConflict &&
+    !seatPickError &&
     !pickupError &&
     !riderPhoneError;
 
@@ -628,10 +712,11 @@ export function VehicleDetailClient({
       return 'End date & time must be after start date & time.';
     }
     if (overlapConflict) return overlapConflict;
+    if (seatPickError) return seatPickError;
     if (pickupError) return pickupError;
     if (riderPhoneError) return riderPhoneError;
     return null;
-  }, [fareBreakdown.validWindow, overlapConflict, pickupError, riderPhoneError]);
+  }, [fareBreakdown.validWindow, overlapConflict, seatPickError, pickupError, riderPhoneError]);
 
   const isReserveFormDirty = useMemo(
     () =>
@@ -699,8 +784,11 @@ export function VehicleDetailClient({
           p_booking_mode: bookingMode,
           p_seats_booked:
             bookingMode === 'per_seat'
-              ? seatsBooked
+              ? usesSeatPicker && selectedSeats.length > 0
+                ? selectedSeats.length
+                : seatsBooked
               : Math.max(1, vehicle.total_seats || 4),
+          p_seat_labels: usesSeatPicker && selectedSeats.length > 0 ? selectedSeats : null,
           p_start_time: startIso,
           p_end_time: endIso,
           p_pickup_location: pickupLocation.trim(),
@@ -727,14 +815,24 @@ export function VehicleDetailClient({
 
       const payload = (rpcData || {}) as {
         booking?: VehicleBookingRecord;
-        payment_intent?: PaymentIntentRecord;
+        payment_intent?: PaymentIntentRecord | null;
       };
 
-      if (!payload.booking || !payload.payment_intent) {
+      if (!payload.booking || (!payload.payment_intent && !isPayAtCounter)) {
         throw new Error('Booking reservation returned an incomplete response.');
       }
 
       setCreatedBooking(payload.booking);
+      setSelectedSeats([]);
+      if (!payload.payment_intent) {
+        // Pay at Counter: no online payment — the owner confirms the request.
+        trackAppEvent({ event_type: 'booking_create', feature_area: 'vehicles', target_id: vehicle.id, root_key: bookingMode });
+        setReserveModalOpen(false);
+        setActiveIntent(null);
+        setAppStatus('success', 'Request sent — the owner will confirm. Pay at the counter.');
+        void refreshAvailability();
+        return;
+      }
       trackAppEvent({
         event_type: 'booking_create',
         feature_area: 'vehicles',
@@ -988,7 +1086,7 @@ export function VehicleDetailClient({
                 type="button"
                 onClick={() => void toggleFollow('author', vehicle.owner_id)}
                 data-testid="vehicle-follow-owner-btn"
-                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
                   followingOwner
                     ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                     : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1012,7 +1110,7 @@ export function VehicleDetailClient({
               type="button"
               onClick={() => void toggleSave('vehicle', vehicle.id)}
               data-testid="vehicle-save-btn"
-              className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                 saved
                   ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                   : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -1111,7 +1209,7 @@ export function VehicleDetailClient({
                 type="button"
                 onClick={() => setUniversalBookingOpen(true)}
                 data-testid="vehicle-book-seat-pill-btn"
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white hover:bg-sky-700 transition-colors"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white hover:bg-sky-700 transition-colors"
               >
                 <Users className="h-3.5 w-3.5" />
                 <span>Book Seat / Schedule</span>
@@ -1123,7 +1221,7 @@ export function VehicleDetailClient({
               target="_blank"
               rel="noopener noreferrer"
               data-testid="vehicle-whatsapp-btn"
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 transition-colors"
             >
               <MessageCircle className="h-3.5 w-3.5" />
               <span>WhatsApp</span>
@@ -1534,6 +1632,8 @@ export function VehicleDetailClient({
                         type="button"
                         onClick={() => setReviewRating(starVal)}
                         aria-label={`Rate ${starVal} stars`}
+                        aria-pressed={starVal <= reviewRating}
+                        data-testid={`vehicle-review-star-${starVal}`}
                         className="inline-flex h-11 w-11 items-center justify-center text-amber-500"
                       >
                         <Star
@@ -1556,11 +1656,14 @@ export function VehicleDetailClient({
                       setReviewSubmitted(false);
                     }}
                     onBlur={() => setReviewTouched(true)}
+                    aria-label="Your ride review"
+                    data-testid="vehicle-review-input"
                     placeholder="Punctuality, vehicle comfort, driver behaviour…"
                     className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-accent)]"
                   />
                   <button
                     type="submit"
+                    data-testid="vehicle-review-submit"
                     disabled={reviewSubmitting}
                     className="min-h-[44px] rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] disabled:opacity-50"
                   >
@@ -1583,7 +1686,7 @@ export function VehicleDetailClient({
                   </p>
                 )}
                 {reviewSubmitted && (
-                  <p className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  <p data-testid="vehicle-review-success" className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                     Thank you! Your rider feedback has been posted.
                   </p>
                 )}
@@ -1602,7 +1705,13 @@ export function VehicleDetailClient({
                     <span>Schedule &amp; Reserve Vehicle</span>
                   </h2>
                   <p className="text-[11px] text-[var(--ps-text-muted)]">
-                    Conflict-free slot lock · Pay {vehicle.advance_percent}% advance via UPI
+                    {isPayAtCounter
+                      ? 'Conflict-free slot request · Pay the operator at the counter'
+                      : paymentPolicy === 'fixed_token_plus_cash'
+                        ? `Conflict-free slot lock · ₹${Number(vehicle.fixed_token_inr || 0).toLocaleString('en-IN')} token via UPI`
+                        : paymentPolicy === 'full_online'
+                          ? 'Conflict-free slot lock · Full fare via UPI'
+                          : `Conflict-free slot lock · Pay ${vehicle.advance_percent}% advance via UPI`}
                   </p>
                 </div>
               </div>
@@ -1647,9 +1756,10 @@ export function VehicleDetailClient({
                       <button
                         type="button"
                         onClick={() => setPaymentModalOpen(true)}
-                        className="h-7 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                        data-testid="vehicle-receipt-pay-btn"
+                        className="min-h-[44px] rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700"
                       >
-                        Pay Advance
+                        {paymentPolicy === 'full_online' ? 'Pay Fare' : paymentPolicy === 'fixed_token_plus_cash' ? 'Pay Token' : 'Pay Advance'}
                       </button>
                     )}
                   </div>
@@ -1667,10 +1777,23 @@ export function VehicleDetailClient({
                       </span>
                     </div>
                   </div>
+                  {Array.isArray((createdBooking as { seat_labels?: string[] }).seat_labels) &&
+                    ((createdBooking as { seat_labels?: string[] }).seat_labels || []).length > 0 && (
+                      <p className="text-[11px] font-bold text-[var(--ps-text)]" data-testid="vehicle-receipt-seats">
+                        Seats: {((createdBooking as { seat_labels?: string[] }).seat_labels || []).join(', ')}
+                      </p>
+                    )}
+                  {Number(createdBooking.balance_due_inr || 0) > 0 && (
+                    <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300" data-testid="vehicle-receipt-balance">
+                      Pay ₹{Number(createdBooking.balance_due_inr).toLocaleString('en-IN')} at boarding / counter
+                    </p>
+                  )}
                   <p className="text-[11px] text-[var(--ps-text-muted)]">
                     Status:{' '}
-                    <strong className="text-[var(--ps-text)]">
-                      {activeIntent?.status === 'pending_manual'
+                    <strong className="text-[var(--ps-text)]" data-testid="vehicle-receipt-status">
+                      {!createdBooking.payment_intent_id
+                        ? 'Request sent — waiting for the owner to confirm'
+                        : activeIntent?.status === 'pending_manual'
                         ? 'UTR submitted — awaiting Admin approval'
                         : activeIntent?.status === 'succeeded'
                           ? 'Confirmed'
@@ -1684,15 +1807,27 @@ export function VehicleDetailClient({
               <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-[11px] text-emerald-800 dark:text-emerald-200">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <div>
-                  <p className="font-bold">
-                    {escrowRequired
-                      ? 'Protected Advance Deposit'
-                      : 'Verified Advance Booking'}
+                  <p className="font-bold" data-testid="vehicle-payment-policy-title">
+                    {paymentPolicy === 'full_online'
+                      ? 'Full Fare Online'
+                      : paymentPolicy === 'fixed_token_plus_cash'
+                        ? `₹${Number(vehicle.fixed_token_inr || 100).toLocaleString('en-IN')} Token + Balance at Boarding`
+                        : paymentPolicy === 'pay_at_counter'
+                          ? 'Pay at Counter'
+                          : escrowRequired
+                            ? 'Protected Advance Deposit'
+                            : 'Verified Advance Booking'}
                   </p>
                   <p className="mt-0.5 opacity-90">
-                    {escrowRequired
-                      ? `Your ${vehicle.advance_percent}% UPI advance is held safely by DD oodle and released only after your trip boarding code is verified.`
-                      : `Pay ${vehicle.advance_percent}% advance to lock your time slot and pay the remaining balance directly to the driver.`}
+                    {paymentPolicy === 'full_online'
+                      ? 'Pay the full fare by UPI now; your seat is confirmed once the payment is verified.'
+                      : paymentPolicy === 'fixed_token_plus_cash'
+                        ? 'A small UPI token holds your seat. Pay the rest in cash or UPI when you board.'
+                        : paymentPolicy === 'pay_at_counter'
+                          ? 'No online payment. The owner confirms your request and you pay the full fare at the counter.'
+                          : escrowRequired
+                            ? `Your ${vehicle.advance_percent}% UPI advance is held safely by DD oodle and released only after your trip boarding code is verified.`
+                            : `Pay ${vehicle.advance_percent}% advance to lock your time slot and pay the remaining balance directly to the driver.`}
                   </p>
                 </div>
               </div>
@@ -1736,8 +1871,21 @@ export function VehicleDetailClient({
                     </button>
                   </div>
 
+                  {usesSeatPicker && (
+                    <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 space-y-1.5" data-testid="vehicle-seat-picker">
+                      <p className="text-xs font-semibold text-[var(--ps-text)]">Pick your seats</p>
+                      <VehicleSeatMatrix
+                        layout={seatLayout}
+                        takenLabels={takenSeats}
+                        selectedLabels={selectedSeats}
+                        onToggleSeat={toggleSeat}
+                        testId="vehicle-seat-picker-matrix"
+                      />
+                    </div>
+                  )}
+
                   {/* Seat Counter when per_seat */}
-                  {bookingMode === 'per_seat' && (
+                  {bookingMode === 'per_seat' && !usesSeatPicker && (
                     <div className="flex items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
                       <span className="text-xs font-semibold text-[var(--ps-text)]">
                         Seats Required (max {vehicle.total_seats})
@@ -1876,14 +2024,20 @@ export function VehicleDetailClient({
                   </div>
                   <div className="flex items-center justify-between text-[var(--ps-accent)]">
                     <span className="font-semibold">
-                      Prepaid Advance Deposit ({fareBreakdown.advancePct}%)
+                      {isPayAtCounter
+                        ? 'Pay Online Now'
+                        : paymentPolicy === 'fixed_token_plus_cash'
+                          ? 'Booking Token (pay online)'
+                          : paymentPolicy === 'full_online'
+                            ? 'Full Fare (pay online)'
+                            : `Prepaid Advance Deposit (${fareBreakdown.advancePct}%)`}
                     </span>
                     <span className="text-sm font-extrabold tabular-nums">
                       ₹{fareBreakdown.advanceAmount.toLocaleString('en-IN')}
                     </span>
                   </div>
                   <div className="flex items-center justify-between border-t border-[var(--ps-border)] pt-1.5 text-[var(--ps-text-muted)]">
-                    <span>Balance Due to Driver on Trip</span>
+                    <span>{isPayAtCounter ? 'Pay at Counter' : 'Balance Due at Boarding'}</span>
                     <span className="font-bold tabular-nums text-[var(--ps-text)]">
                       ₹{fareBreakdown.balanceDue.toLocaleString('en-IN')}
                     </span>
@@ -1914,15 +2068,19 @@ export function VehicleDetailClient({
                     disabled={
                       isReserving ||
                       !fareBreakdown.validWindow ||
-                      Boolean(overlapConflict)
+                      Boolean(overlapConflict) ||
+                      Boolean(seatPickError)
                     }
                     data-testid="vehicle-reserve-btn"
                     className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 transition-opacity disabled:opacity-50"
                   >
                     <ShieldCheck className="h-4 w-4" />
                     <span>
-                      Continue to Reserve · ₹
-                      {fareBreakdown.advanceAmount.toLocaleString('en-IN')} Advance
+                      {seatPickError
+                        ? 'Pick your seats above to continue'
+                        : isPayAtCounter
+                          ? 'Continue · Request Booking (Pay at Counter)'
+                          : `Continue to Reserve · ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')} ${fareBreakdown.balanceDue > 0 ? 'Advance' : 'Fare'}`}
                     </span>
                   </button>
                 )}
@@ -1941,7 +2099,7 @@ export function VehicleDetailClient({
           setBookingError(null);
         }}
         title={`Reserve ${displayTitle}`}
-        subtitle={`${bookingMode === 'full_vehicle' ? 'Full Vehicle' : `${seatsBooked} Seat(s)`} · ${formatDateRangeShort(
+        subtitle={`${bookingMode === 'full_vehicle' ? 'Full Vehicle' : usesSeatPicker && selectedSeats.length > 0 ? `Seats ${selectedSeats.join(', ')}` : `${seatsBooked} Seat(s)`} · ${formatDateRangeShort(
           startLocal,
           endLocal
         )}`}
@@ -1968,9 +2126,17 @@ export function VehicleDetailClient({
           setReserveSubmitAttempted(true);
           setReserveTouched({ pickup: true, phone: true });
         }}
-        submitLabel={`Lock Slot & Pay ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')}`}
-        confirmSubmitTitle="Confirm vehicle slot reservation?"
-        confirmSubmitDescription={`Lock ${displayTitle} (${bookingMode === 'full_vehicle' ? 'Full Vehicle' : `${seatsBooked} seat(s)`}) and proceed to UPI advance checkout for ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')}.`}
+        submitLabel={
+          isPayAtCounter
+            ? 'Send Booking Request'
+            : `Lock Slot & Pay ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')}`
+        }
+        confirmSubmitTitle={isPayAtCounter ? 'Send this booking request?' : 'Confirm vehicle slot reservation?'}
+        confirmSubmitDescription={
+          isPayAtCounter
+            ? `Request ${displayTitle} (${bookingMode === 'full_vehicle' ? 'Full Vehicle' : `${seatsBooked} seat(s)`}). The owner confirms it and you pay ₹${fareBreakdown.totalFare.toLocaleString('en-IN')} at the counter.`
+            : `Lock ${displayTitle} (${usesSeatPicker && selectedSeats.length > 0 ? `Seats ${selectedSeats.join(', ')}` : bookingMode === 'full_vehicle' ? 'Full Vehicle' : `${seatsBooked} seat(s)`}) and proceed to UPI checkout for ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')}.`
+        }
         confirmSubmitCaution={
           escrowRequired
             ? 'Your advance deposit is held safely by DD oodle and released after trip verification.'
@@ -1985,13 +2151,23 @@ export function VehicleDetailClient({
           <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <div>
-              <p className="font-bold">
-                {escrowRequired
-                  ? 'Protected Online Deposit Enabled'
-                  : 'Verified Fleet Booking'}
+              <p className="font-bold" data-testid="vehicle-reserve-policy-strip">
+                {isPayAtCounter
+                  ? 'Pay at Counter · No online payment'
+                  : paymentPolicy === 'fixed_token_plus_cash'
+                    ? 'Fixed Token Online · Rest at Boarding'
+                    : paymentPolicy === 'full_online'
+                      ? 'Full Fare Online'
+                      : escrowRequired
+                        ? 'Protected Online Deposit Enabled'
+                        : 'Verified Fleet Booking'}
               </p>
               <p className="mt-0.5 text-[11px] opacity-90">
-                Advance ₹{fareBreakdown.advanceAmount.toLocaleString('en-IN')} ({fareBreakdown.advancePct}%) · Balance ₹{fareBreakdown.balanceDue.toLocaleString('en-IN')} due to driver on trip.
+                {isPayAtCounter
+                  ? `Total ₹${fareBreakdown.totalFare.toLocaleString('en-IN')} payable to the operator at the counter after they confirm.`
+                  : fareBreakdown.balanceDue > 0
+                    ? `Pay ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')} now${paymentPolicy === 'percentage_escrow' ? ` (${fareBreakdown.advancePct}% held in escrow)` : ' (token)'} · Balance ₹${fareBreakdown.balanceDue.toLocaleString('en-IN')} at boarding.`
+                    : `Pay ₹${fareBreakdown.advanceAmount.toLocaleString('en-IN')} now · Nothing due at boarding.`}
               </p>
             </div>
           </div>

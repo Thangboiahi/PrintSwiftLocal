@@ -31,6 +31,10 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import {
+  resolveIntentPurposeLabel,
+  usePlanNamesForIntents,
+} from '@/lib/payments/plan-intent-labels';
 
 type StatusFilter = 'pending_manual' | 'succeeded' | 'refunded' | 'all';
 type PurposeFilter = 'all' | PaymentPurpose;
@@ -61,7 +65,7 @@ const PURPOSE_META: Record<
     cls: 'text-sky-700 dark:text-sky-300 bg-sky-500/12 border-sky-500/30',
   },
   bulletin_subscription: {
-    label: 'Bulletin Plan',
+    label: 'Plan Subscription',
     cls: 'text-amber-700 dark:text-amber-300 bg-amber-500/12 border-amber-500/30',
   },
   bulletin_post_pass: {
@@ -302,6 +306,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
     };
   }, [intents]);
 
+  const intentPlanNames = usePlanNamesForIntents(intents);
   const filteredIntents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return intents.filter((item) => {
@@ -323,7 +328,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
   const handleApproveAndFulfill = async (intent: HydratedPaymentIntent) => {
     const ok = await confirm({
       title: `Approve & Fulfill ${intent.intent_code}?`,
-      description: `Marks payment intent succeeded and activates linked ${PURPOSE_META[intent.purpose]?.label || intent.purpose}.`,
+      description: `Marks payment intent succeeded and activates linked ${resolveIntentPurposeLabel(intent, PURPOSE_META[intent.purpose]?.label || intent.purpose, intentPlanNames)}.`,
       caution:
         'Confirm the UPI UTR / bank receipt has actually settled before fulfilling.',
       impactSummary: [
@@ -348,7 +353,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
 
       if (error) throw new Error(error.message);
 
-      const msg = `Approved & fulfilled ${intent.intent_code} (₹${intent.amount_inr.toLocaleString('en-IN')}). Linked ${PURPOSE_META[intent.purpose]?.label || intent.purpose} activated.`;
+      const msg = `Approved & fulfilled ${intent.intent_code} (₹${intent.amount_inr.toLocaleString('en-IN')}). Linked ${resolveIntentPurposeLabel(intent, PURPOSE_META[intent.purpose]?.label || intent.purpose, intentPlanNames)} activated.`;
       setBanner({ type: 'success', text: msg });
       onNotice?.({ type: 'success', text: msg });
       setAppStatus('success', 'Payment fulfilled');
@@ -505,7 +510,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
           </h2>
           <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
             Verify every UPI deposit and fulfill Pick N Drop orders, Vehicle
-            Bookings, Bulletin Plans, and Single Post Passes in one click.
+            Bookings, Plan Subscriptions, and Single Post Passes in one click.
           </p>
         </div>
 
@@ -621,7 +626,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
                 { id: 'all', label: 'All' },
                 { id: 'pick_n_drop', label: 'Pick N Drop' },
                 { id: 'vehicle_booking', label: 'Vehicle Booking' },
-                { id: 'bulletin_subscription', label: 'Bulletin Plan' },
+                { id: 'bulletin_subscription', label: 'Plan Subscription' },
                 { id: 'bulletin_post_pass', label: 'Bulletin Pass' },
               ] as const
             ).map((pf) => {
@@ -771,7 +776,7 @@ export function UnifiedPaymentsQueue({ onNotice }: UnifiedPaymentsQueueProps) {
                       <span
                         className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${pMeta.cls}`}
                       >
-                        {pMeta.label}
+                        {resolveIntentPurposeLabel(intent, pMeta.label, intentPlanNames)}
                       </span>
                       <span className={`text-[11px] font-bold ${sMeta.cls}`}>
                         {sMeta.label}

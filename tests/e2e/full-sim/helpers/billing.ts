@@ -66,6 +66,9 @@ export async function startPricingCheckout(a: Actor, slug: string, opts: { cycle
 /** Types a promo into the UniversalPaymentModal. Returns the visible success/error text. */
 export async function applyPromo(page: Page, code: string): Promise<{ ok: boolean; text: string }> {
   const modal = page.getByTestId('universal-payment-modal');
+  // v40-U1: promo lives behind a collapsible chip.
+  const chip = modal.getByTestId('payment-promo-chip');
+  if ((await chip.count()) && (await chip.getAttribute('aria-expanded')) !== 'true') await chip.click();
   await modal.getByTestId('payment-promo-input').fill(code);
   await modal.getByTestId('payment-promo-apply-btn').click();
   const okLoc = modal.getByText(new RegExp(`${code} applied`, 'i')).first();
@@ -88,6 +91,9 @@ export async function submitManualUpi(page: Page, opts: { utr?: string; receipt?
   if (await tab.isVisible().catch(() => false)) await tab.click();
   const panel = modal.getByTestId('payment-panel-manual-upi');
   await panel.waitFor();
+  // v40-U1 simple UPI: step 1 (QR / app pay) → "Done paying?" → step 2 (UTR + receipt).
+  const next = panel.getByTestId('payment-upi-next-btn');
+  if (await next.isVisible().catch(() => false)) await next.click();
   const utr = opts.utr || fakeUtr();
   await panel.getByTestId('payment-utr-input').fill(utr);
   if (opts.receipt !== false) await panel.locator('input[type="file"]').setInputFiles(receiptFixture());
@@ -126,6 +132,12 @@ export async function hubApproveIntent(a: Actor, intent: IntentRow) {
   const proofsTab = a.page.getByTestId('hub-payments-subtab-proofs');
   if (await proofsTab.count()) await proofsTab.click();
   await settle(a.page, 1500);
+  // A desk left open from an earlier approval: pull the newest proofs.
+  const refresh = a.page.getByTestId('hub-payments-refresh-btn').filter({ visible: true }).first();
+  if (await refresh.count()) {
+    await refresh.click();
+    await settle(a.page, 1500);
+  }
   const search = a.page.getByTestId('hub-payment-proofs-search');
   if (await search.count()) await search.fill(intent.intent_code);
   await settle(a.page, 800);

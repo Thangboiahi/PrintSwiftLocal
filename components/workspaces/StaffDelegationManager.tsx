@@ -373,6 +373,39 @@ export function StaffDelegationManager({
     return listingVertical;
   }, [inviteTargetListingId, availableListings, listingVertical]);
 
+  // v40-SIM1: a fleet operator's storefront (vertical "general") needs a check-in scope for
+  // its counter staff: offered when vehicles are linked here or the owner's plan unlocks the
+  // vehicles root (staff can be invited before the first vehicle is added).
+  const vehicleScopeListingId = inviteTargetListingId || listingId || null;
+  const [hasLinkedVehicles, setHasLinkedVehicles] = useState(false);
+  useEffect(() => {
+    if (!vehicleScopeListingId || !isSupabaseConfigured()) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { count } = await supabase
+          .from('vehicle_listings')
+          .select('id', { count: 'exact', head: true })
+          .eq('linked_listing_id', vehicleScopeListingId);
+        let fleet = (count ?? 0) > 0;
+        if (!fleet && currentAuthUserId) {
+          const { data } = await supabase.rpc('get_effective_entitlements', {
+            p_user_id: currentAuthUserId,
+            p_listing_id: null,
+          });
+          const roots = (data as { allowed_root_keys?: unknown } | null)?.allowed_root_keys;
+          fleet = Array.isArray(roots) && roots.includes('vehicles');
+        }
+        if (!cancelled) setHasLinkedVehicles(fleet);
+      } catch {
+        /* chip stays hidden */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vehicleScopeListingId, currentAuthUserId]);
+
   const relevantCorePermissions = useMemo(
     () =>
       CORE_PERMISSION_OPTIONS.filter(
@@ -392,7 +425,9 @@ export function StaffDelegationManager({
       hasFeature(entitlements, 'real_estate_site_visit_queue');
 
     return VERTICAL_SCOPE_OPTIONS.filter((scope) => {
-      if (!scope.verticals.includes(activeVertical)) return false;
+      const vehicleCheckin = scope.key === 'booking_checkin' && hasLinkedVehicles;
+      if (!scope.verticals.includes(activeVertical) && !vehicleCheckin) return false;
+      if (vehicleCheckin) return true;
       if (!anyProEnabled) return true;
       switch (scope.key) {
         case 'print_queue':
@@ -416,7 +451,7 @@ export function StaffDelegationManager({
           return true;
       }
     });
-  }, [activeVertical, entitlements]);
+  }, [activeVertical, entitlements, hasLinkedVehicles]);
 
   const displayTeam: StaffDelegationRecord[] = useMemo(() => {
     if (!isDraftStagingMode) return delegations;

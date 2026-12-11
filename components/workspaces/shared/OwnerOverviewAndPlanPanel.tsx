@@ -346,7 +346,7 @@ export function OwnerOverviewAndPlanPanel({
           await Promise.allSettled([
             supabase
               .from('listings')
-              .select('id, gallery_images, panoramas, youtube_video_urls')
+              .select('id, gallery_images, panoramas_360, youtube_urls')
               .eq('id', activeListingId)
               .maybeSingle(),
             supabase
@@ -358,7 +358,7 @@ export function OwnerOverviewAndPlanPanel({
               .select('id', { count: 'exact', head: true })
               .eq('listing_id', activeListingId),
             supabase
-              .from('bookable_resources')
+              .from('listing_booking_resources')
               .select('id', { count: 'exact', head: true })
               .eq('listing_id', activeListingId),
           ]);
@@ -370,11 +370,11 @@ export function OwnerOverviewAndPlanPanel({
         const galleryArr = Array.isArray(listRow?.gallery_images)
           ? listRow.gallery_images
           : [];
-        const panoArr = Array.isArray(listRow?.panoramas)
-          ? listRow.panoramas
+        const panoArr = Array.isArray(listRow?.panoramas_360)
+          ? listRow.panoramas_360
           : [];
-        const ytArr = Array.isArray(listRow?.youtube_video_urls)
-          ? listRow.youtube_video_urls
+        const ytArr = Array.isArray(listRow?.youtube_urls)
+          ? listRow.youtube_urls
           : [];
 
         setPerListingUsage({

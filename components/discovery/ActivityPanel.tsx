@@ -2,6 +2,11 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { VehicleCheckinPassQr } from '@/components/vehicles/VehicleCheckinPassQr';
+import {
+  resolveIntentPurposeLabel,
+  usePlanNamesForIntents,
+} from '@/lib/payments/plan-intent-labels';
 import {
   Activity,
   ArrowRight,
@@ -334,7 +339,7 @@ const PURPOSE_BADGE_MAP: Record<PaymentPurpose, { label: string; cls: string }> 
     cls: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
   },
   bulletin_subscription: {
-    label: 'Bulletin Plan',
+    label: 'Plan Subscription',
     cls: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
   },
   bulletin_post_pass: {
@@ -1378,6 +1383,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
     () => paymentIntents.filter((pi) => matchesHubFilter(pi.hub_id)),
     [paymentIntents, matchesHubFilter]
   );
+  const intentPlanNames = usePlanNamesForIntents(visiblePaymentIntents);
   const visibleEnquiries = useMemo(
     () => mergedEnquiries.filter((enq) => matchesHubFilter(enq.hubId)),
     [mergedEnquiries, matchesHubFilter]
@@ -3083,7 +3089,9 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                           <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
                             {bk.booking_mode === 'full_vehicle'
                               ? 'Full Vehicle'
-                              : `${bk.seats_booked} Seat(s)`}
+                              : Array.isArray(bk.seat_labels) && bk.seat_labels.length > 0
+                                ? `Seats ${bk.seat_labels.join(', ')}`
+                                : `${bk.seats_booked} Seat(s)`}
                           </span>
                           {crossHubLabel && (
                             <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
@@ -3093,6 +3101,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                           )}
                         </div>
                         <span
+                          data-testid={`activity-vehicle-status-${bk.booking_code}`}
                           className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
                         >
                           {badge.label}
@@ -3162,6 +3171,21 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                           </p>
                         </div>
                       </div>
+
+                      {/* v40-SIM1: Check-In Pass QR once the booking is confirmed */}
+                      {bk.status === 'confirmed' && !bk.checked_in_at && (
+                        <VehicleCheckinPassQr
+                          bookingCode={bk.booking_code}
+                          boardingCode={bk.start_otp}
+                          balanceDueInr={bk.balance_collected_at ? 0 : bk.balance_due_inr}
+                        />
+                      )}
+                      {bk.checked_in_at && (
+                        <p className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300" data-testid={`activity-vehicle-checked-in-${bk.booking_code}`}>
+                          Checked in{' '}
+                          {new Date(bk.checked_in_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
+                        </p>
+                      )}
 
                       {/* Start / End OTP */}
                       {(bk.start_otp || bk.end_otp) && (
@@ -3259,7 +3283,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                 No payment receipts yet
               </p>
               <p className="text-xs text-[var(--ps-text-muted)] max-w-sm mx-auto">
-                Every Pick N Drop payment, Vehicle Booking deposit, and Bulletin Plan receipt appears here with full UTR &amp; refund tracking.
+                Every Pick N Drop payment, Vehicle Booking deposit, and Plan Subscription receipt appears here with full UTR &amp; refund tracking.
               </p>
             </div>
           ) : (
@@ -3288,7 +3312,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                         <span
                           className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${purposeBadge.cls}`}
                         >
-                          {purposeBadge.label}
+                          {resolveIntentPurposeLabel(pi, purposeBadge.label, intentPlanNames)}
                         </span>
                         {crossHubLabel && (
                           <span className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">

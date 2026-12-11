@@ -218,6 +218,12 @@ export interface VehicleBookingRecord {
   end_otp: string | null;
   created_at: string;
   updated_at: string;
+  /** v40-SIM1 */
+  seat_labels?: string[] | null;
+  payment_policy?: string | null;
+  checked_in_at?: string | null;
+  balance_collected_at?: string | null;
+  owner_confirmed_at?: string | null;
 }
 
 export const ALLOWED_PAYMENT_PURPOSES: readonly PaymentPurpose[] = [
@@ -284,7 +290,12 @@ export function buildPlatformUpiDetails(params: {
   ).trim();
 
   const formattedAmount = Math.max(0, Number(params.amountInr) || 0).toFixed(2);
-  const purposeLabel = params.purpose.replace(/_/g, ' ');
+  // v40-SIM1: unified plan checkouts keep the legacy `bulletin_subscription` key; show
+  // "plan subscription" in the payer's UPI app note instead of the stale wording.
+  const purposeLabel =
+    params.purpose === 'bulletin_subscription'
+      ? 'plan subscription'
+      : params.purpose.replace(/_/g, ' ');
   const note = `${params.intentCode} ${purposeLabel}`.slice(0, 50);
 
   const upiDeepLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(

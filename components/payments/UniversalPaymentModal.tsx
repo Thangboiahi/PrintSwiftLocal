@@ -51,7 +51,7 @@ import { CheckoutPolicyAcceptance } from '@/components/commerce/CheckoutPolicyAc
 const PAYMENT_PURPOSE_LABELS: Record<PaymentPurpose, string> = {
   pick_n_drop: 'Pick N Drop Escrow',
   vehicle_booking: 'Vehicle Booking Advance',
-  bulletin_subscription: 'Bulletin Monthly Plan',
+  bulletin_subscription: 'Plan Subscription',
   bulletin_post_pass: 'Single Bulletin Post Pass',
   print_order: 'Print & Digital Order Escrow',
   print_order_with_delivery: 'Print Order + Pick N Drop Delivery',

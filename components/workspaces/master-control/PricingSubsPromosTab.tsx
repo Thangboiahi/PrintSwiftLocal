@@ -207,7 +207,7 @@ const PLAN_SCOPE_OPTIONS: CustomSelectOption[] = [
 const PROMO_MODULES: Array<{ id: string; label: string }> = [
   { id: 'pick_n_drop', label: 'Pick N Drop' },
   { id: 'vehicle_booking', label: 'Vehicle Booking' },
-  { id: 'bulletin_subscription', label: 'Bulletin Plan' },
+  { id: 'bulletin_subscription', label: 'Plan Subscription' },
   { id: 'bulletin_post_pass', label: 'Single Post Pass' },
   { id: 'print_order', label: 'Print Order' },
   { id: 'print_pro_subscription', label: 'Print Pro Plan' },

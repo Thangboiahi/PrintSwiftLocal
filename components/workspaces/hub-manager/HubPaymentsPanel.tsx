@@ -421,6 +421,22 @@ export function HubPaymentsPanel({
     void loadPaymentsData();
   }, [loadPaymentsData]);
 
+  // v40-SIM1: new UPI proofs must surface without a manual refresh — reload on focus/visibility
+  // and every 45s while the desk is visible.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void loadPaymentsData();
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = window.setInterval(onVisible, 45_000);
+    return () => {
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(timer);
+    };
+  }, [loadPaymentsData]);
+
   // Filtered payment proofs
   const filteredIntents = useMemo(() => {
     const q = proofSearch.trim().toLowerCase();
@@ -742,7 +758,8 @@ export function HubPaymentsPanel({
           type="button"
           onClick={() => void loadPaymentsData()}
           disabled={isLoading}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer disabled:opacity-50"
+          data-testid="hub-payments-refresh-btn"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer disabled:opacity-50"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}

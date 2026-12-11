@@ -50,6 +50,8 @@ export interface ScanFeedback {
   detail?: string;
   /** In single mode, keep the scanner open even on success. */
   keepOpen?: boolean;
+  /** v40-SIM1: one follow-up action on the banner (e.g. "Cash/UPI Collected → Check In"). */
+  action?: { label: string; testId?: string; run: () => Promise<ScanFeedback> };
 }
 
 export interface UniversalScannerModalProps {
@@ -76,6 +78,7 @@ interface HistoryItem {
   title: string;
   detail?: string;
   at: number;
+  action?: ScanFeedback['action'];
 }
 
 const DEDUPE_MS = 2500;
@@ -142,6 +145,7 @@ export function UniversalScannerModal({
         title: fb.title,
         detail: fb.detail,
         at: Date.now(),
+        action: fb.action,
       };
       setBanner(item);
       setHistory((prev) => [item, ...prev].slice(0, 12));
@@ -535,6 +539,25 @@ export function UniversalScannerModal({
                           <p className="mt-0.5 break-words text-xs opacity-90" data-testid="scanner-banner-detail">
                             {banner.detail}
                           </p>
+                        )}
+                        {banner.action && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              const act = banner.action;
+                              if (!act) return;
+                              setBusy(true);
+                              void act
+                                .run()
+                                .then((next) => showFeedback(next))
+                                .finally(() => setBusy(false));
+                            }}
+                            className="mt-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-extrabold text-white disabled:opacity-60 cursor-pointer"
+                            data-testid={banner.action.testId || 'scanner-banner-action'}
+                          >
+                            {banner.action.label}
+                          </button>
                         )}
                       </div>
                     </motion.div>

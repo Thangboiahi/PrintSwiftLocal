@@ -388,7 +388,7 @@ export function CustomDateTimeInput({
                     type="button"
                     aria-label="Previous month"
                     onClick={() => stepMonth(-1)}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                    className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </button>
@@ -399,7 +399,7 @@ export function CustomDateTimeInput({
                     type="button"
                     aria-label="Next month"
                     onClick={() => stepMonth(1)}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                    className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>
@@ -432,7 +432,7 @@ export function CustomDateTimeInput({
                           key={cell.day}
                           type="button"
                           onClick={() => selectDay(cell.day!)}
-                          className={`flex h-8 w-full items-center justify-center rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`flex h-11 w-full items-center justify-center rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                             isSelected
                               ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                               : isToday
@@ -463,7 +463,7 @@ export function CustomDateTimeInput({
                             type="button"
                             aria-label="Decrease hour"
                             onClick={() => updateTime(-1, 0)}
-                            className="px-2 py-1 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            className="min-h-[44px] min-w-[40px] px-2 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                           >
                             −
                           </button>
@@ -474,7 +474,7 @@ export function CustomDateTimeInput({
                             type="button"
                             aria-label="Increase hour"
                             onClick={() => updateTime(1, 0)}
-                            className="px-2 py-1 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            className="min-h-[44px] min-w-[40px] px-2 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                           >
                             +
                           </button>
@@ -490,7 +490,7 @@ export function CustomDateTimeInput({
                             type="button"
                             aria-label="Decrease 5 minutes"
                             onClick={() => updateTime(0, -5)}
-                            className="px-2 py-1 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            className="min-h-[44px] min-w-[40px] px-2 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                           >
                             −
                           </button>
@@ -501,7 +501,7 @@ export function CustomDateTimeInput({
                             type="button"
                             aria-label="Increase 5 minutes"
                             onClick={() => updateTime(0, 5)}
-                            className="px-2 py-1 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            className="min-h-[44px] min-w-[40px] px-2 text-xs font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                           >
                             +
                           </button>
@@ -511,7 +511,7 @@ export function CustomDateTimeInput({
                         <button
                           type="button"
                           onClick={toggleAmPm}
-                          className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                          className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-[11px] font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                         >
                           {ampm}
                         </button>
@@ -526,7 +526,7 @@ export function CustomDateTimeInput({
                     <button
                       type="button"
                       onClick={selectNow}
-                      className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                      className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                     >
                       {mode === 'date' ? 'Today' : 'Now'}
                     </button>
@@ -537,7 +537,7 @@ export function CustomDateTimeInput({
                           onChange('');
                           setIsOpen(false);
                         }}
-                        className="rounded-lg px-2 py-1.5 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                        className="min-h-[44px] rounded-lg px-3 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                       >
                         Clear
                       </button>
@@ -546,7 +546,8 @@ export function CustomDateTimeInput({
                   <button
                     type="button"
                     onClick={() => setIsOpen(false)}
-                    className="rounded-lg bg-[var(--ps-accent)] px-3 py-1.5 text-[11px] font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
+                    data-testid="custom-datetime-done-btn"
+                    className="min-h-[44px] rounded-lg bg-[var(--ps-accent)] px-4 text-[11px] font-bold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
                   >
                     Done
                   </button>

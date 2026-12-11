@@ -2707,7 +2707,7 @@ export default function OwnerStaffWorkspace({
                     setListingsSubView('businesses');
                     setActiveTab('listings');
                   }}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
                     listingsSubView === 'businesses' && activeTab !== 'vehicles'
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
@@ -2722,7 +2722,8 @@ export default function OwnerStaffWorkspace({
                     setListingsSubView('vehicles');
                     setActiveTab('listings');
                   }}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                  data-testid="owner-listings-subview-vehicles"
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
                     listingsSubView === 'vehicles' || activeTab === 'vehicles'
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
@@ -3186,7 +3187,7 @@ export default function OwnerStaffWorkspace({
                   setReviewsSubView('reviews');
                   setActiveTab('reviews');
                 }}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
                   activeTab === 'reviews' && reviewsSubView === 'reviews'
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
@@ -3201,7 +3202,7 @@ export default function OwnerStaffWorkspace({
                   setReviewsSubView('enquiries');
                   setActiveTab('enquiries');
                 }}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
                   activeTab === 'enquiries' || reviewsSubView === 'enquiries'
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'

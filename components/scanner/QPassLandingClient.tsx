@@ -33,6 +33,7 @@ export function QPassLandingClient({ intent }: { intent: ScanIntent }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<DeskFeedback | null>(null);
   const [collectBalance, setCollectBalance] = useState(false);
+  const [manualCode, setManualCode] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -49,10 +50,16 @@ export function QPassLandingClient({ intent }: { intent: ScanIntent }) {
   const label = SCAN_INTENT_LABELS[intent.kind];
   const canCollect = intent.kind === 'booking_pass' || intent.kind === 'order_pass';
 
-  const run = async () => {
+  const needsCode = (intent.kind === 'booking_pass' || intent.kind === 'order_pass' || intent.kind === 'event_ticket') && !intent.otp;
+  const balanceDue = result?.data?.code === 'balance_due';
+
+  const run = async (override?: { collect?: boolean }) => {
     setBusy(true);
     try {
-      const fb = await verifyIntentAtDesk(intent, { collectBalance });
+      const fb = await verifyIntentAtDesk(intent, {
+        collectBalance: override?.collect ?? collectBalance,
+        otpOverride: needsCode ? manualCode.replace(/\D/g, '') || null : undefined,
+      });
       if (!fb) return;
       const forbidden = /forbidden|not allowed|only .*operator|42501/i.test(`${fb.title} ${fb.detail ?? ''}`);
       setResult(
@@ -102,6 +109,21 @@ export function QPassLandingClient({ intent }: { intent: ScanIntent }) {
           </Link>
         ) : (
           <div className="mt-4 space-y-2">
+            {needsCode && (
+              <label className="block space-y-1">
+                <span className="text-xs font-bold text-[var(--ps-text-muted)]">Boarding / pickup code from the customer</span>
+                <input
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={manualCode}
+                  onChange={(e) => setManualCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-center font-mono text-lg font-black tracking-[0.4em] text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                  data-testid="q-pass-manual-code-input"
+                  aria-label="Customer code"
+                />
+              </label>
+            )}
             {canCollect && (
               <button
                 type="button"
@@ -140,6 +162,20 @@ export function QPassLandingClient({ intent }: { intent: ScanIntent }) {
               {result.detail && <p className="text-xs opacity-90">{result.detail}</p>}
             </div>
           </div>
+        )}
+        {balanceDue && (
+          <button
+            type="button"
+            onClick={() => {
+              setCollectBalance(true);
+              void run({ collect: true });
+            }}
+            disabled={busy}
+            className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-extrabold text-white disabled:opacity-60 cursor-pointer"
+            data-testid="q-pass-collected-checkin-btn"
+          >
+            <Wallet className="h-4 w-4" /> Cash/UPI Collected → Check In
+          </button>
         )}
         {result?.tone === 'success' && isStaffInvite && (
           <Link href="/workspace" className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--ps-border)] text-sm font-bold" data-testid="q-pass-workspace-link">

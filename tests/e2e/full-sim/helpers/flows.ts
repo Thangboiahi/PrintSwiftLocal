@@ -44,6 +44,15 @@ export async function openHubPanel(a: Actor, id: string) {
     await a.page.goto('/workspace/hub', { waitUntil: 'load' });
     await settle(a.page, 2000);
   }
-  await a.page.getByTestId(`hub-manager-nav-item-${id}`).filter({ visible: true }).first().click();
+  const railItem = a.page.getByTestId(`hub-manager-nav-item-${id}`).filter({ visible: true }).first();
+  const mobileSelect = a.page.getByTestId('hub-manager-mobile-section-select').filter({ visible: true }).first();
+  await railItem.or(mobileSelect).first().waitFor({ timeout: 45_000 });
+  if (await railItem.isVisible().catch(() => false)) {
+    await railItem.click();
+  } else {
+    // 390px: sections live in the compact section picker (CustomSelectModal).
+    await mobileSelect.click();
+    await a.page.getByTestId(`custom-select-option-${id}`).filter({ visible: true }).first().click();
+  }
   await settle(a.page, 1500);
 }

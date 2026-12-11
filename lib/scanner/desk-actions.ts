@@ -28,7 +28,8 @@ const inr = (v: unknown) => {
 
 function errorFeedback(res: Rpc, fallback: string): DeskFeedback {
   const code = String(res.code || '');
-  const tone: ScanTone = code === 'already_checked_in' || code === 'balance_due' || code === 'otp_required' ? 'warning' : 'error';
+  // v40-SIM1: a replayed pass is a refusal (red); balance / missing code are actionable (amber).
+  const tone: ScanTone = code === 'balance_due' || code === 'otp_required' ? 'warning' : 'error';
   return { tone, title: String(res.error || fallback), detail: code ? `Code: ${code}` : undefined, data: res };
 }
 
@@ -44,7 +45,37 @@ export interface DeskOptions {
   otpOverride?: string | null;
 }
 
+/** v40-SIM1: vehicle seat / charter passes (VBK-…) board through verify_vehicle_checkin_qr. */
+export async function verifyVehiclePass(code: string, otp: string | null, opts: DeskOptions = {}): Promise<DeskFeedback> {
+  const res = await call('verify_vehicle_checkin_qr', {
+    p_booking_code: code,
+    p_otp: opts.otpOverride ?? otp,
+    p_collect_balance: !!opts.collectBalance,
+  });
+  const seats = Array.isArray(res.seat_labels) && res.seat_labels.length ? ` · Seats ${(res.seat_labels as string[]).join(', ')}` : '';
+  if (!res.ok) {
+    if (res.code === 'balance_due') {
+      return {
+        tone: 'warning',
+        title: `Collect ${inr(res.balance_due_inr)} balance at boarding`,
+        detail: `${res.guest_name ?? 'Passenger'}${seats}`,
+        keepOpen: true,
+        data: res,
+      };
+    }
+    return errorFeedback(res, 'Boarding refused');
+  }
+  const due = Number(res.balance_due_inr ?? 0);
+  return {
+    tone: 'success',
+    title: due > 0 ? `Checked in · ${inr(due)} collected` : 'Valid · Paid',
+    detail: `${res.guest_name ?? 'Passenger'}${seats} · ${code}`,
+    data: res,
+  };
+}
+
 export async function verifyBookingPass(code: string, otp: string | null, opts: DeskOptions = {}): Promise<DeskFeedback> {
+  if (/^VBK-/i.test(code)) return verifyVehiclePass(code, otp, opts);
   const res = await call('verify_booking_checkin_qr', {
     p_booking_code: code,
     p_otp: opts.otpOverride ?? otp,

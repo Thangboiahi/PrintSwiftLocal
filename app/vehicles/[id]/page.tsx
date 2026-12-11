@@ -194,7 +194,7 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
   let { data: rawVehicle, error: rawVehErr } = await db
     .from('vehicle_listings')
     .select(
-      'id, vehicle_id, owner_id, driver_id, vehicle_type_id, origin_hub_id, destination_hub_ids, category_id, locality_id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, features, thumbnail_url, image_urls, panorama_url, is_active, is_verified, paid_until, created_at, updated_at, contact_phone, operator_phone'
+      'id, vehicle_id, owner_id, driver_id, vehicle_type_id, origin_hub_id, destination_hub_ids, category_id, locality_id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, features, thumbnail_url, image_urls, panorama_url, panorama_360_urls, seat_layout_json, vehicle_category, payment_policy, fixed_token_inr, blocked_dates, is_active, is_verified, paid_until, created_at, updated_at, contact_phone, operator_phone'
     )
     .eq('id', id)
     // v21a (P0-16): paused/inactive vehicles are not publicly bookable
@@ -203,7 +203,7 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
 
   if (
     rawVehErr &&
-    /(origin_hub_id|destination_hub_ids|category_id|locality_id|paid_until)/i.test(
+    /(origin_hub_id|destination_hub_ids|category_id|locality_id|paid_until|panorama_360_urls|seat_layout_json|payment_policy|blocked_dates)/i.test(
       rawVehErr.message || ''
     )
   ) {

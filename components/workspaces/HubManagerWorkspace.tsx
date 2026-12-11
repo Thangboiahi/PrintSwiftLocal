@@ -502,7 +502,8 @@ export default function HubManagerWorkspace({
             .from('partner_applications')
             .select('id', { count: 'exact', head: true })
             .eq('hub_id', hubId)
-            .eq('status', 'pending')
+            // v40-SIM1: 'pending' is not a valid status (check constraint) — the card always read 0.
+            .in('status', ['submitted', 'under_review'])
         ).catch(() => ({ count: 0 })),
         Promise.resolve(
           supabase

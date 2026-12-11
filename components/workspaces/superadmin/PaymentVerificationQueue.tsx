@@ -29,6 +29,10 @@ import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
+import {
+  resolveIntentPurposeLabel,
+  usePlanNamesForIntents,
+} from '@/lib/payments/plan-intent-labels';
 
 type StatusFilter =
   | 'pending_manual'
@@ -60,7 +64,7 @@ const PURPOSE_META: Record<string, { label: string; cls: string }> = {
     cls: 'text-sky-700 dark:text-sky-300 bg-sky-500/12 border-sky-500/30',
   },
   bulletin_subscription: {
-    label: 'Plan / Subscription',
+    label: 'Plan Subscription',
     cls: 'text-amber-700 dark:text-amber-300 bg-amber-500/12 border-amber-500/30',
   },
   bulletin_post_pass: {
@@ -342,6 +346,7 @@ export function PaymentVerificationQueue({
     ];
   }, [hubs]);
 
+  const intentPlanNames = usePlanNamesForIntents(intents);
   const filteredIntents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return intents.filter((item) => {
@@ -362,7 +367,11 @@ export function PaymentVerificationQueue({
   }, [hubFilter, intents, purposeFilter, searchQuery, statusFilter]);
 
   const handleApproveIntent = async (item: HydratedPaymentIntent) => {
-    const purposeLabel = PURPOSE_META[item.purpose]?.label || item.purpose;
+    const purposeLabel = resolveIntentPurposeLabel(
+      item,
+      PURPOSE_META[item.purpose]?.label || item.purpose,
+      intentPlanNames
+    );
     const ok = await confirm({
       title: `Approve ₹${item.amount_inr.toLocaleString('en-IN')} (${item.intent_code})?`,
       description: `Marks UTR ${item.upi_utr_ref || 'Manual UPI'} as verified and runs atomic server fulfillment for ${purposeLabel} (${item.customer_email || item.customer_name}).`,
@@ -686,7 +695,7 @@ export function PaymentVerificationQueue({
                     <span
                       className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${pMeta.cls}`}
                     >
-                      {pMeta.label}
+                      {resolveIntentPurposeLabel(item, pMeta.label, intentPlanNames)}
                     </span>
                     <span
                       className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${sMeta.badgeCls}`}

@@ -46,7 +46,20 @@ export function DeskScannerButton({
         return verifyEventTicket(scan.intent.bookingCode, scan.intent.otp);
       }
       const fb = await verifyIntentAtDesk(scan.intent);
-      return fb ?? { tone: 'warning', title: 'Not a DD oodle pass', detail: scan.raw.slice(0, 60) };
+      if (!fb) return { tone: 'warning', title: 'Not a DD oodle pass', detail: scan.raw.slice(0, 60) };
+      // v40-SIM1: balance due at boarding → one tap to mark it collected and check in.
+      if (fb.data?.code === 'balance_due') {
+        return {
+          ...fb,
+          action: {
+            label: 'Cash/UPI Collected → Check In',
+            testId: 'scanner-collect-checkin-btn',
+            run: async () =>
+              (await verifyIntentAtDesk(scan.intent, { collectBalance: true })) ?? { tone: 'error', title: 'Check-in failed' },
+          },
+        };
+      }
+      return fb;
     },
     [onScan, mode]
   );

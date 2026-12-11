@@ -69,7 +69,7 @@ export function StaffInviteQrModal({ open, onClose, listingId, listingTitle, sco
         setError(rpcError?.message || res.error || 'Could not create the invite.');
         return;
       }
-      const url = `${process.env.NEXT_PUBLIC_SITE_URL || window.location.origin}${res.claim_path}`;
+      const url = `${(process.env.NEXT_PUBLIC_SITE_URL || window.location.origin).replace(/\/+$/, '')}${res.claim_path}`;
       const png = await QRCode.toDataURL(url, { errorCorrectionLevel: 'M', margin: 2, width: 560 });
       setMinted({ url, png, expiresAt: String(res.expires_at) });
     } finally {

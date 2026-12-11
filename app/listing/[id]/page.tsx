@@ -442,6 +442,26 @@ export default async function ListingDetailPage({
   const isRestaurantFoodVertical = effectiveRootKey === 'restaurant_food';
   const isRealEstateVertical = effectiveRootKey === 'real_estate';
 
+  // v40-SIM1: a storefront QR (/q/l/<id>) must lead customers to the owner's bookable vehicles.
+  let linkedVehicles: Array<{ id: string; title: string; booking_mode: string | null; rate_daily_inr: number | null; rate_hourly_inr: number | null; thumbnail_url: string | null }> = [];
+  try {
+    const vehRead = createServerSupabaseReadClient();
+    if (vehRead) {
+      const nowIsoVeh = new Date().toISOString();
+      const { data: vehRows } = await vehRead
+        .from('vehicle_listings')
+        .select('id, title, booking_mode, rate_daily_inr, rate_hourly_inr, thumbnail_url')
+        .eq('linked_listing_id', listing.id)
+        .eq('is_active', true)
+        .or(`paid_until.is.null,paid_until.gt.${nowIsoVeh}`)
+        .order('created_at', { ascending: true })
+        .limit(8);
+      if (Array.isArray(vehRows)) linkedVehicles = vehRows as typeof linkedVehicles;
+    }
+  } catch {
+    linkedVehicles = [];
+  }
+
   try {
     const supabaseRead = createServerSupabaseReadClient();
     if (supabaseRead) {
@@ -2312,6 +2332,35 @@ export default async function ListingDetailPage({
                   : null,
             }}
           />
+        )}
+
+        {linkedVehicles.length > 0 && (
+          <section
+            data-testid="listing-linked-vehicles"
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-4 space-y-2"
+          >
+            <h2 className="text-sm font-extrabold text-[var(--ps-text)]">Book our vehicles</h2>
+            <div className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
+              {linkedVehicles.map((v) => {
+                const fare = v.rate_daily_inr || v.rate_hourly_inr;
+                const unit = v.rate_daily_inr ? '/day' : '/hr';
+                return (
+                  <Link
+                    key={v.id}
+                    href={`/vehicles/${encodeURIComponent(v.id)}`}
+                    data-testid={`listing-linked-vehicle-${v.id}`}
+                    className="flex min-h-[44px] w-[220px] shrink-0 flex-col justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 hover:border-[var(--ps-accent)]"
+                  >
+                    <span className="line-clamp-1 text-xs font-bold text-[var(--ps-text)]">{v.title}</span>
+                    <span className="text-[11px] text-[var(--ps-text-muted)]">
+                      {v.booking_mode === 'per_seat' ? 'Per seat' : 'Full vehicle'}
+                      {fare ? ` · from ₹${Number(fare).toLocaleString('en-IN')}${unit}` : ''}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
         )}
 
         {/* v38d: sticky tabs directly below the header card — Primary · About & Hours · Reviews */}

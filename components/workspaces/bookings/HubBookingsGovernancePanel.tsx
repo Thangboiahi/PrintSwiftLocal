@@ -211,6 +211,19 @@ export function HubBookingsGovernancePanel({
           booking_mode: String(row.booking_mode || 'per_seat'),
           is_active: row.is_active !== false,
           is_verified: Boolean(row.is_verified),
+          // v40-SIM1: keep the media/seat fields — the 360° & seat preview read them.
+          panorama_360_urls: Array.isArray(row.panorama_360_urls)
+            ? (row.panorama_360_urls as string[])
+            : null,
+          seat_layout_json: row.seat_layout_json ?? null,
+          vehicle_category:
+            typeof row.vehicle_category === 'string' ? row.vehicle_category : null,
+          payment_policy:
+            typeof row.payment_policy === 'string' ? row.payment_policy : null,
+          vehicle_reg_no:
+            typeof row.vehicle_reg_no === 'string' ? row.vehicle_reg_no : null,
+          thumbnail_url:
+            typeof row.thumbnail_url === 'string' ? row.thumbnail_url : null,
         }));
         setBusCharters(mappedBus);
       }
@@ -334,7 +347,8 @@ export function HubBookingsGovernancePanel({
   ) => {
     const keyId = `bus:${bus.id}`;
     setSavingKey(keyId);
-    const nextActive = !bus.is_active;
+    // v40-SIM1: an owner-published (active) but unverified vehicle gets "Verify Stand", not "Pause".
+    const nextActive = bus.is_active && !bus.is_verified ? true : !bus.is_active;
     try {
       const { error } = await supabase.rpc(
         'hub_manager_verify_vehicle_listing',
@@ -705,15 +719,20 @@ export function HubBookingsGovernancePanel({
                     type="button"
                     disabled={isBusy}
                     onClick={() => void handleToggleScheduledBusListing(bus)}
+                    data-testid={`hub-vehicle-toggle-${bus.id}`}
                     className={`inline-flex min-h-[44px] shrink-0 justify-center items-center gap-1 rounded-lg px-3 text-xs font-bold cursor-pointer disabled:opacity-50 ${
-                      bus.is_active
+                      bus.is_active && bus.is_verified
                         ? 'border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
                         : 'bg-emerald-600 text-white'
                     }`}
                   >
                     {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     <span>
-                      {bus.is_active ? 'Pause Stand' : 'Verify & Activate'}
+                      {bus.is_active
+                        ? bus.is_verified
+                          ? 'Pause Stand'
+                          : 'Verify Stand'
+                        : 'Verify & Activate'}
                     </span>
                   </button>
                 </div>

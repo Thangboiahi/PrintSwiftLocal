@@ -20,6 +20,10 @@ export interface VehicleSeatMatrixProps {
   takenLabels?: string[];
   compact?: boolean;
   testId?: string;
+  /** v40-SIM1 customer pick mode: selected seat labels + toggle handler (ignored when editable). */
+  selectedLabels?: string[];
+  onToggleSeat?: (label: string) => void;
+  maxSelectable?: number;
 }
 
 /**
@@ -32,10 +36,17 @@ export function VehicleSeatMatrix({
   takenLabels = [],
   compact = false,
   testId = 'vehicle-seat-matrix',
+  selectedLabels = [],
+  onToggleSeat,
+  maxSelectable,
 }: VehicleSeatMatrixProps) {
   const editable = typeof onChange === 'function';
   const taken = new Set(takenLabels);
-  const cellSize = compact ? 'h-7 w-7 text-[9px]' : 'h-9 w-9 text-[10px]';
+  const selected = new Set(selectedLabels);
+  const pickable = !editable && typeof onToggleSeat === 'function';
+  const atLimit = typeof maxSelectable === 'number' && selected.size >= maxSelectable;
+  // Pick mode needs 44px touch targets (AGENTS.md); preview/builder stay compact.
+  const cellSize = pickable ? 'h-11 w-11 text-xs' : compact ? 'h-7 w-7 text-[9px]' : 'h-9 w-9 text-[10px]';
 
   return (
     <div data-testid={testId} className="space-y-2.5 min-w-0">
@@ -110,6 +121,30 @@ export function VehicleSeatMatrix({
                 const content = isSeat ? (
                   <span className="font-bold tabular-nums">{cell.label}</span>
                 ) : null;
+                if (pickable && isSeat && cell.label) {
+                  const label = cell.label;
+                  const isSel = selected.has(label);
+                  const disabled = isTaken || (!isSel && atLimit);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      
+                      data-testid={`seat-pick-${label}`}
+                      aria-pressed={isSel}
+                      aria-label={`Seat ${label}${isTaken ? ' (taken)' : isSel ? ' (selected)' : ''}`}
+                      disabled={disabled}
+                      onClick={() => onToggleSeat(label)}
+                      className={`${cellSize} inline-flex items-center justify-center rounded-lg transition-colors ${
+                        isSel
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border border-[var(--ps-accent)] font-extrabold'
+                          : visual
+                      } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:ring-2 hover:ring-[var(--ps-ring)]'}`}
+                    >
+                      {content}
+                    </button>
+                  );
+                }
                 if (!editable) {
                   return (
                     <span
@@ -150,6 +185,11 @@ export function VehicleSeatMatrix({
             </span>
             <span>Front of vehicle ↑</span>
             {takenLabels.length > 0 && <span>· Struck-through seats are taken</span>}
+            {pickable && (
+              <span data-testid={`${testId}-selection`}>
+                · {selected.size > 0 ? `Selected: ${[...selected].join(', ')}` : 'Tap seats to pick'}
+              </span>
+            )}
           </div>
 
           {editable && (
