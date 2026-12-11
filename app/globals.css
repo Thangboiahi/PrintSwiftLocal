@@ -599,3 +599,82 @@ html[data-modal-open='true'] body {
   }
 }
 
+
+/* v40-U1: ResponsiveTableScroll stackOnMobile — wide ops tables become cards < md */
+@media (max-width: 767.98px) {
+  .dd-stack-table > div {
+    overflow: visible !important;
+    border: 0 !important;
+    background: transparent !important;
+  }
+  .dd-stack-table > div > div,
+  .dd-stack-table table {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  .dd-stack-table table,
+  .dd-stack-table tbody {
+    display: block;
+  }
+  .dd-stack-table thead {
+    display: none;
+  }
+  .dd-stack-table tbody > tr {
+    display: block;
+    margin-bottom: 0.625rem;
+    border: 1px solid var(--ps-border) !important;
+    border-radius: 0.875rem;
+    background: var(--ps-surface);
+    padding: 0.5rem 0.75rem 0.625rem;
+  }
+  .dd-stack-table tbody > tr > td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.3rem 0 !important;
+    text-align: right !important;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dd-stack-table tbody > tr > td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 42%;
+    padding-top: 0.125rem;
+    text-align: left;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ps-text-muted);
+  }
+  .dd-stack-table tbody > tr > td:first-child {
+    display: block;
+    text-align: left !important;
+    padding-bottom: 0.45rem !important;
+    margin-bottom: 0.2rem;
+    border-bottom: 1px dashed var(--ps-border);
+  }
+  .dd-stack-table tbody > tr > td:first-child::before,
+  .dd-stack-table tbody > tr > td[data-label='']::before,
+  .dd-stack-table tbody > tr > td[data-stack-role='actions']::before {
+    display: none;
+  }
+  .dd-stack-table tbody > tr > td[data-stack-role='actions'] {
+    display: block;
+    padding-top: 0.5rem !important;
+    text-align: left !important;
+  }
+  .dd-stack-table tbody > tr > td[data-stack-role='actions'] > div {
+    display: flex !important;
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 0.4rem;
+  }
+  .dd-stack-table tbody > tr > td[data-stack-role='actions'] :is(button, a) {
+    min-height: 44px;
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

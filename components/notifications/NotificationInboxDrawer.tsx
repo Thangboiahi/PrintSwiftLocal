@@ -150,7 +150,8 @@ export function NotificationInboxDrawer({
       aria-modal="false"
       aria-label="Notifications Inbox"
       data-testid="header-notification-dropdown"
-      className="fixed inset-x-2 top-[calc(var(--app-header-height,56px)+6px)] bottom-3 sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[410px] sm:max-h-[78vh] origin-top-right bg-[var(--ps-surface)] shadow-2xl border border-[var(--ps-border)] rounded-2xl overflow-hidden z-[75] flex flex-col"
+      data-notification-inbox-root="true"
+      className="fixed inset-x-2 top-[calc(env(safe-area-inset-top,0px)+10px)] bottom-[calc(env(safe-area-inset-bottom,0px)+10px)] sm:inset-x-auto sm:bottom-auto sm:right-3 sm:top-[calc(var(--app-header-height,56px)+8px)] sm:w-[410px] sm:max-h-[min(78vh,calc(100dvh-var(--app-header-height,56px)-24px))] origin-top-right bg-[var(--ps-surface)] shadow-2xl border border-[var(--ps-border)] rounded-2xl overflow-hidden overscroll-contain z-[75] flex flex-col"
     >
       {/* Top Header Row */}
       <div className="sticky top-0 z-10 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 pt-3 pb-2.5 space-y-2.5">

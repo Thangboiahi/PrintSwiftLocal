@@ -1055,7 +1055,7 @@ export function HubListingsAndClaimsPanel({
               No businesses match your current filters in {selectedHub.name}.
             </div>
           ) : viewMode === 'table' ? (
-            <ResponsiveTableScroll>
+            <ResponsiveTableScroll stackOnMobile>
               <table className="w-full min-w-[780px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[10.5px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">

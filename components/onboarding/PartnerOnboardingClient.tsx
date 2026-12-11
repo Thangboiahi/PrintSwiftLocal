@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { matchPndTierForVehicle } from '@/lib/vehicles/vehicle-options';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -279,34 +280,9 @@ function matchEligiblePndVehicleTier(
   slug: string | null | undefined,
   name?: string | null | undefined
 ): EligiblePndTier | null {
-  const combined = `${slug || ''} ${name || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  if (!combined) return null;
-
-  // Explicitly exclude inter-city / charter / heavy commercial classes
-  if (
-    /\b(bus|minibus|mini bus|coach|tempo|traveller|traveler|sumo|winger|cruiser|innova|scorpio|xuv|suv|sedan|lorry|heavy|tipper|dump|tractor|ambulance|jcb)\b/.test(
-      combined
-    )
-  ) {
-    return null;
-  }
-
-  if (/\b(e rickshaw|erickshaw|e auto|auto rickshaw|auto|tuk tuk)\b/.test(combined)) {
-    return 'e_rickshaw';
-  }
-  if (/\b(cycle rickshaw|cycle|pedicab|rickshaw)\b/.test(combined)) {
-    return 'cycle_rickshaw';
-  }
-  if (/\b(two wheeler|2 wheeler|scooty|scooter|bike|motorbike|motorcycle|moped)\b/.test(combined)) {
-    return 'two_wheeler';
-  }
-  if (/\b(pickup truck|pickup|bolero|tata ace|ace|chota hathi|goods carrier|mini truck)\b/.test(combined)) {
-    return 'pickup_truck';
-  }
-  if (/\b(mini van|minivan|alto|omni|eeco|van|hatchback|small car|car)\b/.test(combined)) {
-    return 'mini_van';
-  }
-  return null;
+  // v40-U1: single source of truth shared with the Owner Fleet PnD bridge
+  // (Sumo / taxi / van map to the Mini Van tier; intercity buses stay excluded).
+  return matchPndTierForVehicle(slug, name);
 }
 
 const ALL_TRACK_IDS: OnboardingTrackId[] = [
@@ -476,6 +452,23 @@ export function PartnerOnboardingClient({
   const [businessVertical, setBusinessVertical] = useState<string>('shop_catalogue');
   const [vehicleType, setVehicleType] = useState<string>('two_wheeler');
   const [vehicleRegNo, setVehicleRegNo] = useState<string>('');
+  // v40-U1: prefill PnD tier + reg no from the Owner Fleet enlistment bridge
+  const [hasAppliedFleetPrefill, setHasAppliedFleetPrefill] = useState(false);
+  useEffect(() => {
+    if (hasAppliedFleetPrefill) return;
+    const tierParam = searchParams.get('vehicle_type') || '';
+    const regParam = (searchParams.get('reg') || '').trim().toUpperCase();
+    if (!tierParam && !regParam) return;
+    queueMicrotask(() => {
+      if (VEHICLE_TYPE_OPTIONS.some((opt) => opt.value === tierParam)) {
+        setVehicleType(tierParam);
+      }
+      if (/^[A-Z0-9 -]{4,16}$/.test(regParam)) {
+        setVehicleRegNo(regParam);
+      }
+      setHasAppliedFleetPrefill(true);
+    });
+  }, [hasAppliedFleetPrefill, searchParams]);
   const [licenseNo, setLicenseNo] = useState<string>('');
   const [organizationName, setOrganizationName] = useState<string>('');
 
@@ -729,10 +722,19 @@ export function PartnerOnboardingClient({
         }
       }
       setEligibleOwnedVehicles(matchedVehicles);
+      // v40-U1: Owner Fleet "Also earn on Pick N Drop" bridge deep-links with
+      // ?track=driver&vehicle=<vehicle_listing_id> — preselect that vehicle.
+      const deepLinkedVehicleId =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('vehicle') || ''
+          : '';
       setSelectedPrefillVehicleId((prev) =>
-        prev && matchedVehicles.some((v) => v.id === prev)
-          ? prev
-          : matchedVehicles[0]?.id || ''
+        deepLinkedVehicleId &&
+        matchedVehicles.some((v) => v.id === deepLinkedVehicleId)
+          ? deepLinkedVehicleId
+          : prev && matchedVehicles.some((v) => v.id === prev)
+            ? prev
+            : matchedVehicles[0]?.id || ''
       );
     } catch {
       // Non-fatal

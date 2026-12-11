@@ -5,14 +5,19 @@ import CreditsApplyStrip from '@/components/payments/CreditsApplyStrip';
 import { createPortal } from 'react-dom';
 import { useHydrated } from '@/hooks/useHydrated';
 import { generateQrCodeDataUrl } from '@/lib/payments/qr-code';
+import { isFirstPartyCreditPurpose } from '@/lib/founding-partner';
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Check,
+  ChevronDown,
+  ClipboardPaste,
+  Wallet,
   CheckCircle2,
   Clock,
   Copy,
   CreditCard,
-  ExternalLink,
   ImagePlus,
   Loader2,
   QrCode,
@@ -317,7 +322,11 @@ export function UniversalPaymentModal({
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(
     null
   );
-  const [copiedField, setCopiedField] = useState<'upi' | 'code' | null>(null);
+  const [copiedField, setCopiedField] = useState<'upi' | 'code' | 'amount' | null>(null);
+  // v40-U1: simple 2-step manual UPI sheet (1 = pay, 2 = confirm reference no.)
+  const [upiStep, setUpiStep] = useState<1 | 2>(1);
+  const [utrTouched, setUtrTouched] = useState(false);
+  const [openExtra, setOpenExtra] = useState<'promo' | 'credits' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Razorpay state
@@ -344,6 +353,8 @@ export function UniversalPaymentModal({
     if (!open || !activeIntentId) return;
     queueMicrotask(() => {
       setUtrRef(intent?.upi_utr_ref || '');
+      setUpiStep(intent?.upi_utr_ref ? 2 : 1);
+      setUtrTouched(false);
       setReceiptFile(null);
       setReceiptPreviewUrl(intent?.payment_proof_path || null);
       setPromoInput('');
@@ -486,11 +497,31 @@ export function UniversalPaymentModal({
       ? appliedPromoInfo
       : null;
 
-  const handleCopy = async (text: string, field: 'upi' | 'code') => {
+  const showUtrError =
+    (utrTouched || Boolean(errorMessage)) &&
+    utrRef.trim().length > 0 &&
+    !isValidUtr(normalizeUtr(utrRef));
+
+  const handlePasteUtr = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const digits = (text || '').replace(/\s+/g, '');
+      const match = digits.match(/\d{12}/);
+      setUtrRef((match ? match[0] : digits).slice(0, 32));
+      setUtrTouched(true);
+    } catch {
+      setStatus('error', 'Couldn’t read the clipboard — please type the number instead.');
+    }
+  };
+
+  const handleCopy = async (text: string, field: 'upi' | 'code' | 'amount') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
-      setStatus('success', field === 'upi' ? 'UPI ID copied' : 'Ref code copied');
+      setStatus(
+        'success',
+        field === 'upi' ? 'UPI ID copied' : field === 'amount' ? 'Amount copied' : 'Ref code copied'
+      );
       window.setTimeout(() => setCopiedField(null), 1800);
     } catch {
       setStatus('error', 'Unable to copy to clipboard');
@@ -806,6 +837,7 @@ export function UniversalPaymentModal({
     }
 
     const cleanUtr = normalizeUtr(utrRef);
+    setUtrTouched(true);
     if (!isValidUtr(cleanUtr)) {
       setErrorMessage(UTR_FORMAT_HINT);
       return;
@@ -919,8 +951,10 @@ export function UniversalPaymentModal({
     ? 'Payment Confirmed!'
     : title ||
       (activeMethod === 'razorpay'
-        ? 'Instant Online Payment'
-        : 'Complete UPI Payment');
+        ? 'Pay securely online'
+        : upiStep === 1
+          ? 'Pay with UPI'
+          : 'Confirm your payment');
 
   const modalContent = (
     <div
@@ -952,7 +986,7 @@ export function UniversalPaymentModal({
             onClick={onClose}
             disabled={isSubmitting || isLaunchingRazorpay || isVerifyingRazorpay}
             aria-label="Close payment modal"
-            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors disabled:opacity-50"
+            className="w-11 h-11 -mr-1.5 shrink-0 rounded-lg inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1000,7 +1034,7 @@ export function UniversalPaymentModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-full h-9 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity"
             >
               Done
             </button>
@@ -1126,8 +1160,69 @@ export function UniversalPaymentModal({
               }}
               testId="payment-promo-scanner"
             />
-            {/* Compact Promo Code Strip */}
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 space-y-1.5">
+            {/* v40-U1: Promo & Credits as collapsible chips */}
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="payment-extras-chips">
+              <button
+                type="button"
+                onClick={() => setOpenExtra((cur) => (cur === 'promo' ? null : 'promo'))}
+                aria-expanded={openExtra === 'promo'}
+                data-testid="payment-promo-chip"
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer ${
+                  activePromo && discountInr > 0
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : openExtra === 'promo'
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/8 text-[var(--ps-text)]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                }`}
+              >
+                <Tag className="h-3.5 w-3.5" />
+                <span>
+                  {activePromo && discountInr > 0
+                    ? `${activePromo.code} · -${formatInrAmount(discountInr)}`
+                    : 'Promo code'}
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${openExtra === 'promo' ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {isFirstPartyCreditPurpose(activeIntent.purpose) && (
+                <button
+                  type="button"
+                  onClick={() => setOpenExtra((cur) => (cur === 'credits' ? null : 'credits'))}
+                  aria-expanded={openExtra === 'credits'}
+                  data-testid="payment-credits-chip"
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer ${
+                    creditAppliedInr > 0
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : openExtra === 'credits'
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/8 text-[var(--ps-text)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                  }`}
+                >
+                  <Wallet className="h-3.5 w-3.5" />
+                  <span>
+                    {creditAppliedInr > 0
+                      ? `Credits · -${formatInrAmount(creditAppliedInr)}`
+                      : 'DD oodle Credits'}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${openExtra === 'credits' ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              )}
+            </div>
+            {openExtra === 'credits' && (
+              <CreditsApplyStrip
+                intent={activeIntent}
+                disabled={isExpired || isApplyingPromo}
+                onApplied={(next) => {
+                  setMutatedIntent({ id: activeIntent.id, record: { ...activeIntent, ...next } });
+                  setStatus('success', `DD oodle Credits applied: -${formatInrAmount(Number(next.credit_applied_inr || 0))}`);
+                }}
+              />
+            )}
+            {openExtra === 'promo' && (
+            <div data-testid="payment-promo-panel" className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 space-y-1.5">
               <div className="flex items-center gap-1.5">
                 <div className="relative flex-1">
                   <Tag className="w-3.5 h-3.5 text-[var(--ps-text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1141,7 +1236,7 @@ export function UniversalPaymentModal({
                     placeholder="Have a promo code?"
                     disabled={isApplyingPromo || isExpired}
                     data-testid="payment-promo-input"
-                    className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono uppercase tracking-wide text-[var(--ps-text)] placeholder:normal-case placeholder:font-sans placeholder:tracking-normal placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
+                    className="w-full h-11 pl-8 pr-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono uppercase tracking-wide text-[var(--ps-text)] placeholder:normal-case placeholder:font-sans placeholder:tracking-normal placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
                   />
                 </div>
                 <button
@@ -1151,7 +1246,7 @@ export function UniversalPaymentModal({
                   aria-label="Scan a promo QR"
                   title="Scan a promo QR"
                   data-testid="payment-promo-scan-btn"
-                  className="h-8 w-8 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] inline-flex items-center justify-center shrink-0 disabled:opacity-50 cursor-pointer"
+                  className="h-11 w-11 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] inline-flex items-center justify-center shrink-0 disabled:opacity-50 cursor-pointer"
                 >
                   <ScanLine className="w-3.5 h-3.5" />
                 </button>
@@ -1160,7 +1255,7 @@ export function UniversalPaymentModal({
                   onClick={() => void handleApplyPromo()}
                   disabled={isApplyingPromo || isExpired || !promoInput.trim()}
                   data-testid="payment-promo-apply-btn"
-                  className="h-8 px-3 rounded-lg bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)] text-xs font-bold text-[var(--ps-text)] hover:text-[var(--ps-accent)] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
+                  className="h-11 px-3 rounded-lg bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] hover:border-[var(--ps-accent)] text-xs font-bold text-[var(--ps-text)] hover:text-[var(--ps-accent)] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
                 >
                   {isApplyingPromo ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1197,16 +1292,8 @@ export function UniversalPaymentModal({
                 onApplyCode={(code) => handleApplyPromo(code)}
                 className="mt-1.5"
               />
-              <CreditsApplyStrip
-                intent={activeIntent}
-                disabled={isExpired || isApplyingPromo}
-                onApplied={(next) => {
-                  setMutatedIntent({ id: activeIntent.id, record: { ...activeIntent, ...next } });
-                  setStatus('success', `DD oodle Credits applied: -${formatInrAmount(Number(next.credit_applied_inr || 0))}`);
-                }}
-                className="mt-1.5"
-              />
             </div>
+            )}
 
             {refundPolicyHtml && (
               <CheckoutPolicyAcceptance
@@ -1233,7 +1320,7 @@ export function UniversalPaymentModal({
                     setManualTabChoice('razorpay');
                     setErrorMessage(null);
                   }}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[44px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
                     activeMethod === 'razorpay'
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                       : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1251,14 +1338,14 @@ export function UniversalPaymentModal({
                     setManualTabChoice('manual_upi');
                     setErrorMessage(null);
                   }}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[44px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
                     activeMethod === 'manual_upi'
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                       : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                   }`}
                 >
                   <QrCode className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Manual UPI</span>
+                  <span className="truncate">UPI App / QR</span>
                 </button>
               </div>
             )}
@@ -1311,7 +1398,7 @@ export function UniversalPaymentModal({
                     (Boolean(refundPolicyHtml) && isNonEscrow && !policyAccepted)
                   }
                   data-testid="payment-razorpay-btn"
-                  className="w-full h-10 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity disabled:opacity-50 shadow-xs"
+                  className="w-full min-h-[48px] rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity disabled:opacity-50 shadow-xs"
                 >
                   {isVerifyingRazorpay ? (
                     <>
@@ -1339,178 +1426,252 @@ export function UniversalPaymentModal({
               </div>
             )}
 
-            {/* TAB B: MANUAL UPI + QR + 12-DIGIT UTR SUBMISSION */}
+            {/* TAB B: MANUAL UPI — v40-U1 simple 2-step sheet */}
             {activeMethod === 'manual_upi' && (
               <div
                 data-testid="payment-panel-manual-upi"
-                className="space-y-3.5"
+                data-upi-step={upiStep}
+                className="space-y-3"
               >
-                {/* Step 1: 1-Tap UPI Launch + QR Code */}
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold flex items-center gap-1.5">
-                      <Smartphone className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                      Step 1: Pay via any UPI App
-                    </span>
-                    <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                      GPay · PhonePe · Paytm
-                    </span>
-                  </div>
-
-                  <a
-                    href={upiUri}
-                    className="w-full h-9 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity shadow-xs"
+                {/* Step dots */}
+                <div className="flex items-center gap-2 text-[11px] font-bold text-[var(--ps-text-muted)]">
+                  <span
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${
+                      upiStep === 1
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'bg-emerald-500 text-white'
+                    }`}
                   >
-                    <span>
-                      Open UPI App ({formatInrAmount(netAmountInr)})
-                    </span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-
-                  <div className="flex flex-col sm:flex-row items-center gap-3 pt-1">
-                    <div className="w-28 h-28 rounded-xl border border-[var(--ps-border)] bg-white p-1.5 flex items-center justify-center shrink-0">
-                      {qrDataUrl ? (
-                        <img
-                          src={qrDataUrl}
-                          alt={`UPI QR code for ${effectivePayee}`}
-                          className="w-full h-full object-contain"
-                        />
-                      ) : (
-                        <QrCode className="w-10 h-10 text-slate-400" />
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0 space-y-1.5 text-center sm:text-left">
-                      <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
-                        Scan with any UPI scanner or copy UPI ID below. Include
-                        ref{' '}
-                        <strong className="text-[var(--ps-text)] font-mono">
-                          {activeIntent.intent_code}
-                        </strong>{' '}
-                        in the note.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy(effectiveUpiId, 'upi')}
-                        className="h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-mono font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] inline-flex items-center gap-1.5 max-w-full"
-                      >
-                        <span className="truncate">{effectiveUpiId}</span>
-                        {copiedField === 'upi' ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5 text-[var(--ps-text-muted)] shrink-0" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
+                    {upiStep === 1 ? '1' : <Check className="h-3 w-3" />}
+                  </span>
+                  <span className={upiStep === 1 ? 'text-[var(--ps-text)]' : ''}>Pay</span>
+                  <span className="h-px flex-1 bg-[var(--ps-border)]" />
+                  <span
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${
+                      upiStep === 2
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                    }`}
+                  >
+                    2
+                  </span>
+                  <span className={upiStep === 2 ? 'text-[var(--ps-text)]' : ''}>Confirm</span>
                 </div>
 
-                {/* Step 2: Submit 12-Digit UTR + Optional Screenshot */}
-                <form
-                  onSubmit={handleSubmitManualProof}
-                  className="space-y-3"
-                >
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="universal-utr-input"
-                      className="text-xs font-bold flex items-center justify-between"
-                    >
-                      <span>Step 2: Enter 12-Digit UTR / Ref No.</span>
-                      <span className="text-[10px] font-semibold text-rose-500">
-                        Required
-                      </span>
-                    </label>
-                    <input
-                      id="universal-utr-input"
-                      type="text"
-                      value={utrRef}
-                      onChange={(e) => setUtrRef(e.target.value)}
-                      placeholder="e.g. 432198765432"
-                      maxLength={32}
-                      required
-                      disabled={isSubmitting || isExpired}
-                      data-testid="payment-utr-input"
-                      className="w-full h-9 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-sm font-mono tracking-wide text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
-                    />
-                  </div>
+                {upiStep === 1 ? (
+                  <div data-testid="payment-upi-step-1" className="space-y-3">
+                    {/* Payee card */}
+                    <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
+                          <ShieldCheck className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                            You’re paying
+                          </p>
+                          <p
+                            data-testid="payment-upi-payee-name"
+                            className="truncate text-sm font-extrabold text-[var(--ps-text)]"
+                          >
+                            {effectivePayee}
+                          </p>
+                          <p className="truncate font-mono text-[11px] text-[var(--ps-text-muted)]">
+                            {effectiveUpiId}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
 
-                  {/* Optional Receipt Screenshot */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-[var(--ps-text-muted)]">
-                        Payment Screenshot (Optional)
-                      </span>
-                      {receiptPreviewUrl && (
+                    <a
+                      href={upiUri}
+                      data-testid="payment-upi-app-btn"
+                      className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-4 text-sm font-extrabold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-sm transition-opacity hover:opacity-95"
+                    >
+                      <Smartphone className="h-4 w-4" />
+                      <span>Pay {formatInrAmount(netAmountInr)} with UPI App</span>
+                    </a>
+                    <p className="-mt-1 text-center text-[10.5px] text-[var(--ps-text-muted)]">
+                      Opens GPay, PhonePe, Paytm or any UPI app with the amount filled in.
+                    </p>
+
+                    <div className="flex items-center gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
+                      <div className="flex h-28 w-28 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-white p-1.5">
+                        {qrDataUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={qrDataUrl}
+                            alt={`UPI QR code for ${effectivePayee}`}
+                            data-testid="payment-upi-qr"
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <QrCode className="h-10 w-10 text-slate-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <p className="text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
+                          Paying from another phone? Scan this QR, or copy the details.
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopy(effectiveUpiId, 'upi')}
+                            data-testid="payment-copy-upi-btn"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                          >
+                            {copiedField === 'upi' ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5 text-[var(--ps-text-muted)]" />
+                            )}
+                            <span>{copiedField === 'upi' ? 'Copied' : 'UPI ID'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopy(String(netAmountInr), 'amount')}
+                            data-testid="payment-copy-amount-btn"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                          >
+                            {copiedField === 'amount' ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5 text-[var(--ps-text-muted)]" />
+                            )}
+                            <span>{copiedField === 'amount' ? 'Copied' : 'Amount'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage(null);
+                        setUpiStep(2);
+                      }}
+                      disabled={isExpired}
+                      data-testid="payment-upi-next-btn"
+                      className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/50 bg-[var(--ps-accent)]/8 text-xs font-bold text-[var(--ps-accent)] transition-colors hover:bg-[var(--ps-accent)]/12 disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>Done paying? Confirm your payment</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleSubmitManualProof}
+                    data-testid="payment-upi-step-2"
+                    className="space-y-3"
+                  >
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="universal-utr-input"
+                        className="block text-xs font-bold text-[var(--ps-text)]"
+                      >
+                        12-Digit UPI Reference No.
+                      </label>
+                      <p className="text-[11px] leading-snug text-[var(--ps-text-muted)]">
+                        Find it in your UPI app’s payment details — it may be called
+                        UTR, UPI Ref or Transaction ID.
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="universal-utr-input"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          value={utrRef}
+                          onChange={(e) => setUtrRef(e.target.value.replace(/\s+/g, ''))}
+                          onBlur={() => setUtrTouched(true)}
+                          placeholder="e.g. 432198765432"
+                          maxLength={32}
+                          disabled={isSubmitting || isExpired}
+                          aria-invalid={showUtrError}
+                          data-testid="payment-utr-input"
+                          className={`min-h-[44px] w-full min-w-0 flex-1 rounded-xl border bg-[var(--ps-bg)] px-3 font-mono text-base tracking-wider text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60 ${
+                            showUtrError ? 'border-rose-500/70' : 'border-[var(--ps-border)]'
+                          }`}
+                        />
                         <button
                           type="button"
-                          onClick={() => {
-                            setReceiptFile(null);
-                            setReceiptPreviewUrl(null);
-                            if (fileInputRef.current)
-                              fileInputRef.current.value = '';
-                          }}
-                          className="text-rose-500 hover:underline font-semibold"
+                          onClick={() => void handlePasteUtr()}
+                          disabled={isSubmitting || isExpired}
+                          data-testid="payment-utr-paste-btn"
+                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-50 cursor-pointer"
                         >
-                          Remove
+                          <ClipboardPaste className="h-3.5 w-3.5" />
+                          <span>Paste</span>
+                        </button>
+                      </div>
+                      {showUtrError && (
+                        <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          That doesn’t look right yet — the reference number is usually 12 digits.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Optional receipt screenshot */}
+                    <div className="space-y-1.5">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFileChange}
+                        className="hidden"
+                      />
+                      {receiptPreviewUrl ? (
+                        <div className="flex items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2">
+                          {/^(blob:|https?:)/i.test(receiptPreviewUrl) ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={receiptPreviewUrl}
+                              alt="Payment screenshot preview"
+                              className="h-11 w-11 rounded-lg border border-[var(--ps-border)] object-cover"
+                            />
+                          ) : (
+                            <div
+                              aria-hidden="true"
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]"
+                            >
+                              <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-semibold">
+                              {receiptFile?.name || 'Screenshot attached'}
+                            </div>
+                            <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                              Will be shared privately with the verifier
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReceiptFile(null);
+                              setReceiptPreviewUrl(null);
+                              if (fileInputRef.current) fileInputRef.current.value = '';
+                            }}
+                            aria-label="Remove screenshot"
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={isSubmitting || isExpired}
+                          data-testid="payment-receipt-upload-btn"
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text-muted)] transition-colors hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] disabled:opacity-50 cursor-pointer"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          <span>Add payment screenshot (optional)</span>
                         </button>
                       )}
                     </div>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                    {receiptPreviewUrl ? (
-                      <div className="flex items-center gap-2.5 p-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]">
-                        {/* v21a: private `payment-proofs` paths are bucket-relative (not
-                            renderable URLs) — only local blob: previews and legacy public
-                            URLs are drawn as thumbnails */}
-                        {/^(blob:|https?:)/i.test(receiptPreviewUrl) ? (
-                          <img
-                            src={receiptPreviewUrl}
-                            alt="Payment screenshot preview"
-                            className="w-12 h-12 rounded-lg object-cover border border-[var(--ps-border)]"
-                          />
-                        ) : (
-                          <div
-                            aria-hidden="true"
-                            className="w-12 h-12 shrink-0 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex items-center justify-center"
-                          >
-                            <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold truncate">
-                            {receiptFile?.name || 'Receipt attached'}
-                          </div>
-                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
-                            Ready to attach with UTR
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={isSubmitting || isExpired}
-                        className="w-full h-8 px-3 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:border-[var(--ps-accent)] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-                      >
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        <span>Attach UPI Receipt Screenshot</span>
-                      </button>
-                    )}
-                  </div>
 
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      disabled={isSubmitting}
-                      className="h-9 px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] transition-colors disabled:opacity-50"
-                    >
-                      Cancel
-                    </button>
                     <button
                       type="submit"
                       disabled={
@@ -1520,22 +1681,35 @@ export function UniversalPaymentModal({
                         (Boolean(refundPolicyHtml) && isNonEscrow && !policyAccepted)
                       }
                       data-testid="payment-submit-proof-btn"
-                      className="flex-1 h-9 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity disabled:opacity-50"
+                      className="flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-4 text-sm font-extrabold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-sm transition-opacity hover:opacity-95 disabled:opacity-50 cursor-pointer"
                     >
                       {isSubmitting ? (
                         <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Submitting...</span>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Confirming…</span>
                         </>
                       ) : (
                         <>
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Submit Payment Proof</span>
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>I’ve Paid — Confirm Order</span>
                         </>
                       )}
                     </button>
-                  </div>
-                </form>
+                    <button
+                      type="button"
+                      onClick={() => setUpiStep(1)}
+                      disabled={isSubmitting}
+                      data-testid="payment-upi-back-btn"
+                      className="flex min-h-[44px] w-full items-center justify-center gap-1.5 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Haven’t paid yet? Go back</span>
+                    </button>
+                    <p className="text-center text-[10.5px] text-[var(--ps-text-muted)]">
+                      We’ll match your reference number and confirm your order — usually within minutes.
+                    </p>
+                  </form>
+                )}
               </div>
             )}
           </div>

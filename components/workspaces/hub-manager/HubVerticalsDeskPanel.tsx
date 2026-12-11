@@ -870,7 +870,7 @@ export function HubVerticalsDeskPanel({
               </div>
             </div>
 
-            <ResponsiveTableScroll>
+            <ResponsiveTableScroll stackOnMobile>
               <table className="w-full min-w-[780px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--ps-border)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">

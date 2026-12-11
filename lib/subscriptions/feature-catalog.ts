@@ -490,6 +490,35 @@ export function getLimit(
   return fallback;
 }
 
+/**
+ * v40-U1: vehicle / fixed-route slot quota.
+ * `get_effective_entitlements` sums `max_bookable_resources` across the base
+ * plan + every stacked add-on (e.g. Vehicle & Fleet Starter = 4, each
+ * "+3 Vehicles & Routes Pack" adds 3), but never emits `max_vehicle_listings`.
+ * Honour an explicit `max_vehicle_listings` override when present, otherwise
+ * use the summed bookable-resource slots (never below the legacy default of 2).
+ */
+export function getVehicleSlotLimit(
+  entitlements: EffectiveEntitlements | null | undefined
+): number {
+  const fallback = 2;
+  if (!entitlements) return fallback;
+  if (entitlements.is_super_admin_bypass) return -1;
+  const limits = (entitlements.limits || {}) as Record<string, unknown>;
+  const explicit = limits.max_vehicle_listings;
+  if (explicit === null) return -1;
+  if (typeof explicit === 'number' && Number.isFinite(explicit)) {
+    return explicit < 0 ? -1 : explicit;
+  }
+  const bookable =
+    limits.max_bookable_resources ?? limits.max_booking_resources;
+  if (bookable === null) return -1;
+  if (typeof bookable === 'number' && Number.isFinite(bookable)) {
+    return bookable < 0 ? -1 : Math.max(fallback, bookable);
+  }
+  return fallback;
+}
+
 export function formatSubscriptionLimitValue(
   value: number | null | undefined
 ): string {

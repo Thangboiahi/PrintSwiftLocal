@@ -2442,13 +2442,43 @@ export function PrintOrderClient({
                                   Pay Directly to {instantConfirmation.shopUpi.payeeName}
                                 </p>
                                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                                  Scan the shop&apos;s UPI QR or copy the UPI ID below, then show confirmation at the counter.
+                                  Tap below to pay in your UPI app, then show the payment
+                                  screen at the counter when you collect.
+                                </p>
+                                <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--ps-text-muted)]">
+                                  {instantConfirmation.shopUpi.upiId}
                                 </p>
                               </div>
+                              <a
+                                href={instantConfirmation.shopUpi.upiUri}
+                                data-testid="print-direct-upi-pay-btn"
+                                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-theme-primary px-4 text-sm font-extrabold text-theme-primary-foreground shadow-sm hover:opacity-95"
+                              >
+                                <Smartphone className="h-4 w-4" />
+                                <span>
+                                  Pay ₹{Number(instantConfirmation.shopUpi.amountInr || 0).toLocaleString('en-IN')} with UPI App
+                                </span>
+                              </a>
                               <div className="flex flex-wrap items-center gap-2">
-                                <code className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1.5 font-mono text-xs font-bold text-[var(--ps-text)]">
-                                  {instantConfirmation.shopUpi.upiId}
-                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyText(
+                                      'shop-upi-amount',
+                                      String(instantConfirmation.shopUpi!.amountInr)
+                                    )
+                                  }
+                                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                                >
+                                  {copiedKey === 'shop-upi-amount' ? (
+                                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>
+                                    {copiedKey === 'shop-upi-amount' ? 'Copied' : 'Amount'}
+                                  </span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2457,7 +2487,7 @@ export function PrintOrderClient({
                                       instantConfirmation.shopUpi!.upiId
                                     )
                                   }
-                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                                 >
                                   {copiedKey === 'shop-upi' ? (
                                     <Check className="h-3.5 w-3.5 text-emerald-500" />
@@ -2465,17 +2495,9 @@ export function PrintOrderClient({
                                     <Copy className="h-3.5 w-3.5" />
                                   )}
                                   <span>
-                                    {copiedKey === 'shop-upi' ? 'Copied' : 'Copy UPI'}
+                                    {copiedKey === 'shop-upi' ? 'Copied' : 'UPI ID'}
                                   </span>
                                 </button>
-                                <a
-                                  href={instantConfirmation.shopUpi.upiUri}
-                                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-theme-primary px-3 text-xs font-bold text-theme-primary-foreground hover:opacity-95"
-                                >
-                                  <Smartphone className="h-3.5 w-3.5" />
-                                  <span>Open UPI App</span>
-                                  <ExternalLink className="h-3 w-3" />
-                                </a>
                               </div>
                             </div>
                           </div>

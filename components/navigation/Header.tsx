@@ -1069,7 +1069,12 @@ export function Header({
       if (
         isNotificationsOpen &&
         notificationDropdownRef.current &&
-        !notificationDropdownRef.current.contains(ev.target as Node)
+        !notificationDropdownRef.current.contains(ev.target as Node) &&
+        // v40-U1: inbox sheet is portaled to <body>; clicks inside it are not "outside"
+        !(
+          ev.target instanceof Element &&
+          ev.target.closest('[data-notification-inbox-root="true"]')
+        )
       ) {
         setIsNotificationsOpen(false);
       }

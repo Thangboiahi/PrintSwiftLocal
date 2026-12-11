@@ -172,6 +172,16 @@ export interface VehicleListingRecord {
   is_verified: boolean;
   created_at: string;
   updated_at: string;
+  /** v40-U1 storefront parity columns */
+  panorama_360_urls?: string[] | null;
+  seat_layout_json?: unknown;
+  vehicle_category?: string | null;
+  payment_policy?: string | null;
+  fixed_token_inr?: number | null;
+  allow_pnd_enlistment?: boolean | null;
+  linked_listing_id?: string | null;
+  blocked_dates?: string[] | null;
+  vehicle_reg_no?: string | null;
 }
 
 export interface VehicleAvailabilityBlockRecord {

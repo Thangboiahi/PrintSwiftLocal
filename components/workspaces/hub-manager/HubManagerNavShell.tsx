@@ -119,6 +119,19 @@ export function HubManagerNavShell({
     activeGroup?.items[0];
   const activeContext = { group: activeGroup, item: activeItem };
 
+  const urgentItems = useMemo(
+    () =>
+      visibleGroups.flatMap((group) =>
+        group.items.flatMap((item) => {
+          const count = typeof item.badge === 'number' ? item.badge : Number(item.badge);
+          return Number.isFinite(count) && count > 0
+            ? [{ id: item.id, label: item.label, count }]
+            : [];
+        })
+      ),
+    [visibleGroups]
+  );
+
   const notifyConsoleNavInteract = () => {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('dd:console-nav-interact'));
@@ -174,7 +187,11 @@ export function HubManagerNavShell({
                 ? 'hub-manager-mobile-hub-select'
                 : 'hub-manager-hub-select'
             }
-            className="[&>button]:min-h-[32px] [&>button]:h-8 [&>button]:py-1 [&>button]:text-xs [&>button]:font-bold"
+            className={
+              compactMobile
+                ? '[&>button]:min-h-[44px] [&>button]:h-11 [&>button]:py-1 [&>button]:text-xs [&>button]:font-bold'
+                : '[&>button]:min-h-[32px] [&>button]:h-8 [&>button]:py-1 [&>button]:text-xs [&>button]:font-bold'
+            }
           />
         </div>
       );
@@ -240,7 +257,7 @@ export function HubManagerNavShell({
                 : 'Select section'
             }
             testId="hub-manager-mobile-section-select"
-            className="[&>button]:min-h-[36px] [&>button]:h-9 [&>button]:py-1.5 [&>button]:text-xs [&>button]:font-bold"
+            className="[&>button]:min-h-[44px] [&>button]:h-11 [&>button]:py-1.5 [&>button]:text-xs [&>button]:font-bold"
             options={visibleGroups.flatMap((group) =>
               group.items.map((item) => {
                 const hasBadge =
@@ -257,6 +274,45 @@ export function HubManagerNavShell({
             )}
           />
         </div>
+
+        {/* v40-U1: urgent-count pills — one tap to the queues that need attention */}
+        {urgentItems.length > 0 && (
+          <div
+            role="group"
+            aria-label="Needs attention"
+            data-testid="hub-manager-mobile-urgent-pills"
+            className="-mx-0.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-x-contain px-0.5"
+          >
+            {urgentItems.map((item) => {
+              const isActive = item.id === activeId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectItem(item.id)}
+                  aria-pressed={isActive}
+                  data-testid={`hub-manager-urgent-pill-${item.id}`}
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[11px] font-bold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                  }`}
+                >
+                  <span className="max-w-[9.5rem] truncate">{item.label}</span>
+                  <span
+                    className={`inline-flex min-w-[1.25rem] h-5 items-center justify-center rounded-full px-1.5 text-[10px] tabular-nums ${
+                      isActive
+                        ? 'bg-[var(--ps-accent-fg)]/20 text-[var(--ps-accent-fg)]'
+                        : 'bg-rose-500 text-white'
+                    }`}
+                  >
+                    {item.count > 99 ? '99+' : item.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* DESKTOP (lg+): Top Context Header Bar */}

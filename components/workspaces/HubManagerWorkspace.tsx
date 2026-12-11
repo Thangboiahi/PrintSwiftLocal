@@ -944,7 +944,7 @@ export default function HubManagerWorkspace({
         onClick={() => void loadHubWorkspaceData()}
         disabled={isLoadingData}
         data-testid="hub-manager-refresh-btn"
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer disabled:opacity-50"
+        className="inline-flex h-11 min-w-[44px] justify-center lg:h-8 lg:min-w-0 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer disabled:opacity-50"
       >
         <RefreshCw
           className={`h-3.5 w-3.5 ${isLoadingData ? 'animate-spin' : ''}`}
@@ -953,7 +953,7 @@ export default function HubManagerWorkspace({
       </button>
       <Link
         href={`/explore?hub=${selectedHub?.slug || 'churachandpur'}`}
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg)] px-2.5 text-xs font-bold text-[var(--btn-primary-fg)] shadow-xs hover:opacity-95 transition-opacity"
+        className="inline-flex h-11 min-w-[44px] justify-center lg:h-8 lg:min-w-0 items-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg)] px-2.5 text-xs font-bold text-[var(--btn-primary-fg)] shadow-xs hover:opacity-95 transition-opacity"
       >
         <ExternalLink className="h-3.5 w-3.5" />
         <span className="hidden sm:inline">View Hub Map</span>

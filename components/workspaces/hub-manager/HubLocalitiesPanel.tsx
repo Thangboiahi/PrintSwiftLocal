@@ -1143,7 +1143,7 @@ export function HubLocalitiesPanel({
               No local category suggestions recorded for {selectedHub.name} yet.
             </div>
           ) : (
-            <ResponsiveTableScroll>
+            <ResponsiveTableScroll stackOnMobile>
               <table className="w-full min-w-[680px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--ps-border)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">

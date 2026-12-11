@@ -16,6 +16,12 @@ import {
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
 import { toast } from '@/components/ui/ToastProvider';
+import { VehicleSeatMatrix } from '@/components/vehicles/VehicleSeatMatrix';
+import { countSeats, parseSeatLayout } from '@/lib/vehicles/seat-matrix';
+import {
+  VEHICLE_PAYMENT_POLICY_OPTIONS,
+  VEHICLE_SERVICE_CATEGORY_OPTIONS,
+} from '@/lib/vehicles/vehicle-options';
 import {
   formatBookingInr,
   formatIstDateTime,
@@ -60,6 +66,12 @@ interface ScheduledBusCharterRow {
   booking_mode: string;
   is_active: boolean;
   is_verified: boolean;
+  panorama_360_urls?: string[] | null;
+  seat_layout_json?: unknown;
+  vehicle_category?: string | null;
+  payment_policy?: string | null;
+  vehicle_reg_no?: string | null;
+  thumbnail_url?: string | null;
 }
 
 export function HubBookingsGovernancePanel({
@@ -120,7 +132,7 @@ export function HubBookingsGovernancePanel({
           supabase
             .from('vehicle_listings')
             .select(
-              'id, title, stand_locality, total_seats, booking_mode, is_active, is_verified'
+              'id, title, stand_locality, total_seats, booking_mode, is_active, is_verified, panorama_360_urls, seat_layout_json, vehicle_category, payment_policy, vehicle_reg_no, thumbnail_url'
             )
             .eq('origin_hub_id', hubId)
             .order('created_at', { ascending: false })
@@ -441,7 +453,7 @@ export function HubBookingsGovernancePanel({
           onResetFilters={() => setHotelSearch('')}
         />
 
-        <ResponsiveTableScroll minWidthClass="min-w-[820px]">
+        <ResponsiveTableScroll minWidthClass="min-w-[820px]" stackOnMobile>
           <table className="w-full text-left text-xs">
             <thead className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)]/80 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
               <tr>
@@ -608,14 +620,92 @@ export function HubBookingsGovernancePanel({
                       {bus.booking_mode === 'per_seat'
                         ? 'Per-Seat Booking'
                         : 'Full Charter'}
+                      {bus.vehicle_reg_no ? ` · ${bus.vehicle_reg_no}` : ''}
                     </p>
+                    {(() => {
+                      const layout = parseSeatLayout(bus.seat_layout_json);
+                      const tours = (bus.panorama_360_urls || []).filter(Boolean);
+                      const categoryLabel = VEHICLE_SERVICE_CATEGORY_OPTIONS.find(
+                        (o) => o.value === bus.vehicle_category
+                      )?.label;
+                      const policyLabel = VEHICLE_PAYMENT_POLICY_OPTIONS.find(
+                        (o) => o.value === bus.payment_policy
+                      )?.label;
+                      return (
+                        <details
+                          data-testid={`hub-vehicle-preview-${bus.id}`}
+                          className="group mt-1"
+                        >
+                          <summary className="inline-flex min-h-[44px] cursor-pointer list-none items-center gap-1 text-[11px] font-bold text-[var(--ps-accent)]">
+                            <span className="group-open:hidden">▸</span>
+                            <span className="hidden group-open:inline">▾</span>
+                            Vehicle 360° &amp; Seat Matrix
+                            <span className="font-semibold text-[var(--ps-text-muted)]">
+                              ({tours.length} tour{tours.length === 1 ? '' : 's'}
+                              {layout ? ` · ${countSeats(layout)}-seat map` : ' · no seat map'})
+                            </span>
+                          </summary>
+                          <div className="mt-1.5 space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5">
+                            {(categoryLabel || policyLabel) && (
+                              <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                                {categoryLabel && (
+                                  <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[var(--ps-text)]">
+                                    {categoryLabel}
+                                  </span>
+                                )}
+                                {policyLabel && (
+                                  <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[var(--ps-text)]">
+                                    {policyLabel}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {tours.length > 0 ? (
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {tours.slice(0, 2).map((url, idx) => (
+                                  <a
+                                    key={url}
+                                    href={url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="relative block aspect-[2/1] overflow-hidden rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)]"
+                                  >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={url}
+                                      alt={`360° interior tour ${idx + 1}`}
+                                      loading="lazy"
+                                      className="h-full w-full object-cover"
+                                    />
+                                    <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[9px] font-bold text-white">
+                                      360° · {idx + 1}
+                                    </span>
+                                  </a>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                                No interior 360° tour uploaded yet — ask the owner to add one before verifying.
+                              </p>
+                            )}
+                            {layout ? (
+                              <VehicleSeatMatrix layout={layout} compact />
+                            ) : (
+                              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                                Seat map not set — customers will book by seat count only.
+                              </p>
+                            )}
+                          </div>
+                        </details>
+                      );
+                    })()}
                   </div>
 
                   <button
                     type="button"
                     disabled={isBusy}
                     onClick={() => void handleToggleScheduledBusListing(bus)}
-                    className={`inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                    className={`inline-flex min-h-[44px] shrink-0 justify-center items-center gap-1 rounded-lg px-3 text-xs font-bold cursor-pointer disabled:opacity-50 ${
                       bus.is_active
                         ? 'border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
                         : 'bg-emerald-600 text-white'
@@ -685,7 +775,7 @@ export function HubBookingsGovernancePanel({
           </div>
         </WorkspaceTableToolbar>
 
-        <ResponsiveTableScroll minWidthClass="min-w-[820px]">
+        <ResponsiveTableScroll minWidthClass="min-w-[820px]" stackOnMobile>
           <table className="w-full text-left text-xs">
             <thead className="border-b border-[var(--ps-border)] bg-[var(--ps-bg)]/80 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
               <tr>

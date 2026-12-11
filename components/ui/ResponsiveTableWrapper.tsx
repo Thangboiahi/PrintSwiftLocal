@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { LayoutGrid, MoveHorizontal, RotateCcw, Search, Table2, X } from 'lucide-react';
 
 export interface WorkspaceTableToolbarProps {
@@ -151,6 +151,50 @@ export interface ResponsiveTableScrollProps {
   swipeHintLabel?: string;
   className?: string;
   wrapperClassName?: string;
+  /**
+   * v40-U1: when no `mobileCards` are given, restack each table row into a labelled
+   * card on < md viewports (pure CSS + header labels copied onto cells). Zero page overflow.
+   */
+  stackOnMobile?: boolean;
+}
+
+const STACK_ACTION_HEADER = /action|review|manage|decision/i;
+
+/** Copies `thead th` text onto each body cell as `data-label` (kept in sync as rows change). */
+function useStackedTableLabels(
+  ref: React.RefObject<HTMLDivElement | null>,
+  enabled: boolean
+) {
+  useEffect(() => {
+    const root = ref.current;
+    if (!enabled || !root) return;
+    const apply = () => {
+      root.querySelectorAll('table').forEach((table) => {
+        const headers = Array.from(table.querySelectorAll('thead th')).map(
+          (th) => (th.textContent || '').trim()
+        );
+        if (headers.length === 0) return;
+        table.querySelectorAll('tbody > tr').forEach((tr) => {
+          const cells = Array.from(tr.children) as HTMLElement[];
+          cells.forEach((cell, idx) => {
+            const label = headers[idx] ?? '';
+            if (cell.getAttribute('data-label') !== label) {
+              cell.setAttribute('data-label', label);
+            }
+            const isActions =
+              idx === cells.length - 1 && cells.length > 1 && STACK_ACTION_HEADER.test(label);
+            if (isActions && cell.getAttribute('data-stack-role') !== 'actions') {
+              cell.setAttribute('data-stack-role', 'actions');
+            }
+          });
+        });
+      });
+    };
+    apply();
+    const observer = new MutationObserver(() => apply());
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [ref, enabled]);
 }
 
 /**
@@ -172,11 +216,15 @@ export function ResponsiveTableScroll({
   swipeHintLabel = 'Swipe ↔ to view all columns',
   className = '',
   wrapperClassName = '',
+  stackOnMobile = false,
 }: ResponsiveTableScrollProps) {
+  const tableViewRef = useRef<HTMLDivElement | null>(null);
   const [mobileView, setMobileView] = useState<'cards' | 'table'>(
     defaultMobileView
   );
   const hasMobileCards = Boolean(mobileCards);
+  const isAutoStacked = stackOnMobile && !hasMobileCards;
+  useStackedTableLabels(tableViewRef, isAutoStacked);
 
   return (
     <div className={`w-full max-w-full min-w-0 space-y-2 ${className}`}>
@@ -251,16 +299,18 @@ export function ResponsiveTableScroll({
 
       {/* Table View (always visible on >= md, visible on < md only when no mobileCards or toggled to 'table') */}
       <div
-        className={
+        ref={tableViewRef}
+        data-stacked-mobile={isAutoStacked ? 'true' : undefined}
+        className={`${
           hasMobileCards && mobileView === 'cards' ? 'hidden md:block' : 'block'
-        }
+        }${isAutoStacked ? ' dd-stack-table' : ''}`}
       >
         <div
           className={`w-full max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] ${wrapperClassName}`}
         >
           <div className={minWidthClass}>{children}</div>
         </div>
-        {showSwipeHint && (
+        {showSwipeHint && !isAutoStacked && (
           <div className="flex items-center justify-end gap-1 text-[10px] font-medium text-[var(--ps-text-muted)] md:hidden px-1 pt-1 select-none">
             <MoveHorizontal className="w-3 h-3 shrink-0" />
             <span>{swipeHintLabel}</span>
