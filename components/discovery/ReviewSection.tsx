@@ -87,6 +87,11 @@ export function ReviewSection({
 }: ReviewSectionProps) {
   const isCivic = listingVertical === 'public_civic' || isCivicRecord === true;
   const isRealEstate = listingVertical === 'real_estate';
+  // Receipt codes only exist for POS-capable verticals; hide the field elsewhere.
+  const isPosCapableVertical =
+    listingVertical === 'shop_catalogue' ||
+    listingVertical === 'restaurant_food' ||
+    listingVertical === 'print_digital';
   const validOwnerId =
     ownerId && UUID_RE.test(ownerId.trim()) ? ownerId.trim() : null;
 
@@ -1043,6 +1048,7 @@ export function ReviewSection({
                 </div>
               </div>
 
+              {isPosCapableVertical && (
               <div className="space-y-1.5">
                 <label htmlFor="review-receipt-code" className="block font-bold text-[var(--ps-text)]">
                   Bill / receipt code <span className="font-normal text-[var(--ps-text-muted)]">(optional — earns a Verified Counter Buyer badge)</span>
@@ -1059,6 +1065,7 @@ export function ReviewSection({
                   className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 font-mono text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)] disabled:opacity-60"
                 />
               </div>
+              )}
 
               <div className="space-y-1.5">
                 <label

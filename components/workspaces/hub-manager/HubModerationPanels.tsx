@@ -740,6 +740,10 @@ export function HubListingsAndClaimsPanel({
             title: notificationTitle,
             message: notificationBody,
             is_read: false,
+            action_url:
+              action === 'approve'
+                ? `/listing/${listing.id}`
+                : '/workspace/owner?tab=listings',
           })
           .then(
             () => undefined,
@@ -893,13 +897,13 @@ export function HubListingsAndClaimsPanel({
 
         <div className="flex items-center gap-1.5">
           {activeSubTab === 'listings' && (
-            <div className="inline-flex h-8 items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5">
+            <div className="inline-flex items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode('cards')}
                 aria-label="Card view"
                 data-testid="hub-listings-view-cards"
-                className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-bold cursor-pointer ${
+                className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-md px-2 text-xs font-bold cursor-pointer ${
                   viewMode === 'cards'
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -913,7 +917,7 @@ export function HubListingsAndClaimsPanel({
                 onClick={() => setViewMode('table')}
                 aria-label="Table view"
                 data-testid="hub-listings-view-table"
-                className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-bold cursor-pointer ${
+                className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-md px-2 text-xs font-bold cursor-pointer ${
                   viewMode === 'table'
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'

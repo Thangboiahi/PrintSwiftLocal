@@ -330,7 +330,7 @@ function BrandStatusLogoInner({
     </div>
   );
 
-  const containerClasses = `flex items-center justify-center gap-1.5 sm:gap-2 group outline-none shrink-0 transition-colors ${className}`;
+  const containerClasses = `flex items-center justify-center min-h-[44px] gap-1.5 sm:gap-2 group outline-none shrink-0 transition-colors ${className}`;
 
   // In-Map Floating Button Mode: Pure logo-mark animations only, zero visible status text
   if (isButton) {
@@ -358,7 +358,7 @@ function BrandStatusLogoInner({
           <Link
             href="/"
             aria-label={`${brandFullName} Home`}
-            className="inline-flex items-center justify-center shrink-0 w-7 h-7 outline-none cursor-pointer"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 outline-none cursor-pointer"
           >
             {logoIcon}
           </Link>
@@ -456,7 +456,7 @@ function BrandStatusLogoInner({
               ? `${brandShortName} — ${effectiveLabel}`
               : `${brandShortName} Home`
           }
-          className="w-7 h-7 outline-none flex items-center justify-center cursor-pointer"
+          className="min-h-[44px] min-w-[44px] outline-none flex items-center justify-center cursor-pointer"
         >
           {logoIcon}
         </Link>

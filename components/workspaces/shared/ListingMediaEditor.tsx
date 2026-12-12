@@ -1044,7 +1044,7 @@ export function ListingMediaEditor({
                       type="button"
                       disabled={idx === 0}
                       onClick={() => moveGalleryItem(idx, -1)}
-                      className="p-1 rounded hover:bg-[var(--ps-surface)] text-[var(--ps-text-muted)] disabled:opacity-30 cursor-pointer"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded hover:bg-[var(--ps-surface)] text-[var(--ps-text-muted)] disabled:opacity-30 cursor-pointer"
                       title="Move earlier"
                     >
                       <ArrowLeft className="w-3 h-3" />
@@ -1053,7 +1053,7 @@ export function ListingMediaEditor({
                       type="button"
                       disabled={idx === draft.gallery.length - 1}
                       onClick={() => moveGalleryItem(idx, 1)}
-                      className="p-1 rounded hover:bg-[var(--ps-surface)] text-[var(--ps-text-muted)] disabled:opacity-30 cursor-pointer"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded hover:bg-[var(--ps-surface)] text-[var(--ps-text-muted)] disabled:opacity-30 cursor-pointer"
                       title="Move later"
                     >
                       <ArrowRight className="w-3 h-3" />
@@ -1062,7 +1062,7 @@ export function ListingMediaEditor({
                   <button
                     type="button"
                     onClick={() => removeGalleryItem(idx)}
-                    className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                     title="Delete photo"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -1176,7 +1176,7 @@ export function ListingMediaEditor({
                           key={preset}
                           type="button"
                           onClick={() => updatePanoramaLabel(idx, preset)}
-                          className={`px-2 py-0.5 rounded text-[9px] font-semibold border transition-colors cursor-pointer ${
+                          className={`min-h-[44px] px-2.5 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${
                             view.label === preset
                               ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                               : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1194,7 +1194,7 @@ export function ListingMediaEditor({
                         type="button"
                         disabled={idx === 0}
                         onClick={() => movePanoramaView(idx, -1)}
-                        className="px-2 py-1 rounded bg-[var(--ps-surface)] border border-[var(--ps-border)] text-[10px] font-semibold text-[var(--ps-text)] disabled:opacity-30 cursor-pointer"
+                        className="min-h-[44px] px-3 rounded bg-[var(--ps-surface)] border border-[var(--ps-border)] text-[10px] font-semibold text-[var(--ps-text)] disabled:opacity-30 cursor-pointer"
                         title="Move view up"
                       >
                         ← Earlier
@@ -1203,7 +1203,7 @@ export function ListingMediaEditor({
                         type="button"
                         disabled={idx === activePanoramas.length - 1}
                         onClick={() => movePanoramaView(idx, 1)}
-                        className="px-2 py-1 rounded bg-[var(--ps-surface)] border border-[var(--ps-border)] text-[10px] font-semibold text-[var(--ps-text)] disabled:opacity-30 cursor-pointer"
+                        className="min-h-[44px] px-3 rounded bg-[var(--ps-surface)] border border-[var(--ps-border)] text-[10px] font-semibold text-[var(--ps-text)] disabled:opacity-30 cursor-pointer"
                         title="Move view down"
                       >
                         Later →
@@ -1213,7 +1213,7 @@ export function ListingMediaEditor({
                       type="button"
                       onClick={() => removePanoramaView(idx)}
                       data-testid={`pano-360-remove-${idx}`}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-500/10 border border-rose-500/30 text-[10px] font-bold text-rose-500 hover:bg-rose-500/20 cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-1 px-3 rounded bg-rose-500/10 border border-rose-500/30 text-[10px] font-bold text-rose-500 hover:bg-rose-500/20 cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3" /> Remove
                     </button>
