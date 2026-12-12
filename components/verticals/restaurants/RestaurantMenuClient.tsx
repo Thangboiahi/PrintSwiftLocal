@@ -1257,7 +1257,7 @@ export function RestaurantMenuClient({
                     <button
                       type="button"
                       onClick={() => addSimpleOrCustomize(item)}
-                      className="inline-flex h-8 sm:h-9 items-center justify-center gap-1 rounded-lg bg-[#c2410c] hover:bg-[#9a3412] px-3 text-xs font-bold text-white cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-[#c2410c] hover:bg-[#9a3412] px-3.5 text-xs font-bold text-white cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>{itemCartQty > 0 ? `Add (${itemCartQty})` : 'Add'}</span>
@@ -1279,7 +1279,7 @@ export function RestaurantMenuClient({
           {contactPhone && (
             <a
               href={`tel:${contactPhone.replace(/[^+\d]/g, '')}`}
-              className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg bg-[#c2410c] hover:bg-[#9a3412] px-3 text-xs font-bold text-white"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#c2410c] hover:bg-[#9a3412] px-3.5 text-xs font-bold text-white"
             >
               <Phone className="h-3.5 w-3.5" />
               <span>Call Kitchen</span>
@@ -1313,7 +1313,7 @@ export function RestaurantMenuClient({
           <button
             type="button"
             onClick={() => setIsCheckoutOpen(true)}
-            className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg bg-orange-500 hover:bg-orange-400 px-3.5 text-xs font-extrabold text-slate-950 cursor-pointer"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-orange-500 hover:bg-orange-400 px-3.5 text-xs font-extrabold text-slate-950 cursor-pointer"
           >
             <span>View Cart</span>
             <ArrowRight className="h-3.5 w-3.5" />
@@ -1460,11 +1460,22 @@ export function RestaurantMenuClient({
                   type="button"
                   aria-label="Close food cart"
                   onClick={() => setIsCheckoutOpen(false)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] cursor-pointer"
+                  className="inline-flex h-11 w-11 -mr-2 items-center justify-center rounded-lg border border-[var(--ps-border)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
+
+              {scannedTable && effectiveFulfillmentMode !== 'pick_n_drop' && (
+                <div
+                  data-testid="restaurant-checkout-table-pill"
+                  className="flex min-h-[40px] items-center justify-between gap-2 rounded-xl border border-orange-500/35 bg-orange-500/12 px-3 text-xs font-bold text-orange-800 dark:text-orange-200"
+                >
+                  <span>
+                    Ordering for {/^\d+$/.test(scannedTable) ? `Table ${scannedTable}` : scannedTable} · served at your table
+                  </span>
+                </div>
+              )}
 
               {/* Cart Items */}
               <div className="space-y-1.5">
@@ -1714,7 +1725,7 @@ export function RestaurantMenuClient({
                       );
                     }
                   }}
-                  className="inline-flex h-9 w-full items-center justify-center rounded-lg bg-orange-600 hover:bg-orange-700 font-bold text-white cursor-pointer"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-orange-600 hover:bg-orange-700 font-bold text-white cursor-pointer"
                 >
                   Sign In to Order Food
                 </button>
@@ -1727,7 +1738,7 @@ export function RestaurantMenuClient({
                     cartLines.length === 0 ||
                     (effectiveRail !== 'platform_escrow' && !policyAccepted)
                   }
-                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-orange-600 hover:bg-orange-700 font-bold text-white disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <Loader2 className="h-4 w-4 animate-spin" />

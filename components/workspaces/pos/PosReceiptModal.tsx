@@ -55,6 +55,33 @@ export function PosReceiptModal({
 
   useModalLock(isOpen, onClose);
 
+  const [qrCodes, setQrCodes] = useState<{ lookup: string; review: string } | null>(null);
+  const qrListingId = sale?.listing_id;
+  const qrReceiptCode = sale?.receipt_code;
+  useEffect(() => {
+    if (!qrListingId || !qrReceiptCode) {
+      setQrCodes(null);
+      return;
+    }
+    let cancelled = false;
+    const origin = window.location.origin;
+    const enc = encodeURIComponent;
+    void (async () => {
+      const QR = (await import('qrcode')).default;
+      const opts = { errorCorrectionLevel: 'M' as const, margin: 1, width: 240 };
+      const [lookup, review] = await Promise.all([
+        QR.toDataURL(`${origin}/q/r/${enc(qrListingId)}?rc=${enc(qrReceiptCode)}`, opts),
+        QR.toDataURL(`${origin}/q/l/${enc(qrListingId)}?t=review&rc=${enc(qrReceiptCode)}`, opts),
+      ]);
+      if (!cancelled) setQrCodes({ lookup, review });
+    })().catch(() => {
+      if (!cancelled) setQrCodes(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [qrListingId, qrReceiptCode]);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -398,6 +425,25 @@ export function PosReceiptModal({
                   </p>
                 )}
               </div>
+
+              {/* Receipt Lookup + Follow/Review QRs */}
+              {qrCodes && (
+                <div
+                  data-testid="pos-receipt-qr-row"
+                  className="py-2.5 border-b border-dashed border-slate-400 grid grid-cols-2 gap-2 text-center"
+                >
+                  <figure className="space-y-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img data-testid="pos-receipt-lookup-qr" src={qrCodes.lookup} alt={`Receipt lookup QR ${sale.receipt_code}`} className="mx-auto h-20 w-20" />
+                    <figcaption className="text-[9px] font-bold uppercase tracking-wide text-slate-600">Receipt Lookup</figcaption>
+                  </figure>
+                  <figure className="space-y-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img data-testid="pos-receipt-review-qr" src={qrCodes.review} alt="Follow and review QR" className="mx-auto h-20 w-20" />
+                    <figcaption className="text-[9px] font-bold uppercase tracking-wide text-slate-600">Follow &amp; Review</figcaption>
+                  </figure>
+                </div>
+              )}
 
               {/* Footer */}
               <div className="pt-2.5 text-center space-y-0.5 text-[10px] text-slate-600">

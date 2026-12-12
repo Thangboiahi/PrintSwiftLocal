@@ -91,6 +91,7 @@ import { PosReceiptModal } from '@/components/workspaces/pos/PosReceiptModal';
 import { PosShiftModal } from '@/components/workspaces/pos/PosShiftModal';
 import { PosRecentReceiptsDrawer } from '@/components/workspaces/pos/PosRecentReceiptsDrawer';
 import { PosHardwareModal } from '@/components/workspaces/pos/PosHardwareModal';
+import { PosKitchenTicketsStrip } from '@/components/workspaces/pos/PosKitchenTicketsStrip';
 import { useOwnerCapabilities } from '@/lib/subscriptions/entitlements';
 import { useScannerEntitlements } from '@/lib/scanner/use-scanner-entitlements';
 
@@ -292,7 +293,13 @@ export function PosTerminalClient({
     'fresh'
   );
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
-  const [isReceiptsDrawerOpen, setIsReceiptsDrawerOpen] = useState(false);
+  // Receipt Lookup QR (/q/r/<listing>?rc=…) lands here as ?receipt=CODE and re-opens that receipt.
+  const [scannedReceiptCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const rc = new URLSearchParams(window.location.search).get('receipt');
+    return rc && /^[A-Za-z0-9._-]{3,80}$/.test(rc) ? rc.toUpperCase() : null;
+  });
+  const [isReceiptsDrawerOpen, setIsReceiptsDrawerOpen] = useState(Boolean(scannedReceiptCode));
   const [isHardwareModalOpen, setIsHardwareModalOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const justCompletedSaleRef = useRef<boolean>(false);
@@ -1531,7 +1538,7 @@ export function PosTerminalClient({
   }
 
   return (
-    <div className="mx-auto max-w-[1440px] px-3 sm:px-5 py-3 pb-24 lg:pb-6 space-y-3">
+    <div className="mx-auto max-w-[1440px] px-3 sm:px-5 py-3 pb-36 lg:pb-6 space-y-3">
       {/* ================================================================= */}
       {/* COMPACT DIRECT-TO-CONTROLS TOP BAR (NO HERO BANNER)               */}
       {/* ================================================================= */}
@@ -1575,13 +1582,13 @@ export function PosTerminalClient({
           )}
         </div>
 
-        {/* Row 2: Single Clean Non-Overlapping Row for Shift Status + Toolbar Actions */}
-        <div className="flex items-center justify-between gap-2 min-w-0">
+        {/* Row 2: Responsive Non-Overlapping Row for Shift Status + Toolbar Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setIsShiftModalOpen(true)}
             data-testid="pos-shift-pill"
-            className={`inline-flex min-h-[44px] min-w-0 items-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer shrink-0 max-w-[58%] sm:max-w-none ${
+            className={`inline-flex min-h-[44px] min-w-0 items-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer shrink-0 max-w-full sm:max-w-none ${
               activeShift
                 ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18'
                 : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/18'
@@ -1602,7 +1609,7 @@ export function PosTerminalClient({
             )}
           </button>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsReceiptsDrawerOpen(true)}
@@ -1890,6 +1897,10 @@ export function PosTerminalClient({
               />
             )}
           </div>
+
+          {verticalMode === 'restaurant' && selectedListingId && (
+            <PosKitchenTicketsStrip listingId={selectedListingId} />
+          )}
 
           {/* LOADING SHIMMER */}
           {isLoadingListing && (
@@ -2480,7 +2491,7 @@ export function PosTerminalClient({
       {/* ================================================================= */}
       {/* MOBILE STICKY BOTTOM SUMMARY BAR (< lg)                           */}
       {/* ================================================================= */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md px-3 py-2.5 shadow-lg">
+      <div className="lg:hidden fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] landscape:bottom-0 [@media(orientation:landscape)_and_(max-width:1023px)]:pl-[78px] z-[45] border-t border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md px-3 py-2 shadow-lg">
         <div className="mx-auto max-w-2xl flex items-center gap-2.5">
           <button
             type="button"
@@ -3044,6 +3055,7 @@ export function PosTerminalClient({
           listingLocality={selectedListing.locality}
           listingPhone={selectedListing.phone}
           cashierName={operatorName}
+          autoOpenReceiptCode={scannedReceiptCode}
           onSelectReceipt={(sale) => {
             setReceiptModalMode('reprint');
             setActiveReceiptSale(sale);

@@ -69,6 +69,8 @@ export default async function QRoutePage({
       return redirect(
         `/listing/${enc(intent.listingId)}?tab=reviews&t=review${intent.receiptCode ? `&rc=${enc(intent.receiptCode)}` : ''}&${await qrLandingParams(intent.listingId)}`
       );
+    case 'receipt':
+      return redirect(`/workspace/pos?listing=${enc(intent.listingId)}&receipt=${enc(intent.receiptCode)}`);
     case 'print_drop':
       return redirect(`/listing/${enc(intent.listingId)}?action=print&${await qrLandingParams(intent.listingId)}`);
     case 'promo':

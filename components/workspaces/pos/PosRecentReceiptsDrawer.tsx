@@ -38,6 +38,8 @@ export interface PosRecentReceiptsDrawerProps {
   listingPhone?: string | null;
   cashierName?: string | null;
   onSelectReceipt: (sale: PosCompletedSalePayload) => void;
+  /** Receipt Lookup QR: once loaded, open exactly this receipt and close the drawer. */
+  autoOpenReceiptCode?: string | null;
 }
 
 type PaymentFilter = 'all' | PosPaymentMethod;
@@ -59,6 +61,7 @@ export function PosRecentReceiptsDrawer({
   listingPhone,
   cashierName,
   onSelectReceipt,
+  autoOpenReceiptCode = null,
 }: PosRecentReceiptsDrawerProps) {
   const isHydrated = useHydrated();
   const [receipts, setReceipts] = useState<PosCompletedSalePayload[]>([]);
@@ -148,6 +151,20 @@ export function PosRecentReceiptsDrawer({
       void loadRecentReceipts();
     }
   }, [isOpen, listingId, loadRecentReceipts]);
+
+  const autoOpenedRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    const code = autoOpenReceiptCode?.trim().toUpperCase();
+    if (!isOpen || !code || isLoading || autoOpenedRef.current === code) return;
+    const hit = receipts.find((r) => r.receipt_code.toUpperCase() === code);
+    if (hit) {
+      autoOpenedRef.current = code;
+      onSelectReceipt(hit);
+      onClose();
+    } else if (receipts.length > 0) {
+      setSearchQuery(code);
+    }
+  }, [autoOpenReceiptCode, isOpen, isLoading, receipts, onSelectReceipt, onClose]);
 
   const filteredReceipts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

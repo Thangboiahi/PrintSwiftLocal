@@ -1767,6 +1767,11 @@ export function OwnerCommerceManager({
         })
         .eq('listing_id', selectedListing.id).select(), 'Listing restaurant profiles');
       if (error) throw error;
+      await supabase
+        .from('listings')
+        .update({ payment_mode: 'both' })
+        .eq('id', selectedListing.id)
+        .eq('payment_mode', 'manual');
       setStatus('success', 'Kitchen & payment settings saved.');
       await loadCommerceData();
     } catch (err) {
@@ -1823,6 +1828,11 @@ export function OwnerCommerceManager({
         })
         .eq('listing_id', selectedListing.id).select(), 'Listing shop profiles');
       if (error) throw error;
+      await supabase
+        .from('listings')
+        .update({ payment_mode: 'both' })
+        .eq('id', selectedListing.id)
+        .eq('payment_mode', 'manual');
       setStatus('success', 'Storefront & payment settings saved.');
       await loadCommerceData();
     } catch (err) {
@@ -2334,12 +2344,31 @@ export function OwnerCommerceManager({
                       ) : (
                         filteredRestaurantOrders.map((order) => {
                           const isPosCounter = order.order_source === 'pos_counter';
+                          const isDineIn = order.fulfillment_mode === 'dine_in';
+                          const rawTableLabel = (order.table_or_token_label || '').trim();
+                          const tablePillText = rawTableLabel
+                            ? /^\d+$/.test(rawTableLabel)
+                              ? `Table ${rawTableLabel}`
+                              : rawTableLabel
+                            : '';
+                          const statusBadgeText =
+                            isDineIn && order.kitchen_status === 'ready_for_pickup'
+                              ? 'Served'
+                              : order.kitchen_status.replace(/_/g, ' ');
                           return (
                           <tr key={order.id} className="align-top">
                             <td className="py-3 pr-3 space-y-1">
                               <p className="font-mono font-bold text-orange-700 dark:text-orange-300">
                                 {order.pos_receipt_code || order.order_code}
                               </p>
+                              {isDineIn && tablePillText && (
+                                <span
+                                  data-testid={`kot-table-pill-${order.id}`}
+                                  className="inline-flex items-center rounded-md border border-orange-500/40 bg-orange-500/12 px-2 py-0.5 text-[11px] font-extrabold text-orange-800 dark:text-orange-200"
+                                >
+                                  {tablePillText}
+                                </span>
+                              )}
                               {isPosCounter && (
                                 <div className="flex flex-wrap items-center gap-1">
                                   <span className="inline-flex items-center rounded-md border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)]">
@@ -2400,7 +2429,7 @@ export function OwnerCommerceManager({
                             </td>
                             <td className="py-3 pr-3">
                               <span className="inline-block rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold capitalize text-[var(--ps-text)]">
-                                {order.kitchen_status.replace(/_/g, ' ')}
+                                {statusBadgeText}
                               </span>
                             </td>
                             <td className="py-3 text-right">
@@ -2430,6 +2459,7 @@ export function OwnerCommerceManager({
                                   <>
                                     <button
                                       type="button"
+                                      data-testid={`kot-accept-${order.id}`}
                                       disabled={busyId === order.id}
                                       onClick={() =>
                                         void handleKitchenOrderAction(
@@ -2459,6 +2489,7 @@ export function OwnerCommerceManager({
                                 {order.kitchen_status === 'preparing' && (
                                   <button
                                     type="button"
+                                    data-testid={`kot-ready-${order.id}`}
                                     disabled={busyId === order.id}
                                     onClick={() =>
                                       void handleKitchenOrderAction(
@@ -2468,7 +2499,7 @@ export function OwnerCommerceManager({
                                     }
                                     className="inline-flex min-h-[44px] items-center rounded-xl bg-orange-600 px-3.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60 cursor-pointer"
                                   >
-                                    Mark Ready
+                                    {isDineIn ? 'Mark Served' : 'Mark Ready'}
                                   </button>
                                 )}
                                 {order.kitchen_status === 'ready_for_pickup' && (
@@ -2479,6 +2510,7 @@ export function OwnerCommerceManager({
                                         inputMode="numeric"
                                         maxLength={4}
                                         placeholder="4-digit code"
+                                        data-testid={`kot-otp-input-${order.id}`}
                                         value={otpInputs[order.id] || ''}
                                         onChange={(e) =>
                                           setOtpInputs((prev) => ({
@@ -2493,6 +2525,7 @@ export function OwnerCommerceManager({
                                       />
                                       <button
                                         type="button"
+                                        data-testid={`kot-verify-${order.id}`}
                                         disabled={
                                           busyId === order.id ||
                                           (otpInputs[order.id] || '').length < 4
@@ -2510,9 +2543,10 @@ export function OwnerCommerceManager({
                                       </button>
                                     </div>
                                     {order.payment_rail !== 'platform_escrow' && (
-                                      <label className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[var(--ps-text-muted)] cursor-pointer">
+                                      <label className="inline-flex min-h-[44px] items-center gap-1.5 px-1 text-[10px] font-medium text-[var(--ps-text-muted)] cursor-pointer">
                                         <input
                                           type="checkbox"
+                                          data-testid={`kot-direct-collected-${order.id}`}
                                           checked={Boolean(
                                             directCollectedMap[order.id]
                                           )}
@@ -3381,6 +3415,7 @@ export function OwnerCommerceManager({
                               {order.order_status === 'confirmed' && (
                                 <button
                                   type="button"
+                                  data-testid={`shop-order-pack-${order.id}`}
                                   disabled={busyId === order.id}
                                   onClick={() =>
                                     void handleShopOrderAction(order.id, {
@@ -3396,6 +3431,7 @@ export function OwnerCommerceManager({
                               {order.order_status === 'packing' && (
                                 <button
                                   type="button"
+                                  data-testid={`shop-order-ready-${order.id}`}
                                   disabled={busyId === order.id}
                                   onClick={() =>
                                     void handleShopOrderAction(order.id, {
@@ -3416,6 +3452,7 @@ export function OwnerCommerceManager({
                                       inputMode="numeric"
                                       maxLength={4}
                                       placeholder="4-digit code"
+                                      data-testid={`shop-order-otp-input-${order.id}`}
                                       value={otpInputs[order.id] || ''}
                                       onChange={(e) =>
                                         setOtpInputs((prev) => ({
@@ -3430,6 +3467,7 @@ export function OwnerCommerceManager({
                                     />
                                     <button
                                       type="button"
+                                      data-testid={`shop-order-verify-${order.id}`}
                                       disabled={
                                         busyId === order.id ||
                                         (otpInputs[order.id] || '').length < 4
@@ -3446,9 +3484,10 @@ export function OwnerCommerceManager({
                                     </button>
                                   </div>
                                   {order.payment_rail !== 'platform_escrow' && (
-                                    <label className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[var(--ps-text-muted)] cursor-pointer">
+                                    <label className="inline-flex min-h-[44px] items-center gap-1.5 px-1 text-[10px] font-medium text-[var(--ps-text-muted)] cursor-pointer">
                                       <input
                                         type="checkbox"
+                                        data-testid={`shop-order-direct-collected-${order.id}`}
                                         checked={Boolean(
                                           directCollectedMap[order.id]
                                         )}
@@ -4377,10 +4416,11 @@ export function OwnerCommerceManager({
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-4 text-xs">
-                <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+              <div className="flex flex-wrap gap-2 text-xs">
+                <label className="inline-flex min-h-[44px] items-center gap-2 px-1 font-semibold cursor-pointer">
                   <input
                     type="checkbox"
+                    className="h-5 w-5 rounded"
                     checked={dishDraft.is_bestseller}
                     onChange={(e) =>
                       setDishDraft((p) => ({
@@ -4391,9 +4431,10 @@ export function OwnerCommerceManager({
                   />
                   <span>Bestseller</span>
                 </label>
-                <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                <label className="inline-flex min-h-[44px] items-center gap-2 px-1 font-semibold cursor-pointer">
                   <input
                     type="checkbox"
+                    className="h-5 w-5 rounded"
                     checked={dishDraft.is_spicy}
                     onChange={(e) =>
                       setDishDraft((p) => ({
@@ -4409,9 +4450,10 @@ export function OwnerCommerceManager({
                   />
                   <span>Spicy</span>
                 </label>
-                <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                <label className="inline-flex min-h-[44px] items-center gap-2 px-1 font-semibold cursor-pointer">
                   <input
                     type="checkbox"
+                    className="h-5 w-5 rounded"
                     checked={dishDraft.in_stock}
                     onChange={(e) =>
                       setDishDraft((p) => ({ ...p, in_stock: e.target.checked }))

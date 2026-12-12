@@ -370,6 +370,10 @@ export function formatWhatsAppPhoneDigits(phone: string | null | undefined): str
   return '';
 }
 
+function receiptOrigin(): string {
+  return typeof window !== 'undefined' ? window.location.origin : 'https://ddoodle.in';
+}
+
 export function buildPosReceiptText(sale: PosCompletedSalePayload): string {
   const dt = new Date(sale.created_at);
   const formattedTime = Number.isNaN(dt.getTime())
@@ -420,6 +424,8 @@ export function buildPosReceiptText(sale: PosCompletedSalePayload): string {
         ]
       : []),
     '------------------------',
+    `Follow & review us: ${receiptOrigin()}/q/l/${encodeURIComponent(sale.listing_id)}?t=review&rc=${encodeURIComponent(sale.receipt_code)}`,
+    `Receipt lookup: ${receiptOrigin()}/q/r/${encodeURIComponent(sale.listing_id)}?rc=${encodeURIComponent(sale.receipt_code)}`,
     'Thank you for visiting! — Powered by DD oodle',
   ];
 

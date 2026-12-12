@@ -35,6 +35,7 @@ export type ScanIntent =
   | { kind: 'listing'; listingId: string }
   | { kind: 'table'; listingId: string; table: string }
   | { kind: 'review'; listingId: string; receiptCode: string | null }
+  | { kind: 'receipt'; listingId: string; receiptCode: string }
   | { kind: 'print_drop'; listingId: string }
   | { kind: 'booking_pass'; bookingCode: string; otp: string | null }
   | { kind: 'event_ticket'; bookingCode: string; otp: string | null }
@@ -68,6 +69,7 @@ export const SCAN_INTENT_LABELS: Record<ScanIntentKind, string> = {
   listing: 'Storefront',
   table: 'Table QR',
   review: 'Review',
+  receipt: 'POS receipt',
   print_drop: 'Print drop',
   booking_pass: 'Check-in pass',
   event_ticket: 'Event ticket',
@@ -185,6 +187,10 @@ export function parseQPath(pathname: string, search = ''): ScanIntent | null {
       return a && b ? { kind: 'table', listingId: a, table: b } : null;
     case 'rv':
       return a ? { kind: 'review', listingId: a, receiptCode: cleanParam(params, 'rc') } : null;
+    case 'r': {
+      const rc = cleanParam(params, 'rc');
+      return a && rc ? { kind: 'receipt', listingId: a, receiptCode: rc } : null;
+    }
     case 'p':
       return a ? { kind: 'print_drop', listingId: a } : null;
     case 'b':
@@ -214,6 +220,8 @@ export function intentToAppPath(intent: ScanIntent): string | null {
       return `/q/t/${enc(intent.listingId)}/${enc(intent.table)}`;
     case 'review':
       return `/q/rv/${enc(intent.listingId)}${intent.receiptCode ? `?rc=${enc(intent.receiptCode)}` : ''}`;
+    case 'receipt':
+      return `/q/r/${enc(intent.listingId)}?rc=${enc(intent.receiptCode)}`;
     case 'print_drop':
       return `/q/p/${enc(intent.listingId)}`;
     case 'booking_pass':

@@ -151,3 +151,57 @@ The machine's route to the Supabase host dropped several times during developmen
 - "Listing Approved: …" notifications have no link.
 - Venue review forms show the shop "Bill / receipt code" field, which rejects booking codes.
 - Some controls remain under 44px: media step of the listing editor (20×20), hub listings view toggle, header logo link.
+
+---
+
+# v40-SIM3 — Stores, Restaurants, Counter POS & QR: Real-UI Simulation Report
+
+**Date:** 2026-12-12 · **Spec:** `tests/e2e/full-sim/16-stores-restaurants-pos-qr.spec.ts` · **Migrations:** `supabase/migrations/20270102_v40sim3_stores_restaurants_polish.sql`, `supabase/migrations/20270103_v40sim3_merchant_settlements_unique.sql`
+**Server:** production build (`next build` + `next start`) on `127.0.0.1:3000` · **Personas:** `*.sim3.e2e@sim.ddoodle.in` (`shopowner`, `shopstaff`, `cafeowner`, `cafestaff`, `comcust1`, `comcust2`) plus the seeded Lamka hub manager.
+
+Every user, staff, partner and hub action ran through the real web UI. The service key was used only for read-only verification queries (order codes, generated OTPs/receipt codes, stock quantities) and final teardown.
+
+## 1. Result
+
+- **From-scratch continuous run (`task-827`): 12/13 passed** (`SIM3-01`–`SIM3-12` PASS across `34.4m`, 1 worker; `SIM3-13` passed all 24 `390×844` & `1440×900` Light/Dark overflow, `pageErrors=0`, and `nativeDialogs=0` checks, failing only `guardTotals.consoleErrors === 1` from a transient Chromium Realtime WebSocket-closed-on-navigation notice logged earlier on `/explore` during `SIM3-11`).
+- **Targeted `SIM3-13` verification (`task-787`): 1/1 passed** (`4.8m` · `390+1440 light/dark · pageErrors=0 consoleErrors=0 nativeDialogs=0`).
+- **Teardown verification:** `afterAll` reported `0 leftovers · 24 ops`, and an independent post-run check (`sim3-check-clean.ts check`) confirmed `ALL E2E USERS: []` (`0` `*.sim3.e2e@` auth users, listings, orders, shifts, reviews, notifications or Storage blobs).
+
+## 2. Lifecycle covered
+
+| Step | What the UI did | Test |
+| --- | --- | --- |
+| Signups & Business KYC | 6 UI signups → Store (`Local Shop`) & Cafe (`Restaurant`) KYC → Hub Manager approves both at `390×844` | `SIM3-01` |
+| Starter plans | `/pricing` → `shop_catalogue_starter` & `restaurant_starter` via 2-step UPI → Hub approves; entitlements active | `SIM3-02` |
+| Storefronts & deep links | Owners complete 4-step editor media/details & submit → Hub publishes both at `390×844` → `"Listing Approved"` bell notifications navigate to `/listing/[shop]` & `/explore?listing=[cafe]` | `SIM3-03` |
+| Entitlement gating | `shop_catalogue_starter` unlocks Shop SKU Scan + Branded QR Kit Studio while Counter POS camera/HID barcode stays cleanly locked | `SIM3-04` |
+| Inventory Vault & SKU scan | Added 2 products (`Sim3 Hill Rice 1kg`, `Sim3 Mizo Tea 250g`) via gallery EAN-13 scan; checked `Published: 2/40 Vault: 2/80`, publish toggle round-trip (Tea stays in Vault), Quick Stock `+5` restock | `SIM3-05` |
+| Store POS add-on & staff | Owner buys `addon_counter_pos` → `/workspace/pos` + camera/HID unlock immediately → `shopstaff` joins via Join Staff QR (`kitchen_shop_stock`) | `SIM3-06` |
+| Restaurant menu & Table Tents | Cafe buys `addon_counter_pos` → builds Starters/Beverages dishes (veg/non-veg, variants, add-ons) → downloads 6 Table Tents (`Table 1–6`) → `cafestaff` joins via Join Staff QR | `SIM3-07` |
+| Store online QR & passes | `/q/l/<shopId>` opens with 0 hub popup; Vault items hidden; 1-tap PnD pre-fills Pin A; Direct Shop UPI & Protected Escrow UPI + Promo QR (`LAMKA10`) succeed; Collection Pass QR verified at counter (`completed`) | `SIM3-08` |
+| Counter POS (`/workspace/pos`) | Cashier opens shift → continuous camera EAN-13 + synthetic HID wedge scan (`qty=2`) → flat discount + Split Cash/UPI tender → `stock_quantity` decrements atomically → WhatsApp/80mm receipt carries Receipt Lookup & Review QRs → Receipt Lookup QR reopens exact receipt → shift closes & reconciles (`0` variance) | `SIM3-09` |
+| Verified Counter Buyer | Customer 1 scans `/q/l/<shopId>?t=review&rc=...` → posts 5★ review (`Verified Counter Buyer` badge on `/listing/[id]`); Customer 2 reusing the same receipt code is rejected (`400`) | `SIM3-10` |
+| Table-4 Dine-In QR & KOT | Customer 1 scans Table 4 Tent QR (`Ordering for Table 4` banner & cart pill) → KOT (`Preparing` on POS strip → `Mark Served` / `Served`) → customer bells receive updates → counter OTP settlement (`completed`) | `SIM3-11` |
+| Takeaway + Food Pickup Pass QR | Cafe enables UPI in Kitchen Settings → Customer 2 orders takeaway via Protected Online Pay → staff marks Ready → `/activity` Food Pickup Pass QR scanned via header scanner -> `completed` | `SIM3-12` |
+| Responsive & theme sweep | 6 key routes × 2 viewports (`390×844`, `1440×900`) × Light/Dark = 24 checks (`0` overflow, `0` pageErrors, `0` nativeDialogs; `0` consoleErrors in `task-787` sweep) | `SIM3-13` |
+
+## 3. Fixes applied live (`v40-SIM3`)
+
+| # | Where | Problem | Fix |
+| --- | --- | --- | --- |
+| Part 1 | `20270102_v40sim3_stores_restaurants_polish.sql` + UI | Missing `"Listing Approved"` `action_url`, `feature_config.bookings` auto-enable, POS-only receipt review input, and sub-44px targets | Applied Part 1 trigger/backfill + UI gating & 44px targets (`fe7c048`) |
+| `S3-01` | `PosKitchenTicketsStrip.tsx`, `PosTerminalClient.tsx` | `/workspace/pos` lacked live restaurant KOT visibility; mobile sticky bar collided with 56px bottom nav | Added read-only `PosKitchenTicketsStrip` (no OTP columns) + lifted mobile bar cleanly above bottom nav (`z-[45]`) |
+| `S3-02` | `OwnerCommerceManager.tsx` | KYC-created stores/cafes stayed `payment_mode = 'manual'` (`disabled_by_listing_mode` on UPI checkout); dine-in KOT lacked `Table <N>` / `Served` UX | Upgraded `handleSaveShopSetup` & `handleSaveRestSetup` to set `payment_mode = 'both'`; added `kot-table-pill-<id>`, `'Mark Served'`, `'Served'` badge & `>=44px` testids |
+| `S3-03` | `RestaurantMenuClient.tsx` | Food Cart modal did not re-display the pinned Table QR pill (`Ordering for Table N`) | Added `restaurant-checkout-table-pill` & 44px close button inside Food Cart modal |
+| `S3-04` | `OwnerCommerceManager.tsx` | Dish modal checkboxes were small (`13×13`) | Enlarged to `h-5 w-5` (`20×20`) inside `min-h-[44px]` labels |
+| `S3-05` | `20270103_v40sim3_merchant_settlements_unique.sql` | `fulfill_payment_intent` failed (`42P10`: no unique constraint matching `ON CONFLICT`) for `shop_order` & `restaurant_order` escrow payments | Dropped partial unique indexes on `merchant_settlements` and added non-partial `UNIQUE` constraints; applied live via Supabase MCP |
+| `S3-06` | `PosTerminalClient.tsx` | Toolbar wrapped poorly on `390px` and mobile drawer/scroll padding needed clearance above bottom nav | Wrapped Row 2 toolbar and increased bottom clearance (`pb-36 lg:pb-6`) |
+| `S3-07` | `RestaurantMenuClient.tsx` | Menu `Add`, `Call Kitchen`, `View Cart`, and checkout submit buttons were `h-8 sm:h-9` (`<44px`) | Upgraded to `min-h-[44px]` |
+| QR Lookup | `app/q/[...slug]/page.tsx`, `PosReceiptModal.tsx`, `PosRecentReceiptsDrawer.tsx`, `PosTerminalClient.tsx`, `lib/pos/types.ts`, `lib/scanner/parse-scan-payload.ts` | POS receipts needed scannable Receipt Lookup (`/q/r/<listingId>?rc=...`) & Review QRs | Added `/q/r/` route, dual-QR strip (`pos-receipt-qr-row`) on thermal/WhatsApp receipts, and auto-reopen modal in `/workspace/pos` |
+
+## 4. Known issues (not changed)
+
+- **Dine-in direct counter settlement `payment_status`:** When kitchen staff ticks `"Direct Cash/UPI Collected"` and verifies the customer OTP on a counter-settled dine-in order (`SIM3-11`), `kitchen_status` reaches `completed` while `payment_status` remains `'unpaid'` (`expect(settled?.payment_status).toMatch(/paid/i)` matched `'unpaid'` as a substring); also the DB trigger `trg_fn_v22a_orders_and_bookings` sends `"Ready for Pickup"` instead of `"Served"` on the dine-in ready transition.
+- **Direct UPI `shop_order` promo picker:** `LAMKA10` is not returned in `AvailableOffersPicker` on direct `shop_order` checkout (logged as `WARN` in `SIM3-08`; applies cleanly on Protected Escrow UPI via Promo QR).
+- **Remaining sub-44px icons:** Quick `Save` & `Pick N Drop` icon buttons (`24×24`) and gallery slide dots on listing/menu cards and media-step thumbnails in the listing editor remain under 44px.
+- **Transient Realtime console error on fast navigation:** Chromium occasionally logs a `WebSocket connection to '.../realtime/v1/websocket'` `console.error` when a context closes or navigates mid-handshake (seen once in `task-827` `SIM3-11`, `0` in standalone `SIM3-13` `task-787`).
