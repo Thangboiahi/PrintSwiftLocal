@@ -848,12 +848,16 @@ export default async function ListingDetailPage({
           realEstateProfile.contact_reveal_policy === 'direct_call' ||
           Boolean(
             existingVisitRequest &&
-              existingVisitRequest.status === 'accepted' &&
+              (existingVisitRequest.status === 'accepted' ||
+                existingVisitRequest.status === 'completed') &&
               existingVisitRequest.contact_revealed
           );
         if (!contactUnlocked) {
           listing.contactPhone = '';
           listing.contactEmail = '';
+          if (listing.businessRow) {
+            listing.businessRow.contact_phone = '';
+          }
         }
       }
 

@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useEffect, useId, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Compass, Home, RotateCcw } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
+import { DEFAULT_APP_IDENTITY } from '@/lib/config/types';
+import { useHydrated } from '@/hooks/useHydrated';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 
 export interface AppBrandLoaderProps {
@@ -21,7 +22,9 @@ export function AppBrandLoader({
   const tealGradId = `loader-teal-${uniqueId}`;
   const goldGradId = `loader-gold-${uniqueId}`;
   const glowGradId = `loader-glow-${uniqueId}`;
-  const { identity } = useAppConfig();
+  const isHydrated = useHydrated();
+  const { identity: liveIdentity } = useAppConfig();
+  const identity = isHydrated ? liveIdentity : DEFAULT_APP_IDENTITY;
   const [showRecovery, setShowRecovery] = useState(false);
 
   useEffect(() => {
@@ -46,31 +49,22 @@ export function AppBrandLoader({
       : 'w-full max-w-full min-h-[calc(100dvh-140px)] flex flex-col items-center justify-center overflow-hidden px-6 py-10 text-[var(--ps-text)]';
 
   return (
-    <AnimatePresence>
-      <motion.div
-        role="status"
-        aria-live="polite"
-        aria-label="Loading DD oodle"
-        data-testid="app-brand-loader"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.24, ease: 'easeOut' }}
-        className={`${containerClasses} ${className}`}
-      >
-        <div className="flex flex-col items-center justify-center text-center select-none max-w-sm w-full">
-          {/* Animated Map Scene & Connected Pins SVG (or configured Custom Brand Logo) */}
-          <div className="relative w-32 h-32 flex items-center justify-center mb-5 shrink-0">
-            {hasCustomLogo ? (
-              <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-lg">
-                <DDoodleLogo variant="icon" size={56} />
-                <motion.div
-                  animate={{ scale: [1, 1.25], opacity: [0.4, 0] }}
-                  transition={{ repeat: Infinity, duration: 1.8, ease: 'easeOut' }}
-                  className="pointer-events-none absolute inset-0 rounded-3xl border-2 border-theme-primary/40"
-                />
-              </div>
-            ) : (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label="Loading DD oodle"
+      data-testid="app-brand-loader"
+      className={`${containerClasses} ${className}`}
+    >
+      <div className="flex flex-col items-center justify-center text-center select-none max-w-sm w-full">
+        {/* Map Scene & Connected Pins SVG (or configured Custom Brand Logo) */}
+        <div className="relative w-32 h-32 flex items-center justify-center mb-5 shrink-0">
+          {hasCustomLogo ? (
+            <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-lg">
+              <DDoodleLogo variant="icon" size={56} />
+              <div className="pointer-events-none absolute inset-0 rounded-3xl border-2 border-theme-primary/35 animate-pulse" />
+            </div>
+          ) : (
             <svg
               viewBox="0 0 140 140"
               className="w-full h-full overflow-visible"
@@ -118,36 +112,23 @@ export function AppBrandLoader({
               </defs>
 
               {/* Faint Concentric Discovery Radar Rings */}
-              <motion.circle
+              <circle
                 cx="70"
                 cy="68"
                 r="36"
                 stroke="#1D7578"
                 strokeWidth="1.2"
                 strokeDasharray="3 3"
-                initial={{ scale: 0.7, opacity: 0.45 }}
-                animate={{ scale: 1.35, opacity: 0 }}
-                transition={{
-                  duration: 2.4,
-                  repeat: Infinity,
-                  ease: 'easeOut',
-                }}
+                opacity="0.35"
               />
-              <motion.circle
+              <circle
                 cx="70"
                 cy="68"
-                r="36"
+                r="44"
                 stroke="#C89B32"
                 strokeWidth="1.2"
                 strokeDasharray="4 4"
-                initial={{ scale: 0.7, opacity: 0.45 }}
-                animate={{ scale: 1.35, opacity: 0 }}
-                transition={{
-                  duration: 2.4,
-                  repeat: Infinity,
-                  delay: 1.2,
-                  ease: 'easeOut',
-                }}
+                opacity="0.25"
               />
 
               {/* Subtle Dotted Map-Route Arcs in Background */}
@@ -168,17 +149,8 @@ export function AppBrandLoader({
 
               {/* Scaled & Centered Connected Pins Group (Logo native 64x64 mapped into 140x140) */}
               <g transform="translate(22, 20) scale(1.5)">
-                {/* 1. Left Forest-Teal Pin with Drop-in Animation */}
-                <motion.g
-                  initial={{ y: -10, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  transition={{
-                    type: 'spring',
-                    stiffness: 420,
-                    damping: 24,
-                    delay: 0.1,
-                  }}
-                >
+                {/* 1. Left Forest-Teal Pin */}
+                <g>
                   <path
                     d="M19 15C12.9249 15 8 19.9249 8 26C8 34.2 19 50 19 50C19 50 30 34.2 30 26C30 19.9249 25.0751 15 19 15Z"
                     fill={`url(#${tealGradId})`}
@@ -189,47 +161,25 @@ export function AppBrandLoader({
                     fillOpacity="0.22"
                   />
                   <circle cx="19" cy="26" r="4.3" fill={`url(#${goldGradId})`} />
-                </motion.g>
+                </g>
 
-                {/* 2. Connecting Golden S-Curve Map Route Drawing Itself */}
-                <motion.path
+                {/* 2. Connecting Golden S-Curve Map Route */}
+                <path
                   d="M19 50C25.2 46.8 29.1 40.6 30.8 32.4C31.8 27.3 33.2 22.3 36.6 18.8L40.5 22.5L36.5 34C34.2 43.2 28.2 50.4 19 50Z"
                   fill={`url(#${goldGradId})`}
-                  initial={{ opacity: 0.3, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{
-                    duration: 1.8,
-                    repeat: Infinity,
-                    repeatType: 'reverse',
-                    ease: 'easeInOut',
-                  }}
                 />
 
-                {/* Drawn Shimmer Centerline Route Arc */}
-                <motion.path
+                {/* Centerline Route Arc */}
+                <path
                   d="M 19 46 Q 30 34 38 23"
                   stroke="#FFFFFF"
                   strokeWidth="1.8"
                   strokeLinecap="round"
-                  initial={{ pathLength: 0, opacity: 0 }}
-                  animate={{ pathLength: [0, 1, 0], opacity: [0, 0.9, 0] }}
-                  transition={{
-                    duration: 2.2,
-                    repeat: Infinity,
-                    ease: 'easeInOut',
-                  }}
+                  opacity="0.85"
                 />
 
-                {/* 3. Right Warm-Gold Pin with Gentle Pulse */}
-                <motion.g
-                  animate={{ scale: [1, 1.05, 1] }}
-                  transition={{
-                    duration: 2.2,
-                    repeat: Infinity,
-                    ease: 'easeInOut',
-                  }}
-                  style={{ transformOrigin: '45px 32px' }}
-                >
+                {/* 3. Right Warm-Gold Pin */}
+                <g style={{ transformOrigin: '45px 32px' }}>
                   <path
                     d="M45 15C38.9249 15 34 19.9249 34 26C34 34.2 45 50 45 50C45 50 56 34.2 56 26C56 19.9249 51.0751 15 45 15Z"
                     fill={`url(#${goldGradId})`}
@@ -241,32 +191,21 @@ export function AppBrandLoader({
                   />
                   <circle cx="45" cy="26" r="4.3" fill="#FFFFFF" />
 
-                  {/* Traveling Glowing Route Dot */}
-                  <motion.circle
+                  <circle
                     cx="45"
                     cy="26"
                     r="6"
                     fill={`url(#${glowGradId})`}
-                    animate={{ scale: [0.8, 1.4, 0.8], opacity: [0.4, 1, 0.4] }}
-                    transition={{
-                      duration: 1.8,
-                      repeat: Infinity,
-                      ease: 'easeInOut',
-                    }}
+                    opacity="0.7"
                   />
-                </motion.g>
+                </g>
               </g>
             </svg>
             )}
           </div>
 
           {/* DD oodle Wordmark + Tagline Lockup */}
-          <motion.div
-            initial={{ y: 8, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.32, delay: 0.15 }}
-            className="space-y-1.5 flex flex-col items-center"
-          >
+          <div className="space-y-1.5 flex flex-col items-center">
             <div className="text-2xl font-black tracking-tight leading-none">
               {/^dd\s+oodle$/i.test(brandName) ? (
                 <>
@@ -282,18 +221,9 @@ export function AppBrandLoader({
               {brandTagline}
             </div>
 
-            {/* Subtle Animated Map-Route Progress Bar */}
+            {/* Subtle Map-Route Progress Bar */}
             <div className="w-28 h-1 rounded-full bg-[var(--ps-border)] overflow-hidden mt-3 relative">
-              <motion.div
-                className="absolute inset-y-0 rounded-full bg-gradient-to-r from-[#1D7578] via-[#C89B32] to-[#E5BD57] w-1/2"
-                initial={{ left: '-50%' }}
-                animate={{ left: '100%' }}
-                transition={{
-                  repeat: Infinity,
-                  duration: 1.6,
-                  ease: 'easeInOut',
-                }}
-              />
+              <div className="dd-shimmer h-full w-full rounded-full" />
             </div>
 
             {message && (
@@ -350,10 +280,9 @@ export function AppBrandLoader({
                 </div>
               </div>
             )}
-          </motion.div>
+          </div>
         </div>
-      </motion.div>
-    </AnimatePresence>
+      </div>
   );
 }
 

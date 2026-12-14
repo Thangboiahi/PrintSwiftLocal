@@ -183,7 +183,34 @@ export async function isRealEstateOperatorForUser(
     .eq('status', 'active')
     .maybeSingle();
 
-  return Boolean(delegation?.id);
+  if (delegation?.id) return true;
+
+  if (!listing.owner_id) return false;
+  const { data: siblingListings } = await supabaseAdmin
+    .from('listings')
+    .select('id')
+    .eq('owner_id', listing.owner_id);
+  const siblingIds = (siblingListings ?? []).map((r) => r.id).filter(Boolean);
+  if (siblingIds.length === 0) return false;
+
+  const { data: siblingDelegations } = await supabaseAdmin
+    .from('staff_delegations')
+    .select('id, vertical_scopes')
+    .in('listing_id', siblingIds)
+    .eq('staff_id', userId)
+    .eq('status', 'active');
+
+  return (siblingDelegations ?? []).some((row) => {
+    const scopes = row.vertical_scopes;
+    if (Array.isArray(scopes)) {
+      return scopes.includes('property_visits') || scopes.includes('visit_desk');
+    }
+    if (scopes && typeof scopes === 'object') {
+      const obj = scopes as Record<string, unknown>;
+      return Boolean(obj.property_visits || obj.visit_desk);
+    }
+    return false;
+  });
 }
 
 /**

@@ -16,7 +16,10 @@ import {
   CardLocalityWithDistance,
   useCardDistanceLabel,
 } from '@/components/verticals/CardDistanceContext';
-import { formatIndianPropertyPrice, formatSangamArea } from '@/lib/real-estate/helpers';
+import {
+  formatIndianPropertyPrice,
+  formatPropertyAreaForUnit,
+} from '@/lib/real-estate/helpers';
 import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import {
   formatArea,
@@ -195,7 +198,7 @@ export function ListingCard({
       (re?.builtUpAreaSqm ? Math.round(re.builtUpAreaSqm * 10.7639) : 0);
     const sangamText =
       areaSqft > 0
-        ? formatSangamArea(areaSqft)
+        ? formatPropertyAreaForUnit(areaSqft, areaUnit)
         : showPlot && re?.plotAreaSqm
           ? formatArea(re.plotAreaSqm, areaUnit)
           : null;

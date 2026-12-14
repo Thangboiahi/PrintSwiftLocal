@@ -200,7 +200,7 @@ export function ShopMapCard({
             onClick={handleStartPnd}
             aria-label={`Pick N Drop from ${cleanTitle}`}
             data-testid={`shop-pnd-pill-${item.id}`}
-            className="inline-flex h-8 sm:h-9 shrink-0 items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Truck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Pick N Drop</span>
@@ -210,7 +210,7 @@ export function ShopMapCard({
         <ListingPrimaryActionButton
           listing={item}
           testId={`shop-quick-cta-${item.id}`}
-          className="inline-flex h-8 sm:h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0369a1] px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#075985] whitespace-nowrap"
+          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0369a1] px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#075985] whitespace-nowrap"
         />
       </div>
     </div>

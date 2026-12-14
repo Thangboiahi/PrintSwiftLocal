@@ -32,7 +32,7 @@ export type ScanFormat =
   | 'unknown';
 
 export type ScanIntent =
-  | { kind: 'listing'; listingId: string }
+  | { kind: 'listing'; listingId: string; tab?: 'tour' | 'layout' | null }
   | { kind: 'table'; listingId: string; table: string }
   | { kind: 'review'; listingId: string; receiptCode: string | null }
   | { kind: 'receipt'; listingId: string; receiptCode: string }
@@ -161,11 +161,13 @@ export function parseQPath(pathname: string, search = ''): ScanIntent | null {
     if (!listingId) return null;
     const table = cleanParam(params, 'table');
     if (table) return { kind: 'table', listingId, table };
-    if ((params.get('t') || '').toLowerCase() === 'review' || params.get('rc')) {
+    const rawT = (params.get('t') || '').toLowerCase();
+    if (rawT === 'review' || params.get('rc')) {
       return { kind: 'review', listingId, receiptCode: cleanParam(params, 'rc') };
     }
     if (parts[2] === 'print') return { kind: 'print_drop', listingId };
-    return { kind: 'listing', listingId };
+    const tab = rawT === 'tour' || rawT === 'layout' ? rawT : null;
+    return tab ? { kind: 'listing', listingId, tab } : { kind: 'listing', listingId };
   }
 
   if (parts[0] !== 'q' || !parts[1]) return null;
@@ -176,12 +178,14 @@ export function parseQPath(pathname: string, search = ''): ScanIntent | null {
   switch (route) {
     case 'l': {
       if (!a) return null;
-      if ((params.get('t') || '').toLowerCase() === 'review' || params.get('rc')) {
+      const rawT = (params.get('t') || '').toLowerCase();
+      if (rawT === 'review' || params.get('rc')) {
         return { kind: 'review', listingId: a, receiptCode: cleanParam(params, 'rc') };
       }
       const table = cleanParam(params, 'table');
       if (table) return { kind: 'table', listingId: a, table };
-      return { kind: 'listing', listingId: a };
+      const tab = rawT === 'tour' || rawT === 'layout' ? rawT : null;
+      return tab ? { kind: 'listing', listingId: a, tab } : { kind: 'listing', listingId: a };
     }
     case 't':
       return a && b ? { kind: 'table', listingId: a, table: b } : null;
@@ -215,7 +219,7 @@ export function intentToAppPath(intent: ScanIntent): string | null {
   const enc = encodeURIComponent;
   switch (intent.kind) {
     case 'listing':
-      return `/q/l/${enc(intent.listingId)}`;
+      return `/q/l/${enc(intent.listingId)}${intent.tab ? `?t=${enc(intent.tab)}` : ''}`;
     case 'table':
       return `/q/t/${enc(intent.listingId)}/${enc(intent.table)}`;
     case 'review':

@@ -185,6 +185,7 @@ const OWNER_COLUMNS: [string, string][] = [
   ['activity_logs', 'user_id'],
   ['app_analytics_events', 'user_id'],
   ['media_assets', 'uploaded_by'],
+  ['property_layouts', 'owner_id'],
   ['listings', 'owner_id'],
   ['categories', 'suggested_by'],
 ];
@@ -304,16 +305,20 @@ export async function teardownE2e(log: (l: string) => void, extraListingIds: str
     const { error } = await sb.from(t).update({ [c]: null }).in(c, ids);
     if (error && !/does not exist|schema cache|null value/i.test(error.message)) log(`${t}.${c} null-out: ${error.message}`);
   }
-  // Owner walk-in blocks have no customer_id, and resource_bookings RESTRICTs listing deletes.
+  // Owner walk-in blocks & site visit requests may reference owned listings.
   if (ids.length) {
     const { data: owned } = await sb.from('listings').select('id').in('owner_id', ids);
     const ownedIds = (owned || []).map((l) => l.id as string);
     if (ownedIds.length) {
       const { error } = await sb.from('resource_bookings').delete().in('listing_id', ownedIds).is('customer_id', null);
       if (error) log('walk-in blocks: FAILED ' + error.message);
+      const { error: vrErr } = await sb.from('property_visit_requests').delete().in('listing_id', ownedIds);
+      if (vrErr && !/does not exist|schema cache/i.test(vrErr.message)) log('visit requests by listing: FAILED ' + vrErr.message);
     }
   }
   if (extraListingIds.length) {
+    const { error: evrErr } = await sb.from('property_visit_requests').delete().in('listing_id', extraListingIds);
+    if (evrErr && !/does not exist|schema cache/i.test(evrErr.message)) log('visit requests by extra listing: FAILED ' + evrErr.message);
     const { error } = await sb.from('listings').delete().in('id', extraListingIds);
     log(`tracked listings: ${error ? `FAILED ${error.message}` : 'deleted'}`);
   }
@@ -354,6 +359,8 @@ export async function verifyTeardown(formerIds: string[]) {
       const { count: n, error } = await sb.from(t).select('*', { count: 'exact', head: true }).in(c, formerIds);
       if (!error && n) leftovers.push(`${t}.${c}: ${n}`);
     }
+    const { count: vrOwnerN } = await sb.from('property_visit_requests').select('*', { count: 'exact', head: true }).in('owner_id', formerIds);
+    if (vrOwnerN) leftovers.push(`property_visit_requests.owner_id: ${vrOwnerN}`);
     const { count: n } = await sb.from('profiles').select('*', { count: 'exact', head: true }).in('id', formerIds);
     if (n) leftovers.push(`profiles: ${n}`);
     const objs = await e2eStorageObjects(formerIds);

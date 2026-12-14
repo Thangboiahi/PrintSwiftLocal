@@ -22,6 +22,7 @@ import type {
 } from '@/lib/config/types';
 import { matchTargetScope } from '@/lib/targeting/matchTargetScope';
 import { useActiveTargetContext } from '@/lib/targeting/useActiveTargetContext';
+import { useHydrated } from '@/hooks/useHydrated';
 
 const DISMISSED_STORAGE_KEY = 'printswift_dismissed_announcements_v1';
 const DISMISSED_EVENT = 'printswift:announcement-dismissed';
@@ -137,6 +138,7 @@ const TYPE_STYLES: Record<
 
 export function GlobalAnnouncementBar() {
   const pathname = usePathname() || '';
+  const isHydrated = useHydrated();
   const isWorkspaceChromeRoute =
     pathname === '/admin' ||
     pathname.startsWith('/admin/') ||
@@ -256,7 +258,13 @@ export function GlobalAnnouncementBar() {
     return () => observer.disconnect();
   }, [currentMessage, current?.id]);
 
-  if (isWorkspaceChromeRoute || visibleCount === 0 || !current || !currentMessage) {
+  if (
+    !isHydrated ||
+    isWorkspaceChromeRoute ||
+    visibleCount === 0 ||
+    !current ||
+    !currentMessage
+  ) {
     return null;
   }
 

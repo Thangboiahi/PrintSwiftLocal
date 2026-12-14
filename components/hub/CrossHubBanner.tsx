@@ -3,6 +3,7 @@
 import React from 'react';
 import { ArrowRightLeft, Loader2, MapPin } from 'lucide-react';
 import { useHub } from '@/components/providers/AppConfigProvider';
+import { useHydrated } from '@/hooks/useHydrated';
 
 export interface CrossHubBannerProps {
   itemHubId?: string | null;
@@ -16,9 +17,10 @@ export function CrossHubBanner({
   className = '',
 }: CrossHubBannerProps) {
   const { hubs, activeHub, isSwitchingHub, switchHub } = useHub();
+  const isHydrated = useHydrated();
 
   const cleanItemHubId = (itemHubId || '').trim();
-  if (!cleanItemHubId || !activeHub?.id || cleanItemHubId === activeHub.id) {
+  if (!isHydrated || !cleanItemHubId || !activeHub?.id || cleanItemHubId === activeHub.id) {
     return null;
   }
 

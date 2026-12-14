@@ -222,6 +222,8 @@ export function StaffDelegationManager({
     authUser?.id,
     validListingId
   );
+  const { entitlements: accountEntitlements, loading: accountEntLoading } =
+    useEffectiveEntitlements(authUser?.id, null);
 
   const [delegations, setDelegations] = useState<StaffDelegationRecord[]>([]);
   const [seatQuota, setSeatQuota] = useState<{
@@ -378,33 +380,60 @@ export function StaffDelegationManager({
   // vehicles root (staff can be invited before the first vehicle is added).
   const vehicleScopeListingId = inviteTargetListingId || listingId || null;
   const [hasLinkedVehicles, setHasLinkedVehicles] = useState(false);
+  const [hasRealEstateListingCount, setHasRealEstateListingCount] = useState(false);
+  const [scopeChecksPending, setScopeChecksPending] = useState<boolean>(false);
   useEffect(() => {
-    if (!vehicleScopeListingId || !isSupabaseConfigured()) return;
+    if (!vehicleScopeListingId || !isSupabaseConfigured()) {
+      setScopeChecksPending(false);
+      return;
+    }
     let cancelled = false;
+    setScopeChecksPending(true);
     void (async () => {
       try {
-        const { count } = await supabase
-          .from('vehicle_listings')
-          .select('id', { count: 'exact', head: true })
-          .eq('linked_listing_id', vehicleScopeListingId);
-        let fleet = (count ?? 0) > 0;
-        if (!fleet && currentAuthUserId) {
-          const { data } = await supabase.rpc('get_effective_entitlements', {
-            p_user_id: currentAuthUserId,
-            p_listing_id: null,
-          });
-          const roots = (data as { allowed_root_keys?: unknown } | null)?.allowed_root_keys;
-          fleet = Array.isArray(roots) && roots.includes('vehicles');
+        const [vehRes, reRes] = await Promise.all([
+          supabase
+            .from('vehicle_listings')
+            .select('id', { count: 'exact', head: true })
+            .eq('linked_listing_id', vehicleScopeListingId),
+          currentAuthUserId
+            ? supabase
+                .from('listings')
+                .select('id', { count: 'exact', head: true })
+                .eq('owner_id', currentAuthUserId)
+                .eq('listing_vertical', 'real_estate')
+            : Promise.resolve({ count: 0 }),
+        ]);
+        if (!cancelled) {
+          setHasLinkedVehicles((vehRes.count ?? 0) > 0);
+          setHasRealEstateListingCount((reRes.count ?? 0) > 0);
         }
-        if (!cancelled) setHasLinkedVehicles(fleet);
       } catch {
-        /* chip stays hidden */
+        /* chip falls back to accountEntitlements */
+      } finally {
+        if (!cancelled) {
+          setScopeChecksPending(false);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
   }, [vehicleScopeListingId, currentAuthUserId]);
+
+  const accountEntRec = (accountEntitlements ?? {}) as unknown as Record<string, unknown>;
+  const accountRoots = Array.isArray(accountEntRec.allowed_root_keys)
+    ? (accountEntRec.allowed_root_keys as unknown[])
+    : [];
+  const hasAnyVehicleAccess = hasLinkedVehicles || accountRoots.includes('vehicles');
+  const hasRealEstateAccess =
+    hasRealEstateListingCount ||
+    accountRoots.includes('real_estate') ||
+    Number(accountEntRec.max_real_estate_listings ?? 0) > 0 ||
+    hasFeature(accountEntitlements, 'real_estate_polygon_overlay') ||
+    Boolean((accountEntitlements?.features as Record<string, unknown> | undefined)?.real_estate_polygon) ||
+    hasFeature(accountEntitlements, 'real_estate_site_visit_queue');
+  const qrScopesLoading = Boolean(currentAuthUserId && (accountEntLoading || scopeChecksPending));
 
   const relevantCorePermissions = useMemo(
     () =>
@@ -422,12 +451,18 @@ export function StaffDelegationManager({
       hasFeature(entitlements, 'restaurant_table_booking') ||
       hasFeature(entitlements, 'shop_basket_checkout') ||
       hasFeature(entitlements, 'restaurant_menu_ordering') ||
-      hasFeature(entitlements, 'real_estate_site_visit_queue');
+      hasFeature(entitlements, 'real_estate_site_visit_queue') ||
+      hasRealEstateAccess;
 
     return VERTICAL_SCOPE_OPTIONS.filter((scope) => {
-      const vehicleCheckin = scope.key === 'booking_checkin' && hasLinkedVehicles;
-      if (!scope.verticals.includes(activeVertical) && !vehicleCheckin) return false;
-      if (vehicleCheckin) return true;
+      const vehicleCheckin = scope.key === 'booking_checkin' && hasAnyVehicleAccess;
+      const realEstateVisits =
+        scope.key === 'property_visits' &&
+        (hasRealEstateAccess || activeVertical === 'real_estate');
+      if (!scope.verticals.includes(activeVertical) && !vehicleCheckin && !realEstateVisits) {
+        return false;
+      }
+      if (vehicleCheckin || realEstateVisits) return true;
       if (!anyProEnabled) return true;
       switch (scope.key) {
         case 'print_queue':
@@ -444,14 +479,19 @@ export function StaffDelegationManager({
             hasFeature(entitlements, 'restaurant_menu_ordering')
           );
         case 'property_visits':
-          return hasFeature(entitlements, 'real_estate_site_visit_queue');
+          return hasFeature(entitlements, 'real_estate_site_visit_queue') || hasRealEstateAccess;
         case 'event_gate_scanner':
           return hasFeature(entitlements, 'qr_checkin_gate');
         default:
           return true;
       }
     });
-  }, [activeVertical, entitlements, hasLinkedVehicles]);
+  }, [activeVertical, entitlements, hasAnyVehicleAccess, hasRealEstateAccess]);
+
+  const qrScopeOptions = useMemo(
+    () => relevantVerticalScopes.map((o) => ({ key: o.key, label: o.label })),
+    [relevantVerticalScopes]
+  );
 
   const displayTeam: StaffDelegationRecord[] = useMemo(() => {
     if (!isDraftStagingMode) return delegations;
@@ -1598,7 +1638,8 @@ export function StaffDelegationManager({
           }}
           listingId={validListingId}
           listingTitle={listingTitle ?? undefined}
-          scopeOptions={relevantVerticalScopes.map((o) => ({ key: o.key, label: o.label }))}
+          scopeOptions={qrScopeOptions}
+          scopesLoading={qrScopesLoading}
         />
       )}
 

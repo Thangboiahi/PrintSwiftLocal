@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { triggerUnmountOverlaysToMap } from '@/components/navigation/Breadcrumbs';
 import { WorkspaceHelpButton } from '@/components/guides/WorkspaceHelpDrawer';
+import { useHydrated } from '@/hooks/useHydrated';
 import type { CanonicalWorkspaceHat } from '@/lib/auth/workspace-guard';
 import { useAuth } from '@/lib/auth';
 import { useLiveNavBadges } from '@/lib/hooks/useLiveNavBadges';
@@ -101,7 +102,9 @@ export function WorkspaceRouteHeaderBar({
   hatCounts = {},
   focusListingId,
 }: WorkspaceRouteHeaderBarProps) {
+  const isMounted = useHydrated();
   const { user } = useAuth();
+  const hydratedUserId = isMounted ? (user?.id ?? null) : null;
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
@@ -116,18 +119,19 @@ export function WorkspaceRouteHeaderBar({
     authorizedHats.includes('master_control');
   const isSuperAdmin = authorizedHats.includes('master_control');
   const ownerCaps = useOwnerCapabilities(
-    canAccessPos && !focusListingId ? user?.id : null,
-    canAccessPos ? focusListingId : null,
+    canAccessPos && !focusListingId ? hydratedUserId : null,
+    canAccessPos && isMounted ? focusListingId : null,
     isSuperAdmin
   );
-  const posLocked = canAccessPos && !ownerCaps.isLoading && !ownerCaps.canUsePos;
+  const posLocked =
+    isMounted && canAccessPos && !ownerCaps.isLoading && !ownerCaps.canUsePos;
   const isOnPosRoute = Boolean(pathname && pathname.startsWith('/workspace/pos'));
   const posHref = focusListingId
     ? `/workspace/pos?listing=${encodeURIComponent(focusListingId)}`
     : '/workspace/pos';
 
   const liveBadges = useLiveNavBadges({
-    userId: user?.id,
+    userId: hydratedUserId,
     hasOwnerHat: orderedHats.includes('owner'),
     hasStaffHat: orderedHats.includes('staff'),
     hasAdvertiserHat: orderedHats.includes('advertiser'),
@@ -148,7 +152,7 @@ export function WorkspaceRouteHeaderBar({
   };
 
   const getCountForHat = (hatKey: CanonicalWorkspaceHat): number => {
-    const liveVal = liveHatCounts[hatKey];
+    const liveVal = isMounted ? liveHatCounts[hatKey] : undefined;
     const propVal = hatCounts[hatKey];
     if (typeof liveVal === 'number' && liveVal > 0) return liveVal;
     if (typeof propVal === 'number' && propVal > 0) return propVal;

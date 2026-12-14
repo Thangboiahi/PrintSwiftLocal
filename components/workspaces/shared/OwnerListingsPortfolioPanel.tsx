@@ -1954,9 +1954,8 @@ export function OwnerListingsPortfolioPanel({
                           <Megaphone className="h-3.5 w-3.5" />
                           <span>Post to Bulletin</span>
                         </button>
-                        {!isProperty &&
-                          (listing.status === 'published' ||
-                            (listing.status as string) === 'approved') && (
+                        {(listing.status === 'published' ||
+                          (listing.status as string) === 'approved') && (
                             <button
                               type="button"
                               onClick={() => setQrPosterTarget(listing)}
@@ -2089,9 +2088,8 @@ export function OwnerListingsPortfolioPanel({
               <span>Share to Bulletin</span>
             </button>
 
-            {!openActionMenu.isProperty &&
-              (openActionMenu.listing.status === 'published' ||
-                (openActionMenu.listing.status as string) === 'approved') && (
+            {(openActionMenu.listing.status === 'published' ||
+              (openActionMenu.listing.status as string) === 'approved') && (
                 <button
                   type="button"
                   role="menuitem"
@@ -2204,7 +2202,7 @@ export function OwnerListingsPortfolioPanel({
                     setOpenActionMenu(null);
                     void handleConfirmArchive(target);
                   }}
-                  className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
+                  className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
                 >
                   <Archive className="h-3.5 w-3.5 shrink-0" />
                   <span>Archive Listing</span>
@@ -2219,7 +2217,7 @@ export function OwnerListingsPortfolioPanel({
                     setOpenActionMenu(null);
                     void handleConfirmDelete(target);
                   }}
-                  className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                  className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
                   <span>Delete Permanently</span>

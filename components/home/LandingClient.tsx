@@ -56,7 +56,13 @@ import {
   buildActiveBulletinOrFilter,
 } from '@/lib/bulletins/active-filter';
 import { useAppConfig, useHub } from '@/components/providers/AppConfigProvider';
-import { isRealHubUuid } from '@/lib/config/types';
+import {
+  DEFAULT_APP_IDENTITY,
+  DEFAULT_OFFICE_AND_CONTACT,
+  DEFAULT_OPERATIONS_CONFIG,
+  DEFAULT_SERVICE_HUB,
+  isRealHubUuid,
+} from '@/lib/config/types';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { ShareButton } from '@/components/ui/ShareButton';
 import type { FeaturedSlotSection } from '@/components/home/GetFeaturedModal';
@@ -433,21 +439,34 @@ function ResilientThumb({
   );
 }
 
+const EMPTY_HUB_LOCALITIES: ReturnType<typeof useAppConfig>['hubLocalities'] = [];
+const EMPTY_HUB_VEHICLE_RATES: ReturnType<typeof useAppConfig>['hubVehicleRates'] = [];
+
 export default function LandingClient({
   snapshot,
 }: {
   snapshot: LandingSnapshot;
 }) {
+  const isHydrated = useHydrated();
   const router = useRouter();
   const {
-    identity,
-    office,
-    operations,
-    hubLocalities,
-    hubVehicleRates,
+    identity: liveIdentity,
+    office: liveOffice,
+    operations: liveOperations,
+    hubLocalities: liveHubLocalities,
+    hubVehicleRates: liveHubVehicleRates,
   } = useAppConfig();
-  const { activeHub, hubs } = useHub();
-  const { user: authUser, role: authRole } = useAuth();
+  const { activeHub: liveActiveHub, hubs } = useHub();
+  const { user: liveAuthUser, role: liveAuthRole } = useAuth();
+
+  const identity = isHydrated ? liveIdentity : DEFAULT_APP_IDENTITY;
+  const office = isHydrated ? liveOffice : DEFAULT_OFFICE_AND_CONTACT;
+  const operations = isHydrated ? liveOperations : DEFAULT_OPERATIONS_CONFIG;
+  const hubLocalities = isHydrated ? liveHubLocalities : EMPTY_HUB_LOCALITIES;
+  const hubVehicleRates = isHydrated ? liveHubVehicleRates : EMPTY_HUB_VEHICLE_RATES;
+  const activeHub = isHydrated ? liveActiveHub : DEFAULT_SERVICE_HUB;
+  const authUser = isHydrated ? liveAuthUser : null;
+  const authRole = isHydrated ? liveAuthRole : 'visitor';
   const isPartnerRole =
     authRole === 'owner' ||
     authRole === 'staff' ||
@@ -1172,7 +1191,6 @@ export default function LandingClient({
     PICK_N_DROP_MODES.find((m) => m.id === activePndMode) ??
     PICK_N_DROP_MODES[0];
 
-  const isHydrated = useHydrated();
   const currentYear = isHydrated
     ? new Intl.DateTimeFormat('en-IN', {
         year: 'numeric',

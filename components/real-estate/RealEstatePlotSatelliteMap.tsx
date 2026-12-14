@@ -28,6 +28,7 @@ export interface RealEstatePlotSatelliteMapProps {
   showExactPin: boolean;
   layoutId?: string | null;
   plotNumber?: string | null;
+  focusLayout?: boolean;
   className?: string;
 }
 
@@ -67,22 +68,29 @@ function PlotLayers({
   center,
   showExactPin,
   plotNumber,
+  focusLayout = false,
+  onTelemetry,
 }: {
   ring: LatLngPoint[];
   siblings: SiblingPlot[];
   center: LatLngPoint;
   showExactPin: boolean;
   plotNumber: string | null;
+  focusLayout?: boolean;
+  onTelemetry?: (zoom: number, mapType: string) => void;
 }) {
   const map = useMap();
-  const [isSat, setIsSat] = useState(false);
-  const [zoomOk, setZoomOk] = useState(false);
+  const [isSat, setIsSat] = useState(focusLayout);
+  const [zoomOk, setZoomOk] = useState(focusLayout);
 
   useEffect(() => {
     if (!map) return;
     const sync = () => {
-      setIsSat(isSatelliteMapType(map.getMapTypeId()));
-      setZoomOk((map.getZoom() ?? 15) >= 17);
+      const mType = String(map.getMapTypeId() || 'roadmap');
+      const z = map.getZoom() ?? 15;
+      setIsSat(isSatelliteMapType(mType));
+      setZoomOk(z >= 17);
+      onTelemetry?.(z, mType);
     };
     sync();
     const a = map.addListener('maptypeid_changed', sync);
@@ -91,27 +99,31 @@ function PlotLayers({
       a.remove();
       b.remove();
     };
-  }, [map]);
+  }, [map, onTelemetry]);
 
   // Fit once to plot + siblings
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps) return;
+    if (focusLayout) {
+      map.setMapTypeId('hybrid');
+    }
     const pts = [...ring, ...siblings.flatMap((s) => s.ring)];
     if (pts.length < 3) {
       map.setCenter(center);
-      map.setZoom(showExactPin ? 17 : 15);
+      map.setZoom(focusLayout ? 18 : showExactPin ? 17 : 15);
       return;
     }
     const bounds = new google.maps.LatLngBounds();
     pts.forEach((p) => bounds.extend(p));
     map.fitBounds(bounds, { top: 36, right: 36, bottom: 36, left: 36 });
     const once = google.maps.event.addListenerOnce(map, 'idle', () => {
-      const z = map.getZoom() ?? 17;
-      if (z > 19) map.setZoom(19);
-      if (z < 16.5 && ring.length >= 3) map.setZoom(17);
+      const z = map.getZoom() ?? (focusLayout ? 18 : 17);
+      if (z > 20) map.setZoom(20);
+      else if (focusLayout && z < 18) map.setZoom(18);
+      else if (!focusLayout && z < 16.5 && ring.length >= 3) map.setZoom(17);
     });
     return () => google.maps.event.removeListener(once);
-  }, [map, ring, siblings, center, showExactPin]);
+  }, [map, ring, siblings, center, showExactPin, focusLayout]);
 
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps) return;
@@ -224,6 +236,7 @@ export function RealEstatePlotSatelliteMap({
   showExactPin,
   layoutId,
   plotNumber,
+  focusLayout = false,
   className = '',
 }: RealEstatePlotSatelliteMapProps) {
   const apiKey = getPublicGoogleMapsApiKey();
@@ -236,6 +249,12 @@ export function RealEstatePlotSatelliteMap({
     return coordinates ?? { lat: 24.3335, lng: 93.6978 };
   }, [ring, coordinates]);
   const [siblings, setSiblings] = useState<SiblingPlot[]>([]);
+  const [mapZoom, setMapZoom] = useState<number>(focusLayout ? 18 : ring.length >= 3 ? 17.5 : showExactPin ? 17 : 15);
+  const [mapType, setMapType] = useState<string>(focusLayout ? 'hybrid' : 'roadmap');
+  const handleTelemetry = React.useCallback((z: number, mType: string) => {
+    setMapZoom(Math.round(z * 10) / 10);
+    setMapType(mType);
+  }, []);
 
   useEffect(() => {
     if (!layoutId || !isSupabaseConfigured()) return;
@@ -279,12 +298,15 @@ export function RealEstatePlotSatelliteMap({
     <div
       data-testid="re-plot-satellite-map"
       data-sibling-count={siblings.length}
+      data-map-zoom={mapZoom}
+      data-map-type={mapType}
       className={`relative h-72 sm:h-96 w-full overflow-hidden rounded-xl border border-[var(--ps-border)] ${className}`}
     >
       <APIProvider apiKey={apiKey}>
         <Map
           defaultCenter={center}
-          defaultZoom={ring.length >= 3 ? 17.5 : showExactPin ? 17 : 15}
+          defaultZoom={focusLayout ? 18 : ring.length >= 3 ? 17.5 : showExactPin ? 17 : 15}
+          maxZoom={20}
           gestureHandling="cooperative"
           disableDefaultUI
           zoomControl
@@ -293,7 +315,7 @@ export function RealEstatePlotSatelliteMap({
           internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
           className="h-full w-full"
         >
-          <MapLayerModeController mode="auto" baseMapType="roadmap" isRealEstate />
+          <MapLayerModeController mode="auto" baseMapType={focusLayout ? 'hybrid' : 'roadmap'} isRealEstate />
           {showExactPin && ring.length < 3 && <Marker position={center} />}
           <PlotLayers
             ring={ring}
@@ -301,6 +323,8 @@ export function RealEstatePlotSatelliteMap({
             center={center}
             showExactPin={showExactPin}
             plotNumber={plotNumber ?? null}
+            focusLayout={focusLayout}
+            onTelemetry={handleTelemetry}
           />
         </Map>
       </APIProvider>

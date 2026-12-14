@@ -168,6 +168,10 @@ export function UniversalScannerModal({
     async (raw: string, format: ScanFormat = 'unknown', source: 'camera' | 'gallery' | 'manual' | 'wedge' = 'camera') => {
       const trimmed = raw.trim();
       if (!trimmed || busyRef.current) return;
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       const now = Date.now();
       if (
         source !== 'manual' &&
@@ -342,6 +346,10 @@ export function UniversalScannerModal({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
     try {
       const codes = await decodeImageFile(file, formats);
       if (!codes[0]) {

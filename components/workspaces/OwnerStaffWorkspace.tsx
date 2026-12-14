@@ -468,15 +468,9 @@ export default function OwnerStaffWorkspace({
     })();
 
     if (supabaseOwnerListings.length === 0) return baseListings;
-    const seenIds = new Set(baseListings.map((l) => l.id));
-    const merged = [...baseListings];
-    for (const remoteItem of supabaseOwnerListings) {
-      if (!seenIds.has(remoteItem.id)) {
-        merged.unshift(remoteItem);
-        seenIds.add(remoteItem.id);
-      }
-    }
-    return merged;
+    const remoteById = new Map(supabaseOwnerListings.map((l) => [l.id, l]));
+    const localOnly = baseListings.filter((l) => !remoteById.has(l.id));
+    return [...supabaseOwnerListings, ...localOnly];
   }, [
     listings,
     currentUser,
@@ -510,7 +504,15 @@ export default function OwnerStaffWorkspace({
   const [switchboardListing, setSwitchboardListing] = useState<Listing | null>(
     null
   );
-  const [staffTabListingId, setStaffTabListingId] = useState<string>('');
+  const [staffTabListingId, setStaffTabListingId] = useState<string>(
+    initialListingId || ''
+  );
+  useEffect(() => {
+    if (!initialListingId) return;
+    queueMicrotask(() => {
+      setStaffTabListingId(initialListingId);
+    });
+  }, [initialListingId]);
   const [editorSection, setEditorSection] = useState<
     'basics' | 'category' | 'media' | 'versions'
   >('basics');
@@ -1563,6 +1565,10 @@ export default function OwnerStaffWorkspace({
     entitlementOwnerId,
     entitlementListingId
   );
+  const { entitlements: accountEntitlements } = useEffectiveEntitlements(
+    !isStaffMode ? entitlementOwnerId : null,
+    null
+  );
   const { entitlements: v15bOwnerEntitlements } = useEntitlements(
     entitlementOwnerId,
     entitlementListingId
@@ -1828,12 +1834,21 @@ export default function OwnerStaffWorkspace({
     [accessibleListings]
   );
   const entRecord = (entitlements ?? {}) as unknown as Record<string, unknown>;
+  const accountRecord = (accountEntitlements ?? {}) as unknown as Record<string, unknown>;
+  const accountFeatures = (accountEntitlements?.features ?? {}) as Record<string, unknown>;
   const canRealEstate =
     Number(entRecord.max_real_estate_listings ?? 0) > 0 ||
+    (!isStaffMode && Number(accountRecord.max_real_estate_listings ?? 0) > 0) ||
     hasAnyRealEstateProperties ||
     canUseFeature('real_estate_verified_boost') ||
     canUseFeature('real_estate_site_visit_queue') ||
-    canUseFeature('real_estate_polygon_overlay');
+    canUseFeature('real_estate_polygon_overlay') ||
+    (!isStaffMode &&
+      Boolean(
+        accountFeatures.real_estate_polygon_overlay ||
+          accountFeatures.real_estate_polygon ||
+          accountFeatures.real_estate_site_visit_queue
+      ));
   const canBookingsStays =
     canUseFeature('booking_slots') || canUseFeature('hotel_multi_room');
   const canPrintDigital =
@@ -1843,14 +1858,43 @@ export default function OwnerStaffWorkspace({
     canUseFeature('pick_n_drop_merchant_dispatch') ||
     canUseFeature('pick_n_drop_dispatch');
   const canBulletins = canUseFeature('bulletin_posting');
-  const canQrCheckinGate = isStaffMode || canUseFeature('qr_checkin_gate');
+  const canQrCheckinGate =
+    isStaffMode ||
+    canUseFeature('qr_checkin_gate') ||
+    Boolean(accountFeatures.qr_checkin_gate);
   const canPosCounter =
     Boolean(entRecord.can_use_pos || entRecord.allow_pos) ||
     canUseFeature('counter_qr_posters');
-  const maxStaffMembersLimit = Number(
+  const staffingPayload = entRecord.staffing as
+    | { max_staff?: number; enabled?: boolean }
+    | undefined;
+  const listingStaffLimit = Number(
     entRecord.max_staff_members ??
       entitlements?.limits?.max_staff_members ??
-      0
+      (entitlements?.limits as Record<string, unknown> | undefined)
+        ?.max_staff_seats ??
+      staffingPayload?.max_staff ??
+      (staffingPayload?.enabled || canUseFeature('staff_delegation') ? 1 : 0)
+  );
+  const accountStaffingPayload = accountRecord.staffing as
+    | { max_staff?: number; enabled?: boolean }
+    | undefined;
+  const accountStaffLimit = Number(
+    accountRecord.max_staff_members ??
+      accountEntitlements?.limits?.max_staff_members ??
+      (accountEntitlements?.limits as Record<string, unknown> | undefined)
+        ?.max_staff_seats ??
+      accountStaffingPayload?.max_staff ??
+      (accountStaffingPayload?.enabled ||
+      Boolean(accountEntitlements?.features?.staff_delegation)
+        ? 1
+        : 0)
+  );
+  const normalizeStaffCap = (n: number) =>
+    Number.isFinite(n) ? (n < 0 ? Number.MAX_SAFE_INTEGER : n) : 0;
+  const maxStaffMembersLimit = Math.max(
+    normalizeStaffCap(listingStaffLimit),
+    !isStaffMode ? normalizeStaffCap(accountStaffLimit) : 0
   );
 
   // Strict scope check for Delegated Staff:
@@ -3324,41 +3368,64 @@ export default function OwnerStaffWorkspace({
       {/* TAB 7: STAFF & DELEGATED MANAGEMENT */}
       {activeTab === 'staff' && !isStaffMode && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-[var(--ps-text)]">Select Business to Manage Team &amp; Permissions</h2>
-              <p className="text-xs text-[var(--ps-text-muted)]">Search registered members by @username and configure individual permissions per staff member.</p>
-            </div>
-            <div className="min-w-[240px]">
-              <CustomSelectModal
-                value={staffTabListingId || accessibleListings[0]?.id || ''}
-                onChange={(nextId) => setStaffTabListingId(nextId)}
-                options={accessibleListings.map((l) => ({
-                  value: l.id,
-                  label: `${l.title} (${(l.listing_vertical || 'general').replace(/_/g, ' ')})`,
-                }))}
-                placeholder="Select a listing"
-              />
-            </div>
-          </div>
           {(() => {
+            const isWaitingForInitialTarget = Boolean(
+              initialListingId &&
+                !accessibleListings.some((l) => l.id === initialListingId)
+            );
+            if (
+              isLoadingRemoteListings &&
+              (supabaseOwnerListings.length === 0 || isWaitingForInitialTarget)
+            ) {
+              return <OwnerSubTabSkeleton />;
+            }
+            const defaultStaffListingId =
+              (staffTabListingId &&
+                accessibleListings.some((l) => l.id === staffTabListingId) &&
+                staffTabListingId) ||
+              (initialListingId &&
+                accessibleListings.some((l) => l.id === initialListingId) &&
+                initialListingId) ||
+              primaryEntitlementListing?.id ||
+              accessibleListings[0]?.id ||
+              '';
             const targetListing =
-              accessibleListings.find(
-                (l) => l.id === (staffTabListingId || accessibleListings[0]?.id)
-              ) || accessibleListings[0];
+              accessibleListings.find((l) => l.id === defaultStaffListingId) ||
+              primaryEntitlementListing ||
+              accessibleListings[0];
             return (
-              <StaffDelegationManager
-                listingId={targetListing?.id}
-                listingTitle={targetListing?.title}
-                listingVertical={targetListing?.listing_vertical || 'general'}
-                availableListings={accessibleListings.map((l) => ({
-                  id: l.id,
-                  title: l.title,
-                  vertical: l.listing_vertical || 'general',
-                }))}
-                onChangeTargetListingId={(nextId) => setStaffTabListingId(nextId)}
-                onUpgradePlan={() => setActiveTab('plans_trials')}
-              />
+              <>
+                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-[var(--ps-text)]">Select Business to Manage Team &amp; Permissions</h2>
+                    <p className="text-xs text-[var(--ps-text-muted)]">Search registered members by @username and configure individual permissions per staff member.</p>
+                  </div>
+                  <div className="min-w-[240px]">
+                    <CustomSelectModal
+                      testId="staff-listing-select"
+                      value={defaultStaffListingId}
+                      onChange={(nextId) => setStaffTabListingId(nextId)}
+                      options={accessibleListings.map((l) => ({
+                        value: l.id,
+                        label: `${l.title} (${(l.listing_vertical || 'general').replace(/_/g, ' ')})`,
+                      }))}
+                      placeholder="Select a listing"
+                    />
+                  </div>
+                </div>
+                <StaffDelegationManager
+                  listingId={targetListing?.id}
+                  listingTitle={targetListing?.title}
+                  listingVertical={targetListing?.listing_vertical || 'general'}
+                  availableListings={accessibleListings.map((l) => ({
+                    id: l.id,
+                    title: l.title,
+                    vertical: l.listing_vertical || 'general',
+                  }))}
+                  onChangeTargetListingId={(nextId) => setStaffTabListingId(nextId)}
+                  onUpgradePlan={() => setActiveTab('plans_trials')}
+                />
+              </>
             );
           })()}
         </div>

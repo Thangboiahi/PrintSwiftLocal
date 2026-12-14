@@ -287,12 +287,19 @@ export function extractSupabaseAccessToken(req: NextRequest): string | null {
   const sbCookie = allCookies.find(
     (c) => /^sb-.*-auth-token$/.test(c.name) && c.value
   );
-  if (!sbCookie?.value) return null;
+  let combinedRaw = sbCookie?.value || '';
+  if (!combinedRaw) {
+    const chunks = allCookies
+      .filter((c) => /^sb-.*-auth-token\.\d+$/.test(c.name) && c.value)
+      .sort((a, b) => Number(a.name.split('.').pop() || 0) - Number(b.name.split('.').pop() || 0));
+    if (chunks.length > 0) combinedRaw = chunks.map((c) => c.value).join('');
+  }
+  if (!combinedRaw) return null;
 
   try {
-    const rawVal = sbCookie.value.startsWith('base64-')
-      ? Buffer.from(sbCookie.value.slice(7), 'base64').toString('utf8')
-      : decodeURIComponent(sbCookie.value);
+    const rawVal = combinedRaw.startsWith('base64-')
+      ? Buffer.from(combinedRaw.slice(7), 'base64url').toString('utf8')
+      : decodeURIComponent(combinedRaw);
     const parsed = JSON.parse(rawVal) as
       | { access_token?: string }
       | [string, ...unknown[]];

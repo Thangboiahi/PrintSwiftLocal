@@ -1008,17 +1008,27 @@ export function OwnerCommerceManager({
       return;
     }
     if (action === 'accept_order' || action === 'mark_ready') {
+      const targetOrder = restaurantOrders.find((o) => o.id === orderId);
+      const isDineIn = targetOrder?.fulfillment_mode === 'dine_in';
       const ok = await confirm({
         title:
           action === 'accept_order'
             ? 'Accept Kitchen Order?'
-            : 'Mark Order Ready for Pickup?',
+            : isDineIn
+              ? 'Mark Order Ready / Served?'
+              : 'Mark Order Ready for Pickup?',
         description:
           action === 'accept_order'
             ? 'Confirming starts preparation and notifies the customer immediately.'
-            : 'This notifies the customer (or Pick N Drop rider) that the order is packed and ready.',
+            : isDineIn
+              ? 'This notifies the diner that their order is ready / served at the table.'
+              : 'This notifies the customer (or Pick N Drop rider) that the order is packed and ready.',
         confirmLabel:
-          action === 'accept_order' ? 'Accept Order' : 'Mark Ready',
+          action === 'accept_order'
+            ? 'Accept Order'
+            : isDineIn
+              ? 'Mark Ready / Served'
+              : 'Mark Ready',
         cancelLabel: 'Cancel',
       });
       if (!ok) return;
@@ -1042,7 +1052,7 @@ export function OwnerCommerceManager({
               action === 'verify_otp_handover'
                 ? (otpInputs[orderId] || '').trim()
                 : undefined,
-            directPaymentCollected: Boolean(directCollectedMap[orderId]),
+            directPaymentConfirmed: Boolean(directCollectedMap[orderId]),
           }),
         }
       );
@@ -1113,7 +1123,7 @@ export function OwnerCommerceManager({
               ? {
                   action: 'verify_otp_handover',
                   otp: (otpInputs[orderId] || '').trim(),
-                  directPaymentCollected: Boolean(directCollectedMap[orderId]),
+                  directPaymentConfirmed: Boolean(directCollectedMap[orderId]),
                 }
               : {
                   ...payload,

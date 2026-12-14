@@ -27,6 +27,16 @@ export interface QrKitListing {
   vertical?: string | null;
 }
 
+export type QrKitTemplateKey =
+  | 'storefront'
+  | 'table_tent'
+  | 'review_card'
+  | 'print_drop'
+  | 'checkin_standee'
+  | 'signboard'
+  | 'colony_layout'
+  | 'status_slots';
+
 export interface QrKitStudioModalProps {
   open: boolean;
   onClose: () => void;
@@ -34,10 +44,11 @@ export interface QrKitStudioModalProps {
   /** `counter_qr_posters` entitlement. Free Basic stays available either way. */
   brandedUnlocked: boolean;
   entitlementLoading?: boolean;
+  initialTemplate?: QrKitTemplateKey;
   onUpgrade?: () => void;
 }
 
-type TemplateKey = 'storefront' | 'table_tent' | 'review_card' | 'print_drop' | 'checkin_standee' | 'signboard' | 'status_slots';
+type TemplateKey = QrKitTemplateKey;
 
 interface TemplateDef {
   key: TemplateKey;
@@ -53,7 +64,8 @@ const TEMPLATES: Record<TemplateKey, TemplateDef> = {
   review_card: { key: 'review_card', label: 'Review card', headline: 'Loved it? Leave a review', sub: 'Add your bill code for a Verified badge', accent: '#7C3AED' },
   print_drop: { key: 'print_drop', label: 'Print drop', headline: 'Scan to send your print', sub: 'Upload files · pay · collect at the counter', accent: '#0369A1' },
   checkin_standee: { key: 'checkin_standee', label: 'Check-in standee', headline: 'Booked with us?', sub: 'Show your DD oodle pass QR at the desk', accent: '#047857' },
-  signboard: { key: 'signboard', label: 'Site signboard', headline: 'For sale / rent — scan for details', sub: 'Photos, map & book a site visit', accent: '#9A3412' },
+  signboard: { key: 'signboard', label: 'Signboard · 360° Tour', headline: 'For sale / rent — scan for 360° tour', sub: 'Virtual tour, map & book a site visit', accent: '#6D28D9' },
+  colony_layout: { key: 'colony_layout', label: 'Colony Layout Map', headline: 'Explore colony plots on satellite map', sub: 'Plot sizes, prices & live availability', accent: '#047857' },
   status_slots: { key: 'status_slots', label: 'WhatsApp Status · open slots', headline: 'Open slots', sub: 'Scan or tap the link to book', accent: '#047857' },
 };
 
@@ -63,7 +75,7 @@ function templatesFor(vertical: string | null | undefined): TemplateKey[] {
   if (v.includes('print')) return ['print_drop', 'storefront', 'review_card'];
   if (v.includes('booking') && !v.includes('hotel')) return ['checkin_standee', 'status_slots', 'storefront', 'review_card'];
   if (v.includes('booking') || v.includes('hotel') || v.includes('venue') || v.includes('event')) return ['checkin_standee', 'storefront', 'review_card'];
-  if (v.includes('real_estate') || v.includes('property')) return ['signboard', 'storefront'];
+  if (v.includes('real_estate') || v.includes('property')) return ['signboard', 'colony_layout', 'storefront'];
   return ['storefront', 'review_card'];
 }
 
@@ -75,6 +87,10 @@ function intentFor(template: TemplateKey, listingId: string, table?: number): Sc
       return { kind: 'review', listingId, receiptCode: null };
     case 'print_drop':
       return { kind: 'print_drop', listingId };
+    case 'signboard':
+      return { kind: 'listing', listingId, tab: 'tour' };
+    case 'colony_layout':
+      return { kind: 'listing', listingId, tab: 'layout' };
     default:
       return { kind: 'listing', listingId };
   }
@@ -288,18 +304,41 @@ function download(dataUrl: string, filename: string) {
 
 const safe = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'listing';
 
-export function QrKitStudioModal({ open, onClose, listing, brandedUnlocked, entitlementLoading, onUpgrade }: QrKitStudioModalProps) {
+export function QrKitStudioModal({
+  open,
+  onClose,
+  listing,
+  brandedUnlocked,
+  entitlementLoading,
+  initialTemplate,
+  onUpgrade,
+}: QrKitStudioModalProps) {
   useModalLock(open, onClose);
-  const [tab, setTab] = useState<'basic' | 'branded'>('basic');
+  const [tab, setTab] = useState<'basic' | 'branded'>(() =>
+    initialTemplate && brandedUnlocked ? 'branded' : 'basic'
+  );
   const templateKeys = useMemo(() => templatesFor(listing?.vertical), [listing?.vertical]);
-  const [templateKey, setTemplateKey] = useState<TemplateKey>(templateKeys[0]);
+  const [templateKey, setTemplateKey] = useState<TemplateKey>(() =>
+    initialTemplate && templateKeys.includes(initialTemplate)
+      ? initialTemplate
+      : templateKeys[0]
+  );
   const [tables, setTables] = useState(6);
   const [preview, setPreview] = useState<string>('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setTemplateKey(templateKeys[0]);
-  }, [templateKeys]);
+    const preferred =
+      initialTemplate && templateKeys.includes(initialTemplate)
+        ? initialTemplate
+        : templateKeys[0];
+    setTemplateKey(preferred);
+    if (open && initialTemplate && brandedUnlocked) {
+      setTab('branded');
+    } else if (!open) {
+      setTab('basic');
+    }
+  }, [templateKeys, initialTemplate, brandedUnlocked, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -312,12 +351,18 @@ export function QrKitStudioModal({ open, onClose, listing, brandedUnlocked, enti
 
   const origin = typeof window !== 'undefined' ? process.env.NEXT_PUBLIC_SITE_URL || window.location.origin : undefined;
   const basicUrl = listing ? buildScanUrl({ kind: 'listing', listingId: listing.id }, origin) : '';
+  const currentUrl = useMemo(() => {
+    if (!listing) return '';
+    const basic = tab === 'basic' || !brandedUnlocked;
+    const template = TEMPLATES[basic ? 'storefront' : templateKey];
+    return basic ? basicUrl : buildScanUrl(intentFor(template.key, listing.id, 1), origin);
+  }, [listing, tab, brandedUnlocked, templateKey, basicUrl, origin]);
 
   const renderCurrent = useCallback(async () => {
     if (!listing) return;
     const basic = tab === 'basic' || !brandedUnlocked;
     const template = TEMPLATES[basic ? 'storefront' : templateKey];
-    const url = basic ? basicUrl : buildScanUrl(intentFor(template.key, listing.id, 1), origin);
+    const url = currentUrl;
     const png =
       template.key === 'status_slots'
         ? await renderStatusPoster(template, listing.title, url, await loadStatusSlots(listing.id))
@@ -329,7 +374,7 @@ export function QrKitStudioModal({ open, onClose, listing, brandedUnlocked, enti
             caption: !basic && template.key === 'table_tent' ? 'Table 1' : undefined,
           });
     setPreview(png);
-  }, [listing, tab, brandedUnlocked, templateKey, basicUrl, origin]);
+  }, [listing, tab, brandedUnlocked, templateKey, currentUrl]);
 
   useEffect(() => {
     if (open) void renderCurrent();
@@ -470,7 +515,7 @@ export function QrKitStudioModal({ open, onClose, listing, brandedUnlocked, enti
                   <div className="aspect-[4/5] dd-shimmer" />
                 )}
               </div>
-              <p className="mt-2 break-all text-center font-mono text-[11px] text-[var(--ps-text-muted)]" data-testid="qr-kit-url">{basicUrl}</p>
+              <p className="mt-2 break-all text-center font-mono text-[11px] text-[var(--ps-text-muted)]" data-testid="qr-kit-url">{currentUrl}</p>
             </div>
 
             <div className="border-t border-[var(--ps-border)] p-3">

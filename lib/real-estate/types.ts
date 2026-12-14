@@ -157,6 +157,8 @@ export interface PropertyVisitRequest {
   status: PropertyVisitStatus;
   owner_note: string | null;
   contact_revealed: boolean;
+  checked_in_at?: string | null;
+  checked_in_by?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { GetFeaturedModal } from '@/components/home/GetFeaturedModal';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { FormModal } from '@/components/ui/FormModal';
 import {
@@ -134,7 +134,7 @@ export function OwnerRealEstateManager({
   const [rescheduleNote, setRescheduleNote] = useState('');
 
   // Paid Boost / Agent Pro Payment Modal (z-[90])
-  const { confirm, dialog: confirmDialog } = useConfirmDialog();
+  const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const { activeHub } = useHub();
   const [isFeaturedModalOpen, setIsFeaturedModalOpen] = useState(false);
   const [coordsDraft, setCoordsDraft] = useState<LatLngPoint>({
@@ -787,6 +787,7 @@ export function OwnerRealEstateManager({
         <div className="w-full min-w-0 sm:w-auto sm:min-w-[220px] sm:flex-1 max-w-md">
           <CustomSelectModal
             label={isStaffMode ? 'Assigned Property' : 'Select Property Listing'}
+            testId="re-manager-listing-select"
             value={selectedListingId}
             onChange={(val) => {
               setSelectedListingId(val);
@@ -801,7 +802,7 @@ export function OwnerRealEstateManager({
         <button
           type="button"
           onClick={() => void loadRealEstateData()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
@@ -834,7 +835,7 @@ export function OwnerRealEstateManager({
               type="button"
               disabled={isInitializing}
               onClick={() => void handleInitializeRealEstate()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-700 disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-700 disabled:opacity-60 cursor-pointer"
             >
               {isInitializing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -1162,7 +1163,8 @@ export function OwnerRealEstateManager({
                                     onClick={() =>
                                       void handleVisitAction(v.id, 'accepted')
                                     }
-                                    className="h-7 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                                    data-testid={`visit-accept-${v.id}`}
+                                    className="min-h-[44px] rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
                                   >
                                     Accept &amp; Reveal Contact
                                   </button>
@@ -1173,7 +1175,8 @@ export function OwnerRealEstateManager({
                                       setRescheduleTarget(v);
                                       setRescheduleNote(v.owner_note || '');
                                     }}
-                                    className="h-7 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 cursor-pointer"
+                                    data-testid={`visit-reschedule-${v.id}`}
+                                    className="min-h-[44px] rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 text-xs font-semibold text-amber-800 dark:text-amber-300 cursor-pointer"
                                   >
                                     Reschedule
                                   </button>
@@ -1183,7 +1186,8 @@ export function OwnerRealEstateManager({
                                     onClick={() =>
                                       void handleVisitAction(v.id, 'declined')
                                     }
-                                    className="h-7 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
+                                    data-testid={`visit-decline-${v.id}`}
+                                    className="min-h-[44px] rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
                                   >
                                     Decline
                                   </button>
@@ -1197,7 +1201,8 @@ export function OwnerRealEstateManager({
                                   onClick={() =>
                                     void handleVisitAction(v.id, 'completed')
                                   }
-                                  className="h-7 rounded-lg bg-violet-600 px-2.5 text-[11px] font-bold text-white hover:bg-violet-700 cursor-pointer"
+                                  data-testid={`visit-complete-${v.id}`}
+                                  className="min-h-[44px] rounded-lg bg-violet-600 px-3 text-xs font-bold text-white hover:bg-violet-700 cursor-pointer"
                                 >
                                   Mark Visited
                                 </button>

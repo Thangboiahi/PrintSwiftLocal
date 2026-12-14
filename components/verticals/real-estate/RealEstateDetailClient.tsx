@@ -33,7 +33,8 @@ import {
 } from 'lucide-react';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { useModalLock } from '@/hooks/useModalLock';
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { toast } from '@/components/ui/ToastProvider';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
@@ -41,6 +42,7 @@ import { useAppStatus } from '@/lib/hooks/useAppStatus';
 import { useRealtimeTableRefresh } from '@/lib/hooks/useRealtimeTableRefresh';
 import {
   formatIndianPropertyPrice,
+  formatPropertyAreaForUnit,
   getFreshnessState,
 } from '@/lib/real-estate/helpers';
 import type {
@@ -48,7 +50,7 @@ import type {
   PropertyVisitRequest,
   PropertyVisitSlot,
 } from '@/lib/real-estate/types';
-import { useAuth } from '@/lib/store';
+import { useAppStore, useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { RealEstateDetailExtras } from './RealEstateDetailExtras';
 
@@ -147,12 +149,14 @@ export function RealEstateDetailClient({
     });
   }, []);
 
+  const { areaUnit } = useAppStore();
+
   const refreshVisitStatusLive = useCallback(async () => {
     if (!userId || !isSupabaseConfigured()) return;
     try {
       const { data } = await supabase
         .from('property_visit_requests')
-        .select('*, listings(phone)')
+        .select('*, listings(phone, contact_phone)')
         .eq('listing_id', listingId)
         .eq('requester_id', userId)
         .order('created_at', { ascending: false })
@@ -161,17 +165,23 @@ export function RealEstateDetailClient({
 
       if (!data) return;
       const row = data as unknown as PropertyVisitRequest & {
-        listings?: { phone?: string | null } | Array<{ phone?: string | null }> | null;
+        listings?:
+          | { phone?: string | null; contact_phone?: string | null }
+          | Array<{ phone?: string | null; contact_phone?: string | null }>
+          | null;
       };
       setVisitRecord(row);
       const listingRel = Array.isArray(row.listings)
         ? row.listings[0]
         : row.listings;
+      const revealedPhone = listingRel?.contact_phone || listingRel?.phone || null;
       if (
-        (row.status === 'accepted' || row.contact_revealed) &&
-        listingRel?.phone
+        (row.status === 'accepted' ||
+          row.status === 'completed' ||
+          row.contact_revealed) &&
+        revealedPhone
       ) {
-        setLiveContactPhone(String(listingRel.phone));
+        setLiveContactPhone(String(revealedPhone));
       }
     } catch {
       // Non-fatal background refresh
@@ -204,7 +214,8 @@ export function RealEstateDetailClient({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const { confirm: confirmVisit, dialog: confirmVisitDialog } =
-    useConfirmDialog();
+    useConfirmDialogState();
+  useModalLock(isVisitModalOpen, () => setIsVisitModalOpen(false));
   const { setActionDirty } = useUniversalAction();
 
   const isVisitDirty =
@@ -264,7 +275,7 @@ export function RealEstateDetailClient({
       description: `Your visit request for "${listingTitle}" will be sent to the property owner for confirmation.`,
       confirmLabel: 'Confirm & Request Visit',
       cancelLabel: 'Review',
-      variant: 'default',
+      variant: 'info',
     });
     if (!ok) return;
 
@@ -407,7 +418,7 @@ export function RealEstateDetailClient({
               href={profile.optional_tour_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-violet-500/35 bg-violet-500/10 px-3 text-xs font-bold text-violet-700 dark:text-violet-300 hover:bg-violet-500/20"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-violet-500/35 bg-violet-500/10 px-3 text-xs font-bold text-violet-700 dark:text-violet-300 hover:bg-violet-500/20"
             >
               <span>Open Virtual Tour</span>
               <ExternalLink className="h-3.5 w-3.5" />
@@ -455,9 +466,13 @@ export function RealEstateDetailClient({
             </p>
             <p className="mt-1 flex items-center gap-1.5 font-bold text-[var(--ps-text)]">
               <Maximize2 className="h-3.5 w-3.5 text-violet-500" />
-              <span>
-                {profile.land_area_text ||
-                  `${Number(profile.area_sqft).toLocaleString('en-IN')} sq.ft`}
+              <span data-testid="re-detail-area-value">
+                {profile.area_sqft && Number(profile.area_sqft) > 0
+                  ? formatPropertyAreaForUnit(
+                      Number(profile.area_sqft),
+                      isHydrated ? areaUnit : 'sqft',
+                    )
+                  : profile.land_area_text}
               </span>
             </p>
           </div>
@@ -597,7 +612,8 @@ export function RealEstateDetailClient({
               {canRevealContact && resolvedContactPhone && (
                 <a
                   href={`tel:${resolvedContactPhone}`}
-                  className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg bg-[#047857] px-3 text-xs font-bold text-white shadow-xs hover:bg-[#065f46]"
+                  data-testid="re-call-owner-link"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#047857] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#065f46]"
                 >
                   <Phone className="h-3.5 w-3.5" />
                   <span>Call {resolvedContactPhone}</span>
@@ -611,7 +627,8 @@ export function RealEstateDetailClient({
                   <button
                     type="button"
                     onClick={() => setIsVisitModalOpen(true)}
-                    className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg bg-[#6d28d9] px-3 text-xs font-bold text-white shadow-xs hover:bg-[#5b21b6] cursor-pointer"
+                    data-testid="re-request-visit-btn"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#6d28d9] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#5b21b6] cursor-pointer"
                   >
                     <CalendarDays className="h-3.5 w-3.5" />
                     <span>
@@ -625,7 +642,7 @@ export function RealEstateDetailClient({
               {visitRecord && visitRecord.status === 'requested' && (
                 <Link
                   href="/activity?tab=enquiries"
-                  className="inline-flex h-8 sm:h-9 items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/10 px-3 text-xs font-bold text-violet-700 dark:text-violet-300"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/10 px-3.5 text-xs font-bold text-violet-700 dark:text-violet-300"
                 >
                   <span>Track Visit ({visitRecord.request_code})</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -660,7 +677,7 @@ export function RealEstateDetailClient({
         isVisitModalOpen &&
         createPortal(
           <div
-            className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-label="Request Property Site Visit"
@@ -669,7 +686,7 @@ export function RealEstateDetailClient({
             <form
               onSubmit={(e) => void handleSubmitVisit(e)}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-2xl space-y-4"
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-2xl space-y-4"
             >
               <div className="flex items-center justify-between border-b border-[var(--ps-border)] pb-3">
                 <div>
@@ -684,7 +701,7 @@ export function RealEstateDetailClient({
                   type="button"
                   aria-label="Close site visit dialog"
                   onClick={() => setIsVisitModalOpen(false)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)] cursor-pointer"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -739,7 +756,7 @@ export function RealEstateDetailClient({
                       setRequesterName(e.target.value);
                     }}
                     placeholder="Full name"
-                    className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+                    className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
                   />
                 </label>
 
@@ -778,14 +795,15 @@ export function RealEstateDetailClient({
                 <button
                   type="button"
                   onClick={() => setIsVisitModalOpen(false)}
-                  className="inline-flex h-9 items-center justify-center rounded-lg border border-[var(--ps-border)] px-3.5 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--ps-border)] px-4 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#6d28d9] px-3.5 text-xs font-bold text-white hover:bg-[#5b21b6] disabled:opacity-60 cursor-pointer"
+                  data-testid="real-estate-visit-submit-btn"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#6d28d9] px-4 text-xs font-bold text-white hover:bg-[#5b21b6] disabled:opacity-60 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

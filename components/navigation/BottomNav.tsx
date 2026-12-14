@@ -102,7 +102,7 @@ export function BottomNav({
       label: 'Bulletin',
       href: '/bulletin',
       icon: Newspaper,
-      badgeCount: liveBadges?.newBulletinsCount ?? 0,
+      badgeCount: isMounted ? (liveBadges?.newBulletinsCount ?? 0) : 0,
     },
   ];
 

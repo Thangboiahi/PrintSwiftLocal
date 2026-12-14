@@ -1202,12 +1202,18 @@ test('SIM3-11 restaurant Table-4 Dine-In QR -> KOT Preparing -> Served -> custom
   await expect.poll(async () => (await sb.from('restaurant_orders').select('kitchen_status').eq('id', dineOrder!.id).single()).data?.kitchen_status, { timeout: 30_000 }).toBe('completed');
   const { data: settled } = await sb.from('restaurant_orders').select('kitchen_status,payment_status').eq('id', dineOrder!.id).single();
   expect(settled?.kitchen_status).toBe('completed');
-  expect(settled?.payment_status).toMatch(/paid/i);
+  expect(settled?.payment_status).toMatch(/^paid/i);
 
   // Customer received mobile notifications for status updates
   const custNotes = await notes(s.users.comcust1!);
-  expect(custNotes.some((n) => /Being Prepared|Ready for Pickup|Food Order/i.test(String(n.title)))).toBe(true);
-  await withActor(browser, 'comcust1', async (c1) => bellShows(c1, /Food Order|Being Prepared|Ready for Pickup/i));
+  expect(
+    custNotes.some((n) =>
+      /Being Prepared|Order Ready \/ Served|Ready for Pickup|Food Order/i.test(String(n.title))
+    )
+  ).toBe(true);
+  await withActor(browser, 'comcust1', async (c1) =>
+    bellShows(c1, /Food Order|Being Prepared|Order Ready \/ Served|Ready for Pickup/i)
+  );
   log('Table 4 dine-in KOT Preparing -> Served -> settled', JSON.stringify(settled));
 });
 

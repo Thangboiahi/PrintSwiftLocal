@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useHydrated } from '@/hooks/useHydrated';
 import {
   AdvancedMarker,
   Map as GoogleMap,
@@ -146,6 +147,8 @@ export function PropertyBoundaryMap({
     configuredDarkMapId,
     useVectorStylePreview,
   } = useAppStore();
+  const isHydrated = useHydrated();
+  const hydratedAreaUnit: AreaUnit = isHydrated ? areaUnit : 'sqm';
   const showPlotTools = shouldShowPlotAndBoundary(propertyType, hasAssociatedPlot);
 
   const [localPoly, setLocalPoly] = useState<LatLngPoint[]>(
@@ -367,9 +370,9 @@ export function PropertyBoundaryMap({
               <Ruler className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <span className="text-[var(--ps-text-muted)]">Plot Area:</span>
               <span className="font-semibold text-[var(--ps-text)] tabular-nums">
-                {formatArea(effectiveAreaSqm, areaUnit)}
+                {formatArea(effectiveAreaSqm, hydratedAreaUnit)}
               </span>
-              {areaUnit !== 'sqm' && (
+              {hydratedAreaUnit !== 'sqm' && (
                 <span className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
                   ({formatArea(effectiveAreaSqm, 'sqm')} canonical)
                 </span>
@@ -407,7 +410,7 @@ export function PropertyBoundaryMap({
                 type="button"
                 onClick={() => setAreaUnit(u.id)}
                 className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                  areaUnit === u.id
+                  hydratedAreaUnit === u.id
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
                 }`}

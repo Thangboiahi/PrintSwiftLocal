@@ -413,7 +413,7 @@ export function CivicMapCard({
             }}
             aria-label={effectiveSaved ? 'Remove from saved' : 'Save public service'}
             title={effectiveSaved ? 'Saved' : 'Save'}
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border transition-colors cursor-pointer ${
               effectiveSaved
                 ? 'border-teal-600 bg-teal-500/10 text-teal-600 dark:text-teal-300'
                 : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
@@ -433,7 +433,7 @@ export function CivicMapCard({
             }}
             aria-label={`Locate ${item.title} on map`}
             title="Locate on Map"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
           >
             <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

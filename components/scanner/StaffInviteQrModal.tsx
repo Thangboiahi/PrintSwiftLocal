@@ -26,6 +26,7 @@ export interface StaffInviteQrModalProps {
   listingId: string;
   listingTitle?: string;
   scopeOptions: StaffInviteScopeOption[];
+  scopesLoading?: boolean;
 }
 
 interface Minted {
@@ -34,13 +35,31 @@ interface Minted {
   expiresAt: string;
 }
 
-export function StaffInviteQrModal({ open, onClose, listingId, listingTitle, scopeOptions }: StaffInviteQrModalProps) {
+export function StaffInviteQrModal({ open, onClose, listingId, listingTitle, scopeOptions, scopesLoading = false }: StaffInviteQrModalProps) {
   useModalLock(open, onClose);
-  const [scopes, setScopes] = useState<string[]>(() => (scopeOptions[0] ? [scopeOptions[0].key] : ['enquiries']));
+  const [scopes, setScopes] = useState<string[]>(() => {
+    const prefer = scopeOptions.find((o) => o.key === 'property_visits')?.key ?? scopeOptions[0]?.key;
+    return prefer ? [prefer] : ['enquiries'];
+  });
   const [minted, setMinted] = useState<Minted | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const scopeKeysSig = scopeOptions.map((o) => o.key).join('|');
+
+  useEffect(() => {
+    if (!open || scopesLoading) return;
+    const valid = new Set(scopeOptions.map((o) => o.key));
+    if (valid.size === 0) return;
+    setScopes((prev) => {
+      const kept = prev.filter((k) => valid.has(k));
+      if (kept.length > 0) return kept;
+      const prefer = scopeOptions.find((o) => o.key === 'property_visits')?.key ?? scopeOptions[0].key;
+      return [prefer];
+    });
+    // Only re-sync when the modal opens, loading finishes, or the set of available scope keys changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, scopesLoading, scopeKeysSig]);
 
   useEffect(() => {
     if (!open) return;
@@ -106,30 +125,37 @@ export function StaffInviteQrModal({ open, onClose, listingId, listingTitle, sco
                 <>
                   <p className="text-xs text-[var(--ps-text-muted)]">Pick what this person may do. They scan the code with their own phone and sign in to join.</p>
                   <div className="space-y-1.5">
-                    {scopeOptions.map((opt) => {
-                      const on = scopes.includes(opt.key);
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          role="checkbox"
-                          aria-checked={on}
-                          onClick={() => setScopes((prev) => (on ? prev.filter((k) => k !== opt.key) : [...prev, opt.key]))}
-                          data-testid={`staff-invite-qr-scope-${opt.key}`}
-                          className={`flex min-h-[44px] w-full items-center justify-between rounded-xl border px-3 text-left text-sm font-semibold cursor-pointer ${
-                            on ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10' : 'border-[var(--ps-border)]'
-                          }`}
-                        >
-                          {opt.label}
-                          {on && <Check className="h-4 w-4 text-[var(--ps-accent)]" />}
-                        </button>
-                      );
-                    })}
+                    {scopesLoading ? (
+                      <>
+                        <div className="h-11 rounded-xl dd-shimmer" data-testid="staff-invite-qr-scopes-loading" />
+                        <div className="h-11 rounded-xl dd-shimmer" />
+                      </>
+                    ) : (
+                      scopeOptions.map((opt) => {
+                        const on = scopes.includes(opt.key);
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={on}
+                            onClick={() => setScopes((prev) => (on ? prev.filter((k) => k !== opt.key) : [...prev, opt.key]))}
+                            data-testid={`staff-invite-qr-scope-${opt.key}`}
+                            className={`flex min-h-[44px] w-full items-center justify-between rounded-xl border px-3 text-left text-sm font-semibold cursor-pointer ${
+                              on ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10' : 'border-[var(--ps-border)]'
+                            }`}
+                          >
+                            {opt.label}
+                            {on && <Check className="h-4 w-4 text-[var(--ps-accent)]" />}
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
                   {error && <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300" role="alert">{error}</p>}
                   <button
                     type="button"
-                    disabled={busy || scopes.length === 0}
+                    disabled={busy || scopesLoading || scopes.length === 0}
                     onClick={() => void mint()}
                     data-testid="staff-invite-qr-create-btn"
                     className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] text-sm font-extrabold text-[var(--btn-primary-fg,var(--ps-accent-fg))] disabled:opacity-60 cursor-pointer"

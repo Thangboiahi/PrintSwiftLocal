@@ -44,6 +44,7 @@ import { stripRawCoordinates } from '@/lib/utils/location-text';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import { openAssistantChannel } from '@/lib/assistant/assistant-bus';
 import { ReportListingIssueModal } from '@/components/discovery/ReportListingIssueModal';
+import { useHydrated } from '@/hooks/useHydrated';
 
 export interface ListingHeroGalleryItem {
   id: string;
@@ -197,16 +198,18 @@ export function ListingDetailHeroClient({
   initialBookingResourceId = null,
   initialBookingScheduleId = null,
 }: ListingDetailHeroClientProps) {
+  const isHydrated = useHydrated();
   const { startAction } = useUniversalAction();
   const { openShareSheet, openShareToBulletin } = useShare();
   const { isSaved, toggleSave, isFollowing, toggleFollow } = useSavedInterests();
   const { hubLocalities } = useAppConfig();
   const saveItemType =
     verticalRootKey === 'real_estate' ? 'property' : 'listing';
-  const saved = isSaved(saveItemType, listingId);
+  const saved = isHydrated && isSaved(saveItemType, listingId);
   const canFollowBusiness =
     verticalRootKey !== 'real_estate' && verticalRootKey !== 'public_civic';
-  const followed = canFollowBusiness && isFollowing('shop_listing', listingId);
+  const followed =
+    isHydrated && canFollowBusiness && isFollowing('shop_listing', listingId);
 
   const [bookingModalOpen, setBookingModalOpen] = useState<boolean>(
     Boolean(autoOpenBookingModal)
@@ -280,8 +283,10 @@ export function ListingDetailHeroClient({
 
   const rawCleanLocality = stripRawCoordinates(locality);
   const cleanLocality =
-    formatLocalityBreadcrumb(rawCleanLocality, hubLocalities) ||
-    rawCleanLocality;
+    formatLocalityBreadcrumb(
+      rawCleanLocality,
+      isHydrated ? hubLocalities : [],
+    ) || rawCleanLocality;
   const cleanAddress = stripRawCoordinates(address);
   const locationLine =
     cleanAddress &&
@@ -347,7 +352,7 @@ export function ListingDetailHeroClient({
                 ? 'product'
                 : 'listing',
         url:
-          typeof window !== 'undefined'
+          isHydrated && typeof window !== 'undefined'
             ? `${window.location.origin}/listing/${encodeURIComponent(listingId)}`
             : null,
       })

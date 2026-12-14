@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { VehicleCheckinPassQr } from '@/components/vehicles/VehicleCheckinPassQr';
+import { InlineQrCode } from '@/components/ui/InlineQrCode';
+import { buildScanUrl } from '@/lib/scanner/parse-scan-payload';
 import {
   resolveIntentPurposeLabel,
   usePlanNamesForIntents,
@@ -3447,7 +3449,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                 key={pill.id}
                 type="button"
                 onClick={() => setEnquiriesSubFilter(pill.id)}
-                className={`h-8 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[44px] rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                   enquiriesSubFilter === pill.id
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -3521,7 +3523,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                           {visit.contact_revealed && visit.listingPhone ? (
                             <a
                               href={`tel:${visit.listingPhone}`}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
                             >
                               <Phone className="h-3.5 w-3.5" />
                               <span>Call Owner ({visit.listingPhone})</span>
@@ -3541,7 +3543,7 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                               type="button"
                               disabled={cancellingVisitId === visit.id}
                               onClick={() => void handleCancelPropertyVisit(visit.id)}
-                              className="inline-flex h-8 items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-60 cursor-pointer"
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-60 cursor-pointer"
                             >
                               {cancellingVisitId === visit.id
                                 ? 'Cancelling…'
@@ -3549,6 +3551,50 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                             </button>
                           )}
                         </div>
+
+                        {visit.status === 'accepted' && !visit.checked_in_at && (
+                          <div
+                            data-testid={`site-visit-arrival-qr-${visit.id}`}
+                            className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-500/5 p-3"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p className="text-xs font-bold text-violet-700 dark:text-violet-300">
+                                Site Visit Arrival Pass QR
+                              </p>
+                              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                                Show this pass to the property agent or field staff on arrival ({visit.request_code}).
+                              </p>
+                            </div>
+                            <div className="shrink-0 rounded-lg border border-[var(--ps-border)] bg-white p-1.5">
+                              <InlineQrCode
+                                value={buildScanUrl(
+                                  {
+                                    kind: 'site_visit',
+                                    visitId: visit.id,
+                                    code: visit.request_code,
+                                  },
+                                  typeof window !== 'undefined'
+                                    ? window.location.origin
+                                    : undefined
+                                )}
+                                size={96}
+                                label={`Site Visit Arrival Pass QR ${visit.request_code}`}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {(visit.checked_in_at || visit.status === 'completed') && (
+                          <div
+                            data-testid={`site-visit-checkedin-${visit.id}`}
+                            className="mt-2 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>
+                              Site Visit Checked In · Completed ({visit.request_code})
+                            </span>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

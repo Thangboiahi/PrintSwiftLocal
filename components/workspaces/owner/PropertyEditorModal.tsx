@@ -1046,7 +1046,6 @@ export function PropertyEditorModal({
 
       const mediaUpdatePayload: Record<string, unknown> = {
         cover_image: finalCover,
-        thumbnail_url: finalCover,
         gallery_images: uploadedMedia.galleryImages,
         panoramas_360: uploadedMedia.panoramas360,
         ...(propertyYoutubeEntitled
@@ -1069,19 +1068,23 @@ export function PropertyEditorModal({
           .select(),
         'Property media & summary'
       );
-      if (
-        mediaUpdateRes.error &&
-        /youtube_urls/i.test(mediaUpdateRes.error.message || '')
-      ) {
-        delete mediaUpdatePayload.youtube_urls;
-        await guardWrite(
-          supabase
-            .from('listings')
-            .update(mediaUpdatePayload)
-            .eq('id', savedId)
-            .select(),
-          'Property media & summary'
-        );
+      if (mediaUpdateRes.error) {
+        if (/youtube_urls/i.test(mediaUpdateRes.error.message || '')) {
+          delete mediaUpdatePayload.youtube_urls;
+          const retryRes = await guardWrite(
+            supabase
+              .from('listings')
+              .update(mediaUpdatePayload)
+              .eq('id', savedId)
+              .select(),
+            'Property media & summary'
+          );
+          if (retryRes.error) {
+            throw new Error(retryRes.error.message);
+          }
+        } else {
+          throw new Error(mediaUpdateRes.error.message);
+        }
       }
 
       const profileErr = await saveVerticalProfileToSupabase({
@@ -2055,6 +2058,7 @@ export function PropertyEditorModal({
                   <div>
                     <LocalityTreeSelect
                       label="Locality / Area *"
+                      testId="property-locality-select"
                       hubId={hubId || config.activeHub?.id || null}
                       value={localityName}
                       onChange={(val, node) => {

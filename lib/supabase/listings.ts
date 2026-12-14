@@ -159,18 +159,34 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
       row.root_key === 'public_civic' ||
       row.listing_vertical === 'public_civic'
   );
+  const rawRootKey =
+    typeof row.root_key === 'string' && row.root_key.trim()
+      ? row.root_key.trim()
+      : null;
+  const rawListingVertical =
+    typeof row.listing_vertical === 'string' && row.listing_vertical.trim()
+      ? row.listing_vertical.trim()
+      : null;
+  const effectiveVerticalHint =
+    rawRootKey && rawRootKey !== 'general'
+      ? rawRootKey
+      : rawListingVertical && rawListingVertical !== 'general'
+        ? rawListingVertical
+        : rawRootKey || rawListingVertical;
   const resolvedRootKey: ListingVertical = resolveListingRootKey(
-    row.root_key || row.listing_vertical,
+    effectiveVerticalHint,
     normalizedCategory,
     isCivicRecord
   );
   const resolvedVertical: ListingVertical = isCivicRecord
     ? 'public_civic'
-    : isValidListingVertical(row.root_key)
-      ? row.root_key
-      : isValidListingVertical(row.listing_vertical)
-        ? row.listing_vertical
-        : resolvedRootKey;
+    : isValidListingVertical(rawRootKey) && rawRootKey !== 'general'
+      ? rawRootKey
+      : isValidListingVertical(rawListingVertical)
+        ? rawListingVertical
+        : isValidListingVertical(rawRootKey)
+          ? rawRootKey
+          : resolvedRootKey;
   const resolvedVerticalSummary: VerticalSummary | null =
     row.vertical_summary &&
     typeof row.vertical_summary === 'object' &&

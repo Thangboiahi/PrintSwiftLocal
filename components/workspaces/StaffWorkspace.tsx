@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Compass,
   ExternalLink,
+  Home,
   Inbox,
   LogOut,
   MapPin,
@@ -64,6 +65,17 @@ const ShopSkuQuickCheck = dynamic(
   () => import('@/components/scanner/ShopSkuTools').then((m) => m.ShopSkuQuickCheck),
   { ssr: false }
 );
+const DeskScannerButton = dynamic(
+  () => import('@/components/scanner/DeskScannerButton').then((m) => m.DeskScannerButton),
+  { ssr: false }
+);
+const OwnerRealEstateManager = dynamic(
+  () =>
+    import('./real-estate/OwnerRealEstateManager').then(
+      (m) => m.OwnerRealEstateManager
+    ),
+  { ssr: false, loading: StaffSubTabSkeleton }
+);
 const OwnerCommerceManager = dynamic(
   () =>
     import('./commerce/OwnerCommerceManager').then(
@@ -99,6 +111,7 @@ type StaffDeskTabId =
   | 'quick_stock'
   | 'print_queue'
   | 'bookings_checkin'
+  | 'property_visits'
   | 'counter_pos';
 
 interface ActiveStaffAssignment {
@@ -160,7 +173,24 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
   );
   const [assignments, setAssignments] = useState<ActiveStaffAssignment[]>([]);
   const [selectedListingId, setSelectedListingId] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<StaffDeskTabId>('overview');
+  const [activeTab, setActiveTab] = useState<StaffDeskTabId>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    const qp = new URLSearchParams(window.location.search).get('tab');
+    if (qp === 'real_estate' || qp === 'property_visits') return 'property_visits';
+    if (qp === 'shop_kitchen' || qp === 'print_queue' || qp === 'bookings_checkin') {
+      return qp;
+    }
+    return 'overview';
+  });
+  const [staffRealEstateListings, setStaffRealEstateListings] = useState<
+    Array<{
+      id: string;
+      title: string;
+      locality: string;
+      hubId?: string | null;
+      listing_vertical?: string | null;
+    }>
+  >([]);
   const [enquiriesSubView, setEnquiriesSubView] = useState<
     'enquiries' | 'reviews'
   >('enquiries');
@@ -450,6 +480,7 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
         canQuickStock: false,
         canPrintQueue: false,
         canBookingsCheckin: false,
+        canPropertyVisits: false,
         canCounterPos: false,
       };
     }
@@ -501,6 +532,12 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
     const canBookingsCheckin =
       ownerAllowsBookings && scopes.includes('booking_checkin');
 
+    const canPropertyVisits = Boolean(
+      scopes.includes('property_visits') ||
+        scopes.includes('visit_desk') ||
+        v === 'real_estate'
+    );
+
     const ownerAllowsPos = Boolean(
       ownerEntitlements?.is_super_admin_bypass ||
         ownerCan('counter_qr_posters') ||
@@ -526,9 +563,43 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
       canQuickStock,
       canPrintQueue,
       canBookingsCheckin,
+      canPropertyVisits,
       canCounterPos,
     };
   }, [activeAssignment, ownerEntitlements, ownerCan]);
+
+  useEffect(() => {
+    const ownerId = activeAssignment?.ownerId;
+    if (!ownerId || !permittedDesks.canPropertyVisits || !isSupabaseConfigured()) {
+      setStaffRealEstateListings([]);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const { data } = await supabase
+          .from('listings')
+          .select('id, title, locality, hub_id, listing_vertical')
+          .eq('owner_id', ownerId)
+          .order('created_at', { ascending: false });
+        if (!active || !Array.isArray(data)) return;
+        const rows = (data as Array<Record<string, unknown>>).map((r) => ({
+          id: String(r.id),
+          title: String(r.title || 'Property'),
+          locality: String(r.locality || 'Churachandpur'),
+          hubId: r.hub_id ? String(r.hub_id) : null,
+          listing_vertical: r.listing_vertical ? String(r.listing_vertical) : null,
+        }));
+        const realEstateOnly = rows.filter((r) => r.listing_vertical === 'real_estate');
+        setStaffRealEstateListings(realEstateOnly.length > 0 ? realEstateOnly : rows);
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [activeAssignment?.ownerId, permittedDesks.canPropertyVisits]);
 
   const navGroups = useMemo<WorkspaceNavGroup[]>(() => {
     const operationalItems: WorkspaceNavGroup['items'] = [];
@@ -571,6 +642,14 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
         label: 'Bookings & Check-In',
         shortLabel: 'Check-In',
         icon: Calendar,
+      });
+    }
+    if (permittedDesks.canPropertyVisits) {
+      operationalItems.push({
+        id: 'property_visits',
+        label: 'Property Site Visits',
+        shortLabel: 'Site Visits',
+        icon: Home,
       });
     }
     if (permittedDesks.canCounterPos) {
@@ -622,6 +701,7 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
     if (permittedDesks.canQuickStock) allowedIds.add('quick_stock');
     if (permittedDesks.canPrintQueue) allowedIds.add('print_queue');
     if (permittedDesks.canBookingsCheckin) allowedIds.add('bookings_checkin');
+    if (permittedDesks.canPropertyVisits) allowedIds.add('property_visits');
     if (permittedDesks.canCounterPos) allowedIds.add('counter_pos');
     return allowedIds.has(activeTab) ? activeTab : 'overview';
   }, [activeTab, permittedDesks]);
@@ -1413,6 +1493,39 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
               ]}
               onNotice={setToastBanner}
             />
+          )}
+
+        {/* PERMITTED DESK 5B: PROPERTY SITE VISITS & ARRIVAL QR DESK */}
+        {resolvedActiveTab === 'property_visits' &&
+          activeAssignment &&
+          permittedDesks.canPropertyVisits && (
+            <div className="space-y-4" data-testid="staff-property-visits-desk">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <DeskScannerButton
+                  label="Scan site-visit QR"
+                  mode="single"
+                  accept={['site_visit']}
+                  testId="staff-site-visit-scan-btn"
+                />
+              </div>
+              <OwnerRealEstateManager
+                isStaffMode={true}
+                activeListingId={staffRealEstateListings[0]?.id || activeAssignment.listingId}
+                listings={
+                  staffRealEstateListings.length > 0
+                    ? staffRealEstateListings
+                    : [
+                        {
+                          id: activeAssignment.listingId,
+                          title: activeAssignment.listingTitle,
+                          locality: activeAssignment.listingLocality,
+                          hubId: activeAssignment.listingHubId,
+                          listing_vertical: activeAssignment.listingVertical,
+                        },
+                      ]
+                }
+              />
+            </div>
           )}
 
         {/* PERMITTED DESK 6: COUNTER POS LAUNCHER */}

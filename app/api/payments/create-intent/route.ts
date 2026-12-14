@@ -54,15 +54,27 @@ export async function POST(req: NextRequest) {
     }
 
     const supabaseAdmin = createServerSupabaseAdminClient();
-    const {
+    let {
       data: { user },
       error: authError,
     } = await supabaseAdmin.auth.getUser(token);
 
+    if ((authError || !user?.id) && (!authError || !/jwt|expired|invalid.*token|sub claim|bad_jwt/i.test(authError.message || ''))) {
+      await new Promise((r) => setTimeout(r, 250));
+      const retry = await supabaseAdmin.auth.getUser(token);
+      user = retry.data.user;
+      authError = retry.error;
+    }
+
     if (authError || !user?.id) {
+      const isTransient = Boolean(authError && /fetch|timeout|ECONNRESET|network|502|503|504/i.test(authError.message || ''));
       return NextResponse.json(
-        { error: 'Invalid or expired session. Please sign in again.' },
-        { status: 401 }
+        {
+          error: isTransient
+            ? 'Authentication verification temporarily timed out. Please try again.'
+            : 'Invalid or expired session. Please sign in again.',
+        },
+        { status: isTransient ? 503 : 401 }
       );
     }
 

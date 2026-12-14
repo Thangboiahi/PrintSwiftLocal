@@ -233,7 +233,7 @@ export function VirtualTour360Viewer({
   const [autoPan, setAutoPan] = useState(false);
   const [gyroSupported, setGyroSupported] = useState(false);
   const [gyroOn, setGyroOn] = useState(false);
-  const [stripOpen, setStripOpen] = useState(true);
+  const [stripOpen, setStripOpen] = useState(variant === 'immersive');
   const [callout, setCallout] = useState<PanoramaHotspot | null>(null);
   const [hudNote, setHudNote] = useState<string | null>(null);
 
@@ -534,10 +534,10 @@ export function VirtualTour360Viewer({
     >
       <style>{VT_CSS}</style>
 
-      {/* Render surface */}
+      {/* Render surface (isolated at z-[1] so PSV markers/arrows stay below vt-activate and HUD) */}
       <div
         ref={containerRef}
-        className="absolute inset-0"
+        className="absolute inset-0 z-[1] overflow-hidden"
         style={{ touchAction: isInteractive ? 'none' : 'pan-y', display: mode === 'fallback' ? 'none' : 'block' }}
       />
 
@@ -557,7 +557,7 @@ export function VirtualTour360Viewer({
       )}
 
       {isLoading && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center">
+        <div className="pointer-events-none absolute inset-0 z-[2] grid place-items-center">
           <div className="dd-shimmer absolute inset-0 opacity-30" />
           <Loader2 className="relative h-7 w-7 animate-spin text-white/80" aria-hidden />
         </div>
@@ -568,7 +568,9 @@ export function VirtualTour360Viewer({
         <button
           type="button"
           onClick={() => setIsInteractive(true)}
-          className="absolute inset-0 z-[3] flex items-end justify-center bg-gradient-to-t from-black/55 via-black/10 to-transparent pb-16"
+          className={`absolute inset-0 z-[3] flex justify-center bg-gradient-to-t from-black/55 via-black/15 to-transparent cursor-pointer ${
+            scenes.length > 1 && !minimalHud ? 'items-center pb-4' : 'items-end pb-14'
+          }`}
           style={{ touchAction: 'pan-y' }}
           data-testid="vt-activate"
           aria-label="Tap to explore the 360° tour"
@@ -582,9 +584,9 @@ export function VirtualTour360Viewer({
       {/* ── Floating HUD ── */}
       {!minimalHud && (
         <>
-          <div className="pointer-events-none absolute left-3 top-3 z-[4] flex max-w-[70%] flex-wrap items-center gap-1.5">
+          <div className="pointer-events-none absolute left-3 top-3 z-[4] flex max-w-[calc(100%-10.5rem)] flex-wrap items-center gap-1.5">
             <span
-              className="pointer-events-auto inline-flex min-h-[32px] items-center gap-1.5 truncate rounded-full bg-black/60 px-3 text-xs font-bold text-white backdrop-blur-md"
+              className="pointer-events-auto inline-flex min-h-[32px] max-w-full items-center gap-1.5 truncate rounded-full bg-black/60 px-3 text-xs font-bold text-white backdrop-blur-md"
               data-testid="vt-scene-pill"
             >
               <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -628,12 +630,12 @@ export function VirtualTour360Viewer({
           </div>
 
           {scenes.length > 1 && (
-            <div className="absolute inset-x-0 bottom-0 z-[4] px-2 pb-2">
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] px-2 pb-2">
               <div className="mx-auto flex max-w-full flex-col items-center">
                 <button
                   type="button"
                   onClick={() => setStripOpen((v) => !v)}
-                  className="mb-1 inline-flex min-h-[32px] items-center gap-1 rounded-full bg-black/55 px-3 text-[11px] font-bold text-white backdrop-blur-md"
+                  className="pointer-events-auto mb-1 inline-flex min-h-[44px] items-center gap-1 rounded-full bg-black/60 px-3.5 text-[11px] font-bold text-white backdrop-blur-md cursor-pointer"
                   aria-expanded={stripOpen}
                 >
                   {stripOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
@@ -646,7 +648,7 @@ export function VirtualTour360Viewer({
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: 12 }}
                       transition={{ duration: 0.18 }}
-                      className="flex max-w-full gap-2 overflow-x-auto overscroll-contain rounded-2xl bg-black/45 p-1.5 backdrop-blur-md [scrollbar-width:none]"
+                      className="pointer-events-auto flex max-w-full gap-2 overflow-x-auto overscroll-contain rounded-2xl bg-black/45 p-1.5 backdrop-blur-md [scrollbar-width:none]"
                       data-testid="vt-scene-strip"
                     >
                       {scenes.map((s, i) => {
@@ -802,7 +804,7 @@ function FallbackPanorama({
   return (
     <div
       ref={scrollRef}
-      className="absolute inset-0 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none]"
+      className="absolute inset-0 z-[1] overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none]"
       data-testid="vt-fallback"
       onPointerDown={(e) => {
         drag.current = { x: e.clientX, left: scrollRef.current?.scrollLeft || 0, moved: false };

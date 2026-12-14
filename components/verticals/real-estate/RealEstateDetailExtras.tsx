@@ -124,12 +124,29 @@ export function RealEstateDetailExtras({
   );
   const hasTour = scenes.length > 0;
   const [tab, setTab] = useState<HeroTab>(hasTour ? 'tour' : 'map');
+  const [focusLayout, setFocusLayout] = useState(false);
   const [immersiveOpen, setImmersiveOpen] = useState(false);
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null);
   const specs = extendedSpecsFromProfile(profile);
   const showExactPin = profile.show_exact_pin !== false;
   const nearby = useNearbyEssentials(listingId);
   const nearbyGroups = nearby ? groupNearby(nearby) : [];
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const t = new URLSearchParams(window.location.search).get('t')?.toLowerCase();
+    if (t === 'tour' && hasTour) {
+      queueMicrotask(() => {
+        setTab('tour');
+        setFocusLayout(false);
+      });
+    } else if (t === 'layout' || t === 'map') {
+      queueMicrotask(() => {
+        setTab('map');
+        setFocusLayout(t === 'layout');
+      });
+    }
+  }, [hasTour]);
 
   const pricePerSqft = formatPricePerSqft(profile.price_inr, profile.area_sqft, profile.deal_type);
   const specCells: Array<{ label: string; value: string }> = [];
@@ -181,7 +198,7 @@ export function RealEstateDetailExtras({
   );
 
   return (
-    <div className="space-y-4" data-testid="re-detail-extras">
+    <div className="space-y-4" data-testid="re-detail-extras" data-active-tab={tab}>
       {/* v40s: Plot #N of M in [Layout] switcher */}
       {layoutId && <LayoutPlotSwitcherChip listingId={listingId} layoutId={layoutId} />}
 
@@ -250,6 +267,7 @@ export function RealEstateDetailExtras({
             showExactPin={showExactPin}
             layoutId={profile.layout_id ?? null}
             plotNumber={profile.plot_number ?? null}
+            focusLayout={focusLayout}
           />
         )}
       </div>
@@ -315,7 +333,7 @@ export function RealEstateDetailExtras({
                     <li key={it.id} className="flex items-center gap-2">
                       <Link
                         href={`/explore?listing=${it.id}`}
-                        className="min-h-[36px] min-w-0 flex-1 truncate py-1 text-xs font-semibold text-[var(--ps-text)] hover:text-[var(--ps-accent)]"
+                        className="inline-flex min-h-[44px] min-w-0 flex-1 items-center truncate py-1 text-xs font-semibold text-[var(--ps-text)] hover:text-[var(--ps-accent)]"
                       >
                         {it.title}
                       </Link>
@@ -328,7 +346,7 @@ export function RealEstateDetailExtras({
                           target="_blank"
                           rel="noopener noreferrer"
                           aria-label={`Directions to ${it.title}`}
-                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-accent)]"
+                          className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-accent)]"
                         >
                           <Navigation className="h-3.5 w-3.5" />
                         </a>

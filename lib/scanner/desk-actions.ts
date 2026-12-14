@@ -135,10 +135,18 @@ export async function verifyEventTicket(code: string, otp: string | null, opts: 
 
 export async function verifySiteVisit(visitId: string, code: string | null): Promise<DeskFeedback> {
   const res = await call('verify_site_visit_checkin_qr', { p_visit_id: visitId, p_token_or_code: code ?? visitId });
+  if (res.replay || res.code === 'already_checked_in') {
+    return {
+      tone: 'error',
+      title: 'Visit already checked in',
+      detail: `${String(res.listing_title ?? '')}${res.listing_title ? ' · ' : ''}Replay refused`,
+      data: res,
+    };
+  }
   if (!res.ok) return errorFeedback(res, 'Visit check-in refused');
   return {
-    tone: res.replay ? 'warning' : 'success',
-    title: res.replay ? 'Visit already checked in' : 'Buyer arrived',
+    tone: 'success',
+    title: 'Buyer arrived',
     detail: String(res.listing_title ?? ''),
     data: res,
   };

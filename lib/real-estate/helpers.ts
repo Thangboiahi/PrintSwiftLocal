@@ -131,3 +131,29 @@ export function formatSangamArea(areaSqft: number): string {
   return `${sqft.toLocaleString('en-IN')} sq.ft`;
 }
 
+export function formatPropertyAreaForUnit(
+  areaSqft: number,
+  areaUnit?: 'sqft' | 'sqm' | 'sangam' | 'acre' | string | null
+): string {
+  const sqft = Number.isFinite(areaSqft) ? Math.max(0, Number(areaSqft)) : 0;
+  if (sqft <= 0) return '';
+  const unit = (areaUnit || 'sangam').toLowerCase();
+  if (unit === 'sangam') {
+    const sangam = sqft / SQFT_PER_SANGAM;
+    return `${sangam.toFixed(2)} Sangam (${Math.round(sqft).toLocaleString('en-IN')} sq.ft)`;
+  }
+  if (unit === 'sqm') {
+    const sqm = Math.round(sqft / 10.7639104);
+    return `${sqm.toLocaleString('en-IN')} m² (${Math.round(sqft).toLocaleString('en-IN')} sq.ft)`;
+  }
+  if (unit === 'acre') {
+    const acre = sqft / 43560;
+    return `${acre.toFixed(2)} Acre (${Math.round(sqft).toLocaleString('en-IN')} sq.ft)`;
+  }
+  if (unit === 'hectare') {
+    const ha = sqft / 107639.104;
+    return `${ha.toFixed(2)} ha (${Math.round(sqft).toLocaleString('en-IN')} sq.ft)`;
+  }
+  return `${Math.round(sqft).toLocaleString('en-IN')} sq.ft`;
+}
+

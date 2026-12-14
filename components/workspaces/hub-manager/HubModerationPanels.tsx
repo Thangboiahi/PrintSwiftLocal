@@ -1275,7 +1275,7 @@ export function HubListingsAndClaimsPanel({
                       <button
                         type="button"
                         onClick={() => onOpenListingOnMap(item.id)}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                       >
                         <MapPin className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                         <span>Map</span>
@@ -1294,7 +1294,7 @@ export function HubListingsAndClaimsPanel({
                             touched: false,
                           })
                         }
-                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                       >
                         <Check className="h-3.5 w-3.5" />
                         <span>Approve</span>
@@ -1312,7 +1312,7 @@ export function HubListingsAndClaimsPanel({
                           touched: false,
                         })
                       }
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 text-xs font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 text-xs font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
                     >
                       <AlertCircle className="h-3.5 w-3.5" />
                       <span>Request Changes</span>
@@ -1330,7 +1330,7 @@ export function HubListingsAndClaimsPanel({
                             touched: false,
                           })
                         }
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
                       >
                         <PauseCircle className="h-3.5 w-3.5" />
                         <span>Pause</span>

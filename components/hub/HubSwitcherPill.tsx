@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, Loader2, MapPin } from 'lucide-react';
 import { useHub } from '@/components/providers/AppConfigProvider';
+import { useHydrated } from '@/hooks/useHydrated';
 import { UnifiedHubModal } from './UnifiedHubModal';
 
 export interface HubSwitcherPillProps {
@@ -16,7 +17,9 @@ export function HubSwitcherPill({
   onActionComplete,
   className = '',
 }: HubSwitcherPillProps) {
+  const isHydrated = useHydrated();
   const { activeHub, isSwitchingHub } = useHub();
+  const hubDisplayName = isHydrated ? (activeHub?.name || 'Churachandpur') : 'Churachandpur';
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const handleOpen = (e: React.MouseEvent) => {
@@ -32,7 +35,7 @@ export function HubSwitcherPill({
             type="button"
             onClick={handleOpen}
             data-testid="hub-switcher-logo-pill"
-            aria-label={`Current service hub: ${activeHub?.name || 'Churachandpur'}. Click to switch hub.`}
+            aria-label={`Current service hub: ${hubDisplayName}. Click to switch hub.`}
             className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] px-0 py-0 h-auto bg-transparent border-0 leading-none transition-colors cursor-pointer group/hub select-none outline-none"
           >
             {isSwitchingHub ? (
@@ -41,7 +44,7 @@ export function HubSwitcherPill({
               <MapPin className="w-2.5 h-2.5 text-theme-primary shrink-0" />
             )}
             <span className="max-w-[96px] sm:max-w-[140px] truncate">
-              {activeHub?.name || 'Churachandpur'}
+              {hubDisplayName}
             </span>
             <ChevronDown className="w-2.5 h-2.5 text-[var(--ps-text-muted)] group-hover/hub:text-theme-primary transition-colors shrink-0" />
           </button>
@@ -54,7 +57,7 @@ export function HubSwitcherPill({
           >
             <span className="inline-flex items-center gap-2 min-w-0">
               <MapPin className="w-3.5 h-3.5 text-theme-primary shrink-0" />
-              <span className="truncate">{activeHub?.name || 'Churachandpur'} Hub</span>
+              <span className="truncate">{hubDisplayName} Hub</span>
             </span>
             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
               {isSwitchingHub && <Loader2 className="w-3 h-3 animate-spin" />}
@@ -75,7 +78,7 @@ export function HubSwitcherPill({
               <MapPin className="w-3.5 h-3.5 text-theme-primary shrink-0" />
             )}
             <span className="max-w-[78px] sm:max-w-[130px] truncate">
-              {activeHub?.name || 'Churachandpur'}
+              {hubDisplayName}
             </span>
             <ChevronDown className="w-3 h-3 text-[var(--ps-text-muted)] shrink-0" />
           </button>

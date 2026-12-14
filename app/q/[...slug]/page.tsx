@@ -60,7 +60,9 @@ export default async function QRoutePage({
   const enc = encodeURIComponent;
   switch (intent.kind) {
     case 'listing':
-      return redirect(`/listing/${enc(intent.listingId)}?${await qrLandingParams(intent.listingId)}`);
+      return redirect(
+        `/listing/${enc(intent.listingId)}?${intent.tab ? `t=${enc(intent.tab)}&` : ''}${await qrLandingParams(intent.listingId)}`
+      );
     case 'table':
       return redirect(
         `/listing/${enc(intent.listingId)}?action=restaurant&table=${enc(intent.table)}&${await qrLandingParams(intent.listingId)}`

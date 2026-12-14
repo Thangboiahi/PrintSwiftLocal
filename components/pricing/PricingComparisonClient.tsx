@@ -912,28 +912,54 @@ export function PricingComparisonClient({
 
     setCheckingOutPlanId(plan.id);
     try {
-      const {
+      let {
         data: { session },
       } = await supabase.auth.getSession();
+      if (
+        !session?.access_token ||
+        (typeof session.expires_at === 'number' && session.expires_at * 1000 < Date.now() + 30_000)
+      ) {
+        const refreshed = await supabase.auth.refreshSession().catch(() => null);
+        if (refreshed?.data?.session?.access_token) {
+          session = refreshed.data.session;
+        }
+      }
       if (!session?.access_token) {
         router.push(`/login?next=${encodeURIComponent('/pricing')}`);
         return;
       }
 
-      const res = await fetch('/api/payments/create-intent', {
+      const payloadBody = JSON.stringify({
+        purpose: 'bulletin_subscription',
+        planId: plan.id,
+        billingCycle: checkoutCycle,
+        founding_enrollment_requested:
+          foundingOptIn && (checkoutCycle === 'quarterly' || checkoutCycle === 'yearly'),
+      });
+
+      let res = await fetch('/api/payments/create-intent', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({
-          purpose: 'bulletin_subscription',
-          planId: plan.id,
-          billingCycle: checkoutCycle,
-          founding_enrollment_requested:
-            foundingOptIn && (checkoutCycle === 'quarterly' || checkoutCycle === 'yearly'),
-        }),
+        body: payloadBody,
       });
+
+      if (res.status === 401) {
+        const refreshed = await supabase.auth.refreshSession().catch(() => null);
+        const freshToken = refreshed?.data?.session?.access_token;
+        if (freshToken) {
+          res = await fetch('/api/payments/create-intent', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${freshToken}`,
+            },
+            body: payloadBody,
+          });
+        }
+      }
 
       const json = (await res.json().catch(() => ({}))) as {
         intent?: PaymentIntentRecord;
@@ -1558,7 +1584,7 @@ export function PricingComparisonClient({
                       void handleSubscribeCheckout(plan, cycleMeta.matchedSlabId)
                     }
                     data-testid={`pricing-card-cta-${plan.slug}`}
-                    className={`h-9 w-full rounded-xl px-4 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity ${
+                    className={`min-h-[44px] w-full rounded-xl px-4 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-opacity ${
                       isPlanCtaDisabled
                         ? 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-not-allowed opacity-75'
                         : isPopularPaid || isHighlightedFromUrl || canRenewCurrentPlan

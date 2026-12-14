@@ -1176,14 +1176,14 @@ export function RestaurantMenuClient({
                       }
                       title={dishSaved ? 'Saved' : 'Save dish'}
                       data-testid={`save-menu-item-${item.id}`}
-                      className={`inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors cursor-pointer ${
+                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md border transition-colors cursor-pointer ${
                         dishSaved
                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
                           : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)]'
                       }`}
                     >
                       <Bookmark
-                        className={`h-3 w-3 ${dishSaved ? 'fill-current' : ''}`}
+                        className={`h-3.5 w-3.5 ${dishSaved ? 'fill-current' : ''}`}
                         aria-hidden="true"
                       />
                     </button>
@@ -1193,9 +1193,9 @@ export function RestaurantMenuClient({
                         title={`Pick N Drop ${item.name}`}
                         aria-label={`Book Pick N Drop for ${item.name}`}
                         data-testid={`pnd-menu-item-${item.id}`}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] transition-colors"
                       >
-                        <Truck className="h-3 w-3" aria-hidden="true" />
+                        <Truck className="h-3.5 w-3.5" aria-hidden="true" />
                       </Link>
                     )}
                     <ShareButton
@@ -1211,7 +1211,7 @@ export function RestaurantMenuClient({
                       priceLabel={formatPriceOrRequest(item.base_price_inr)}
                       label={`Share ${item.name}`}
                       testId={`share-menu-item-${item.id}`}
-                      className="h-6 w-6"
+                      className="min-h-[44px] min-w-[44px]"
                     />
                   </div>
                 </div>

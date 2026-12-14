@@ -70,7 +70,7 @@ export function ExploreSheetSizeToggle({
   const stopProp = (e: React.SyntheticEvent) => e.stopPropagation();
 
   const btnClass = (active: boolean) =>
-    `relative inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer after:content-[''] after:absolute after:-inset-y-2 after:inset-x-0 ${
+    `relative inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer ${
       active
         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
@@ -757,7 +757,7 @@ export function ExploreUnifiedSheet({
                   ? 'desktop-header-reload-btn'
                   : 'mobile-sheet-reload-btn'
               }
-              className="relative inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 transition-colors shrink-0 cursor-pointer after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1"
+              className="relative inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
             >
               <RotateCcw
                 className={`w-3.5 h-3.5 ${isFeedRefreshing ? 'animate-spin' : ''}`}

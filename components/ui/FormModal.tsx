@@ -180,6 +180,10 @@ export function FormModal({
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    // React synthetic events bubble up the React tree across createPortal boundaries;
+    // prevent a nested FormModal (e.g. VirtualTourEditorModal inside PropertyEditorModal)
+    // from submitting its parent FormModal.
+    e.stopPropagation();
     if (isSubmitting) return;
     setSubmitAttempted(true);
     onSubmitAttempt?.();

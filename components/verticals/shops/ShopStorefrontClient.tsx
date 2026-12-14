@@ -922,7 +922,7 @@ export function ShopStorefrontClient({
                       aria-label={prodSaved ? `Remove ${prod.title} from saved` : `Save ${prod.title}`}
                       title={prodSaved ? 'Saved' : 'Save item'}
                       data-testid={`save-shop-item-${prod.id}`}
-                      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition-colors cursor-pointer ${
                         prodSaved
                           ? 'text-[var(--ps-accent)]'
                           : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)]'
@@ -953,7 +953,7 @@ export function ShopStorefrontClient({
                         title={`Pick N Drop ${prod.title}`}
                         aria-label={`Book Pick N Drop for ${prod.title}`}
                         data-testid={`pnd-shop-item-${prod.id}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] transition-colors"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] transition-colors"
                       >
                         <Truck className="h-3.5 w-3.5" aria-hidden="true" />
                       </Link>

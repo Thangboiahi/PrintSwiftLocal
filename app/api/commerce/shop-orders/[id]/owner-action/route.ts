@@ -93,7 +93,11 @@ export async function POST(
     if (action === 'verify_otp_handover') {
       const otp = String(body.otp ?? body.pickupOtp ?? '').trim();
       const directPaymentConfirmed = Boolean(
-        body.directPaymentConfirmed ?? body.direct_payment_confirmed ?? false
+        body.directPaymentConfirmed ??
+          body.direct_payment_confirmed ??
+          body.directPaymentCollected ??
+          body.direct_payment_collected ??
+          false
       );
       if (!otp) {
         return NextResponse.json(

@@ -1,18 +1,26 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, Grid3x3, Loader2, MapPinned, Pencil, Plus } from 'lucide-react';
+import { ChevronDown, Grid3x3, Loader2, MapPinned, Pencil, Plus, QrCode } from 'lucide-react';
 import { FormModal, useFormModalValidation } from '@/components/ui/FormModal';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { showToast } from '@/components/ui/ToastProvider';
 import { useAuth } from '@/lib/auth';
+import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
+import { hasFeature } from '@/lib/subscriptions/feature-catalog';
 import { parsePlotRing, polygonVisualCenter } from '@/lib/maps/plot-snap';
 import { sqftToSangam } from '@/lib/real-estate/layout-splitter';
 import { ROAD_SURFACE_LABELS } from '@/lib/real-estate/specs';
 import { buildExploreRoute, buildListingRoute } from '@/lib/routes';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+
+const QrKitStudioModal = dynamic(
+  () => import('@/components/scanner/QrKitStudioModal'),
+  { ssr: false }
+);
 
 /**
  * v40s: Owner "Layouts / Colonies" manager (Properties tab).
@@ -300,7 +308,13 @@ export function PropertyLayoutsManager({ refreshKey = 0, onCountChange, onCreate
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [flipping, setFlipping] = useState<string | null>(null);
   const [editing, setEditing] = useState<LayoutRow | null>(null);
+  const [qrTarget, setQrTarget] = useState<{ id: string; title: string } | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const { entitlements: qrEntitlements, loading: qrEntitlementsLoading } =
+    useEffectiveEntitlements(userId, qrTarget?.id ?? null);
+  const qrBrandedUnlocked =
+    Boolean(qrEntitlements?.is_super_admin_bypass) ||
+    hasFeature(qrEntitlements, 'counter_qr_posters');
 
   const load = useCallback(async () => {
     if (!userId || !isSupabaseConfigured()) {
@@ -513,6 +527,27 @@ export function PropertyLayoutsManager({ refreshKey = 0, onCountChange, onCreate
                     <MapPinned className="h-3.5 w-3.5" /> Open Layout on Map
                   </Link>
                 )}
+                {(() => {
+                  const publishedPlot =
+                    l.plots.find((p) => p.listingStatus === 'published' || p.listingStatus === 'approved') ||
+                    l.plots[0];
+                  if (!publishedPlot) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQrTarget({
+                          id: publishedPlot.listingId,
+                          title: l.name || 'Colony Layout',
+                        })
+                      }
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                      data-testid={`layout-qr-btn-${l.id}`}
+                    >
+                      <QrCode className="h-3.5 w-3.5" /> Layout QR
+                    </button>
+                  );
+                })()}
               </div>
             </div>
             <AnimatePresence initial={false}>
@@ -571,6 +606,22 @@ export function PropertyLayoutsManager({ refreshKey = 0, onCountChange, onCreate
           onChanged?.();
         }}
       />
+
+      {qrTarget && (
+        <QrKitStudioModal
+          open
+          listing={{
+            id: qrTarget.id,
+            title: qrTarget.title,
+            vertical: 'real_estate',
+          }}
+          brandedUnlocked={qrBrandedUnlocked}
+          entitlementLoading={qrEntitlementsLoading}
+          initialTemplate="colony_layout"
+          onUpgrade={() => window.location.assign('/pricing')}
+          onClose={() => setQrTarget(null)}
+        />
+      )}
     </div>
   );
 }

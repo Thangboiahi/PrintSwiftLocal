@@ -126,7 +126,7 @@ export function RealEstateModerationChecks({
                     type="button"
                     data-testid={`re-moderation-tour-${listingId}`}
                     onClick={() => setTourOpen(true)}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-1 font-bold text-sky-700 dark:text-sky-300 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 font-bold text-sky-700 dark:text-sky-300 cursor-pointer"
                   >
                     <View className="h-3.5 w-3.5" />
                     Preview 360° ({scenes.length})

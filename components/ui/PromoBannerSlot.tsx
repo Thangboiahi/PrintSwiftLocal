@@ -27,6 +27,7 @@ import {
   type TargetMatchContext,
 } from '@/lib/targeting/matchTargetScope';
 import { useActiveTargetContext } from '@/lib/targeting/useActiveTargetContext';
+import { useHydrated } from '@/hooks/useHydrated';
 
 export interface PromoBannerSlotProps {
   placement?: AppBannerPlacement | 'any';
@@ -196,6 +197,7 @@ export function PromoBannerSlot({
   requireScopedTarget = false,
   hidden = false,
 }: PromoBannerSlotProps) {
+  const isHydrated = useHydrated();
   const { banners } = useAppConfig();
   const activeTargetContext = useActiveTargetContext(targetContext);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -312,6 +314,7 @@ export function PromoBannerSlot({
   }, [count, isPaused, hidden]);
 
   if (
+    !isHydrated ||
     hidden ||
     !activeBanner ||
     (!activeBanner.title?.trim() && !activeBanner.subtitle?.trim())

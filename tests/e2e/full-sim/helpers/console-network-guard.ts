@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { BASE_URL, SUPABASE_URL } from './env';
+import { BASE_URL, OUT_DIR, SUPABASE_URL } from './env';
 import { ledger } from './ledger';
 
 const IGNORED_NET = [
@@ -30,12 +32,52 @@ export function attachGuard(page: Page, chapter: string, label: string) {
   const here = () => page.url().replace(BASE_URL, '') || '/';
   const once = (k: string) => (seen.has(k) ? false : (seen.add(k), true));
   const tag = `${label}`;
+  const stackLogPath = path.join(OUT_DIR, 'pageerror-stacks.log');
 
   page.on('pageerror', (err) => {
+    const curUrl = here();
+    try {
+      fs.mkdirSync(path.dirname(stackLogPath), { recursive: true });
+      fs.appendFileSync(
+        stackLogPath,
+        JSON.stringify({
+          at: new Date().toISOString(),
+          kind: 'pageerror',
+          tag,
+          url: curUrl,
+          message: err.message,
+          stack: err.stack || '',
+        }) + '\n'
+      );
+      void page
+        .evaluate(() => ({
+          readyState: document.readyState,
+          hasWorkspaceSkeleton: !!document.querySelector('[data-testid="workspace-route-skeleton"]'),
+          hasBrandLoader: !!document.querySelector('[data-testid="app-brand-loader"]'),
+          hasHeaderSkeleton: !!document.querySelector('[data-testid="header-auth-skeleton"]'),
+          hasErrorBoundary: !!document.querySelector('[data-testid="global-error-boundary-fallback"]'),
+          headChildCount: document.head?.children?.length ?? 0,
+        }))
+        .then((domState) => {
+          fs.appendFileSync(
+            stackLogPath,
+            JSON.stringify({
+              at: new Date().toISOString(),
+              kind: 'domState',
+              tag,
+              url: curUrl,
+              domState,
+            }) + '\n'
+          );
+        })
+        .catch(() => {});
+    } catch {
+      // ignore logging error
+    }
     const m = err.message.split('\n')[0].slice(0, 300);
-    if (!once(`pe:${here()}:${m}`)) return;
+    if (!once(`pe:${curUrl}:${m}`)) return;
     guardTotals.pageErrors++;
-    ledger({ kind: 'guard', chapter, title: 'pageerror', detail: `[${tag}] ${here()} :: ${m}` });
+    ledger({ kind: 'guard', chapter, title: 'pageerror', detail: `[${tag}] ${curUrl} :: ${m}` });
   });
   page.on('console', (msg) => {
     const t = msg.text();
