@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Home, MapPin, Navigation, Printer, Sparkles, Timer } from 'lucide-react';
+import { Printer, Sparkles, Timer } from 'lucide-react';
 import {
   ListingCard,
   type ListingCardProps,
@@ -28,6 +28,8 @@ export interface MapCardRegistryProps extends ListingCardProps {
   distanceFromAnchorKm?: number | null;
   distanceAnchorLabel?: string | null;
   isPinnedSelected?: boolean;
+  variant?: 'list' | 'floating';
+  onDismiss?: () => void;
 }
 
 const TURNAROUND_LABELS: Record<string, string> = {
@@ -49,13 +51,50 @@ export function MapCardRegistry({
   distanceFromAnchorKm,
   distanceAnchorLabel,
   isPinnedSelected = false,
+  variant = 'list',
+  onDismiss,
   ...cardProps
 }: MapCardRegistryProps) {
   const { item, printProfile } = cardProps;
   const vertical = resolveListingVertical(item, Boolean(printProfile));
 
   const renderCardContent = () => {
-    // 1. Public & Government Services (`public_civic`) -> Terminal Civic Card
+    // 1. Real Estate & Properties (`real_estate`) -> Single Unified Elevated Real Estate Card
+    if (vertical === 'real_estate') {
+      return (
+        <RealEstateMapCard
+          item={item}
+          variant={variant}
+          isSaved={cardProps.isSaved}
+          isHovered={cardProps.isHovered}
+          isSelected={cardProps.isSelected}
+          isMobileLandscape={cardProps.isMobileLandscape}
+          showOutsideViewportBadge={cardProps.showOutsideViewportBadge}
+          routeEstimate={cardProps.activeRouteEstimate}
+          onMouseEnter={cardProps.onMouseEnter}
+          onMouseLeave={cardProps.onMouseLeave}
+          onOpenSummary={() => onOpenSummary(item)}
+          onCenterOnMap={cardProps.onCenterOnMap}
+          onToggleSave={cardProps.onToggleSave}
+          onGetDirections={cardProps.onGetDirections}
+          onDismiss={onDismiss}
+        />
+      );
+    }
+
+    // 2. Floating map card for non-RE verticals uses unified ListingCard (with × dismiss + Directions + Bookmark parity)
+    if (variant === 'floating') {
+      return (
+        <ListingCard
+          {...cardProps}
+          variant="floating"
+          onDismiss={onDismiss}
+          onExpandDetails={() => onOpenSummary(item)}
+        />
+      );
+    }
+
+    // 3. Public & Government Services (`public_civic`) -> Terminal Civic Card
     if (vertical === 'public_civic') {
       return (
         <CivicMapCard
@@ -74,7 +113,7 @@ export function MapCardRegistry({
       );
     }
 
-    // 2. Print & Digital Services (`print_digital`) -> Enhanced Print-aware card (strictly entitlement-gated)
+    // 4. Print & Digital Services (`print_digital`) -> Enhanced Print-aware card (strictly entitlement-gated)
     if (vertical === 'print_digital') {
       const summary = item.vertical_summary || {};
       const caps = resolveListingLiveCapabilities(item, printProfile);
@@ -125,32 +164,14 @@ export function MapCardRegistry({
           )}
           <ListingCard
             {...cardProps}
+            variant="list"
             onExpandDetails={() => onOpenSummary(item)}
           />
         </div>
       );
     }
 
-    // 3. Real Estate & Properties (`real_estate`) -> Distinct Violet Property Card
-    if (vertical === 'real_estate') {
-      return (
-        <RealEstateMapCard
-          item={item}
-          isSaved={cardProps.isSaved}
-          isHovered={cardProps.isHovered}
-          isSelected={cardProps.isSelected}
-          isMobileLandscape={cardProps.isMobileLandscape}
-          showOutsideViewportBadge={cardProps.showOutsideViewportBadge}
-          onMouseEnter={cardProps.onMouseEnter}
-          onMouseLeave={cardProps.onMouseLeave}
-          onOpenSummary={() => onOpenSummary(item)}
-          onCenterOnMap={cardProps.onCenterOnMap}
-          onToggleSave={cardProps.onToggleSave}
-        />
-      );
-    }
-
-    // 4. Bookable Venues & Turfs (`booking_venue`) -> Distinct Emerald Calendar Card
+    // 5. Bookable Venues & Turfs (`booking_venue`) -> Distinct Emerald Calendar Card
     if (vertical === 'booking_venue') {
       return (
         <BookingMapCard
@@ -170,7 +191,7 @@ export function MapCardRegistry({
       );
     }
 
-    // 5. Hotels, Homestays & Lodges (`hotel_stay`) -> Distinct Indigo Nightly Stay Card
+    // 6. Hotels, Homestays & Lodges (`hotel_stay`) -> Distinct Indigo Nightly Stay Card
     if (vertical === 'hotel_stay') {
       return (
         <HotelMapCard
@@ -190,7 +211,7 @@ export function MapCardRegistry({
       );
     }
 
-    // 6. Local Storefronts (`shop_catalogue`) -> Distinct Blue Storefront Card
+    // 7. Local Storefronts (`shop_catalogue`) -> Distinct Blue Storefront Card
     if (vertical === 'shop_catalogue') {
       return (
         <ShopMapCard
@@ -210,7 +231,7 @@ export function MapCardRegistry({
       );
     }
 
-    // 7. Restaurants & Cafés (`restaurant_food`) -> Distinct Orange Dining Card
+    // 8. Restaurants & Cafés (`restaurant_food`) -> Distinct Orange Dining Card
     if (vertical === 'restaurant_food') {
       return (
         <RestaurantMapCard
@@ -229,49 +250,47 @@ export function MapCardRegistry({
       );
     }
 
-    // 8. All other verticals (general)
+    // 9. All other verticals (general)
     return (
-      <ListingCard {...cardProps} onExpandDetails={() => onOpenSummary(item)} />
+      <ListingCard
+        {...cardProps}
+        variant="list"
+        onExpandDetails={() => onOpenSummary(item)}
+      />
     );
   };
 
-  // v26b: distance renders INSIDE each card beside the locality (`Bijang · 379 m`)
+  // Distance renders INSIDE each card beside the locality (`Rengkai · 1.1 km`)
   const compactDist =
     formatCompactDistance(distanceFromAnchorKm) ||
     (distanceAnchorLabel
       ? distanceAnchorLabel.replace(/\s+(away|from selected)$/i, '')
       : null);
 
-  const content = (
+  // Clean single-ring selection state directly on the card (no clunky yellow outer wrapper box)
+  const usesOwnEmeraldSelection =
+    vertical === 'real_estate' ||
+    vertical === 'general' ||
+    vertical === 'print_digital';
+
+  return (
     <CardDistanceContext.Provider value={compactDist}>
       <div
         data-testid={`explore-listing-card-${item.id}`}
         data-listing-id={item.id}
         data-listing-vertical={vertical}
-        className="w-full"
+        data-pinned-selected={
+          variant === 'list' && isPinnedSelected ? 'true' : undefined
+        }
+        className={`w-full ${
+          variant === 'list' && isPinnedSelected && !usesOwnEmeraldSelection
+            ? 'max-w-[440px] mx-auto rounded-2xl ring-2 ring-emerald-500/80 dark:ring-emerald-400/80'
+            : ''
+        }`}
       >
         {renderCardContent()}
       </div>
     </CardDistanceContext.Provider>
-  );
-
-  if (!isPinnedSelected) {
-    return content;
-  }
-
-  return (
-    <div
-      data-pinned-selected="true"
-      className="w-full max-w-[440px] mx-auto space-y-1 rounded-2xl p-1 ring-2 ring-amber-400/80 bg-amber-500/8"
-    >
-      <div className="flex items-center px-1.5">
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 text-slate-950 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide">
-          <MapPin className="w-2.5 h-2.5" aria-hidden="true" />
-          <span>Selected on Map</span>
-        </span>
-      </div>
-      {content}
-    </div>
   );
 }
 

@@ -741,6 +741,19 @@ function MapGeometryAndViewportSync({
   const overlaysRef = useRef<
     Array<google.maps.Polygon | google.maps.Polyline | google.maps.Circle>
   >([]);
+  const propPolygonsRef = useRef<
+    Map<
+      string,
+      {
+        poly: google.maps.Polygon;
+        listener: google.maps.MapsEventListener | null;
+      }
+    >
+  >(new Map());
+  const onSelectListingRef = useRef(onSelectListing);
+  useEffect(() => {
+    onSelectListingRef.current = onSelectListing;
+  }, [onSelectListing]);
 
   const onViewportChangeRef = useRef(onViewportChange);
   useEffect(() => {
@@ -1081,37 +1094,39 @@ function MapGeometryAndViewportSync({
     map.setZoom(clampedZoom);
   }, [map, zoomCommand, suppressNextIdleRef]);
 
-  // Render property boundary polygon + user drawn shapes on Google Map
+  // Clean up persistent property polygons on map swap / unmount
+  useEffect(() => {
+    const cache = propPolygonsRef.current;
+    return () => {
+      cache.forEach((rec) => {
+        rec.listener?.remove();
+        rec.poly.setMap(null);
+      });
+      cache.clear();
+    };
+  }, [map]);
+
+  // 1. Persistent diff-only fallback property boundary polygons (never destroy/recreate on pan/select)
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps) return;
 
-    overlaysRef.current.forEach((o) => o.setMap(null));
-    overlaysRef.current = [];
+    const cache = propPolygonsRef.current;
+    const desired = new Map<
+      string,
+      { boundary: LatLngPoint[]; isSelected: boolean; clickable: boolean }
+    >();
 
-    // 1. Real-estate boundary polygons:
-    // In Real Estate Mode, iterate over all filtered listings that possess valid boundary geometry
-    // (never fabricating geometry for point-only listings). Skip any listing already drawn by
-    // RealEstateZoomPolygonsLayer to avoid duplicate overlapping polygons.
     if (isRealEstateMode) {
       filteredListings.forEach((listing) => {
         if (activeZoomPolygonIds?.has(listing.id)) return;
         if (!hasValidRealEstatePolygon(listing)) return;
         const boundary = listing.realEstateDetails?.boundaryPolygon;
         if (!boundary || boundary.length < 3) return;
-        const isSelected = selectedListing?.id === listing.id;
-        const propPoly = new google.maps.Polygon({
-          paths: boundary,
-          strokeColor: isSelected ? '#10b981' : '#ffffff',
-          strokeOpacity: isSelected ? 1 : 0.9,
-          strokeWeight: isSelected ? 3 : 1.75,
-          fillColor: isSelected ? '#10b981' : '#ffffff',
-          fillOpacity: isSelected ? 0.22 : 0.08,
-          zIndex: isSelected ? 60 : 30,
+        desired.set(listing.id, {
+          boundary,
+          isSelected: selectedListing?.id === listing.id,
           clickable: true,
-          map,
         });
-        propPoly.addListener('click', () => onSelectListing(listing.id));
-        overlaysRef.current.push(propPoly);
       });
     } else if (
       selectedListing &&
@@ -1119,19 +1134,63 @@ function MapGeometryAndViewportSync({
       hasValidRealEstatePolygon(selectedListing) &&
       selectedListing.realEstateDetails?.boundaryPolygon
     ) {
-      const propPoly = new google.maps.Polygon({
-        paths: selectedListing.realEstateDetails.boundaryPolygon,
-        strokeColor: '#10b981',
-        strokeOpacity: 1,
-        strokeWeight: 3,
-        fillColor: '#10b981',
-        fillOpacity: 0.22,
-        map,
+      desired.set(selectedListing.id, {
+        boundary: selectedListing.realEstateDetails.boundaryPolygon,
+        isSelected: true,
+        clickable: false,
       });
-      overlaysRef.current.push(propPoly);
     }
 
-    // 2. User drawn shapes (respecting visible !== false)
+    // Remove only polygons no longer in desired set
+    cache.forEach((rec, id) => {
+      if (!desired.has(id)) {
+        rec.listener?.remove();
+        rec.poly.setMap(null);
+        cache.delete(id);
+      }
+    });
+
+    // Diff-add new polygons & update existing via setOptions
+    desired.forEach((spec, id) => {
+      const opts = {
+        strokeColor: spec.isSelected ? '#10b981' : '#ffffff',
+        strokeOpacity: spec.isSelected ? 1 : 0.9,
+        strokeWeight: spec.isSelected ? 3 : 1.75,
+        fillColor: spec.isSelected ? '#10b981' : '#ffffff',
+        fillOpacity: spec.isSelected ? 0.22 : 0.08,
+        zIndex: spec.isSelected ? 60 : 30,
+        clickable: spec.clickable,
+      };
+      const existing = cache.get(id);
+      if (existing) {
+        existing.poly.setOptions(opts);
+      } else {
+        const poly = new google.maps.Polygon({
+          paths: spec.boundary,
+          ...opts,
+          map,
+        });
+        const listener = spec.clickable
+          ? poly.addListener('click', () => onSelectListingRef.current(id))
+          : null;
+        cache.set(id, { poly, listener });
+      }
+    });
+  }, [
+    map,
+    selectedListing,
+    isRealEstateMode,
+    filteredListings,
+    activeZoomPolygonIds,
+  ]);
+
+  // 2. User drawn shapes & in-progress drawing vertices (isolated from property polygons)
+  useEffect(() => {
+    if (!map || typeof google === 'undefined' || !google.maps) return;
+
+    overlaysRef.current.forEach((o) => o.setMap(null));
+    overlaysRef.current = [];
+
     drawnShapes
       .filter((s) => s.visible !== false)
       .forEach((shape) => {
@@ -1187,7 +1246,6 @@ function MapGeometryAndViewportSync({
         }
       });
 
-    // 3. In-progress drawing vertices
     if (inProgressPoints.length >= 2) {
       const draftLine = new google.maps.Polyline({
         path: inProgressPoints,
@@ -1203,18 +1261,7 @@ function MapGeometryAndViewportSync({
       overlaysRef.current.forEach((o) => o.setMap(null));
       overlaysRef.current = [];
     };
-  }, [
-    map,
-    selectedListing,
-    isRealEstateMode,
-    filteredListings,
-    onSelectListing,
-    drawnShapes,
-    inProgressPoints,
-    selectedShapeId,
-    onSelectShape,
-    activeZoomPolygonIds,
-  ]);
+  }, [map, drawnShapes, inProgressPoints, selectedShapeId, onSelectShape]);
 
   return null;
 }
@@ -1611,10 +1658,10 @@ const ClusteredListingMarkers = React.memo(function ClusteredListingMarkers({
   onHoverListing,
   onLongPressListing,
   suppressedListingIds,
-  layoutResizeKey,
 }: ClusteredListingMarkersProps) {
   const map = useMap();
-  const markersRef = useRef<Record<string, Marker>>({});
+  const markersRef = useRef<Map<string, Marker>>(new Map());
+  const addedToClustererRef = useRef<Map<string, Marker>>(new Map());
   const clustererRef = useRef<MarkerClusterer | null>(null);
   const activeSelectedId = selectedListing?.id ?? selectedListingId ?? null;
   const activeSelectedIdRef = useRef<string | null>(activeSelectedId);
@@ -1722,82 +1769,113 @@ const ClusteredListingMarkers = React.memo(function ClusteredListingMarkers({
     });
 
     clustererRef.current = clusterer;
-    const currentMarkers = Object.entries(markersRef.current)
-      .filter(([id]) => id !== activeSelectedIdRef.current)
-      .map(([, marker]) => marker);
-    if (currentMarkers.length > 0) {
-      clusterer.addMarkers(currentMarkers);
+    const addedMap = addedToClustererRef.current;
+    addedMap.clear();
+    const initialMarkers: Marker[] = [];
+    markersRef.current.forEach((marker, id) => {
+      if (id !== activeSelectedIdRef.current) {
+        addedMap.set(id, marker);
+        initialMarkers.push(marker);
+      }
+    });
+    if (initialMarkers.length > 0) {
+      clusterer.addMarkers(initialMarkers);
     }
 
     return () => {
       clusterClickCleanups.forEach((cleanup) => cleanup());
+      addedMap.clear();
       clusterer.clearMarkers();
       clusterer.setMap(null);
       clustererRef.current = null;
     };
   }, [map, themeRevision]);
 
-  // Cleanly reconcile MarkerClusterer whenever visible/filtered listings, active selection,
-  // bottom-sheet height, or fullscreen layout changes so zero markers drop out or stay stale.
+  // Diff-only MarkerClusterer reconciliation: NEVER calls clusterer.clearMarkers() on pan/zoom/filter updates.
+  // Existing markers remain completely untouched so pins never blink or flicker.
   useEffect(() => {
     const clusterer = clustererRef.current;
     if (!clusterer) return;
+
     const validIds = new Set(clusterableListings.map((item) => item.id));
-    for (const id of Object.keys(markersRef.current)) {
+    const addedMap = addedToClustererRef.current;
+    const toRemove: Marker[] = [];
+    const toAdd: Marker[] = [];
+
+    addedMap.forEach((marker, id) => {
+      const currentMarker = markersRef.current.get(id);
       if (
         !validIds.has(id) ||
         id === selectedListing?.id ||
-        id === activeSelectedId
+        id === activeSelectedId ||
+        !currentMarker ||
+        currentMarker !== marker
       ) {
-        delete markersRef.current[id];
+        toRemove.push(marker);
+        addedMap.delete(id);
       }
+    });
+
+    markersRef.current.forEach((marker, id) => {
+      if (
+        validIds.has(id) &&
+        id !== selectedListing?.id &&
+        id !== activeSelectedId &&
+        !addedMap.has(id)
+      ) {
+        toAdd.push(marker);
+        addedMap.set(id, marker);
+      }
+    });
+
+    if (toRemove.length > 0) {
+      clusterer.removeMarkers(toRemove, true);
     }
-    const nextMarkers = Object.entries(markersRef.current)
-      .filter(
-        ([id]) =>
-          validIds.has(id) &&
-          id !== selectedListing?.id &&
-          id !== activeSelectedId
-      )
-      .map(([, marker]) => marker);
-    clusterer.clearMarkers();
-    if (nextMarkers.length > 0) {
-      clusterer.addMarkers(nextMarkers);
+    if (toAdd.length > 0) {
+      clusterer.addMarkers(toAdd, true);
     }
-  }, [
-    clusterableIdsKey,
-    clusterableListings,
-    selectedListing?.id,
-    activeSelectedId,
-    layoutResizeKey,
-  ]);
+    if (toRemove.length > 0 || toAdd.length > 0) {
+      clusterer.render();
+    }
+  }, [clusterableIdsKey, clusterableListings, selectedListing?.id, activeSelectedId]);
 
   const setMarkerRef = useCallback((marker: Marker | null, key: string) => {
+    const addedMap = addedToClustererRef.current;
+    const clusterer = clustererRef.current;
+
     if (key === activeSelectedIdRef.current) {
-      const existingSelected = markersRef.current[key];
-      if (existingSelected && clustererRef.current) {
-        clustererRef.current.removeMarker(existingSelected);
+      const existingAdded = addedMap.get(key);
+      if (existingAdded && clusterer) {
+        clusterer.removeMarker(existingAdded);
       }
-      delete markersRef.current[key];
+      addedMap.delete(key);
+      markersRef.current.delete(key);
       return;
     }
 
-    const existing = markersRef.current[key];
+    const existing = markersRef.current.get(key);
     if (marker && existing === marker) return;
     if (!marker && !existing) return;
 
     if (marker) {
-      if (existing && clustererRef.current) {
-        clustererRef.current.removeMarker(existing, true);
+      const prevAdded = addedMap.get(key);
+      if (prevAdded && clusterer) {
+        clusterer.removeMarker(prevAdded, true);
+        addedMap.delete(key);
       }
-      markersRef.current[key] = marker;
-      if (clustererRef.current) {
-        clustererRef.current.addMarker(marker);
+      markersRef.current.set(key, marker);
+      if (clusterer) {
+        addedMap.set(key, marker);
+        clusterer.addMarker(marker);
       }
     } else {
-      delete markersRef.current[key];
-      if (existing && clustererRef.current) {
-        clustererRef.current.removeMarker(existing);
+      markersRef.current.delete(key);
+      const prevAdded = addedMap.get(key);
+      if (prevAdded) {
+        addedMap.delete(key);
+        if (clusterer) {
+          clusterer.removeMarker(prevAdded);
+        }
       }
     }
   }, []);
@@ -5387,16 +5465,18 @@ export function DiscoveryWorkspace({
     activeRootCategorySubcategories,
   ]);
 
-  // Step 4B & Phase 68-B & 71-D & Pass R3: Filtered & Sorted Listings
-  const filteredListings = useMemo(() => {
+  // Decoupled Hub-Wide Filtered Pool for Map Markers & Polygons:
+  // Keeps ALL filtered hub listings mounted steadily on the map without viewport-bounds cropping
+  // or mapCenter re-sorting, so panning NEVER unmounts/remounts unchanged map markers or polygons.
+  const filteredHubListings = useMemo(() => {
     if (selectedCategory === 'vehicles') return [];
     const activeLifecyclePool = publishedListings.filter(
       (l) => !l.lifecycle_status || l.lifecycle_status === 'active'
     );
     const baseFiltered = filterDiscoveryListings(activeLifecyclePool, {
       searchQuery: '',
-      searchScope,
-      appliedViewportBounds: effectiveAppliedViewportBounds,
+      searchScope: 'global',
+      appliedViewportBounds: null,
       selectedCategory: isRealEstateMode ? 'real_estate' : selectedCategory,
       selectedSubcategoryId,
       categorySubtreeIdsOrSlugs: activeCategorySubtreeIdsOrSlugs,
@@ -5414,11 +5494,11 @@ export function DiscoveryWorkspace({
       priceRangeFilter,
       activeFilterShape,
       sortBy,
-      mapCenter,
+      mapCenter: CHURACHANDPUR_SAMPLE_CENTER,
     });
 
     const trimmedQuery = searchQuery.trim();
-    const passR3Filtered = baseFiltered.filter((l) => {
+    return baseFiltered.filter((l) => {
       const printProf = printProfilesByListingId[l.id] ?? null;
       const vertical = resolveListingVertical(l, Boolean(printProf));
 
@@ -5484,17 +5564,57 @@ export function DiscoveryWorkspace({
       }
       return true;
     });
+  }, [
+    publishedListings,
+    isRealEstateMode,
+    searchQuery,
+    selectedCategory,
+    selectedSubcategoryId,
+    activeCategorySubtreeIdsOrSlugs,
+    activeHubId,
+    selectedPropertyType,
+    selectedLocality,
+    minRating,
+    verifiedOnly,
+    availableOnly,
+    has360Only,
+    hasCatalogueOnly,
+    priceRangeFilter,
+    activeFilterShape,
+    sortBy,
+    selectedPrintCapability,
+    printProfilesByListingId,
+    selectedVertical,
+    activeVerticalAttributes,
+    showCivicInList,
+    verifiedBoostedOnly,
+    openNowOnly,
+    myAreaOnly,
+    pickNDropReadyOnly,
+    followingOnly,
+    isFollowing,
+    favoriteLocalities,
+    activeHubLocalityNodes,
+  ]);
 
-    // Pass V3-A: Selection-based proximity sort (pin selected #1, sort rest by Haversine distance)
-    // When unselected, prioritize listings inside visible viewport bounds first by proximity to center
+  // Bottom-Sheet & Feed Listings: applies Visible Map Area bounds cropping & proximity/selection sort
+  // strictly for the list UI without touching mounted map markers.
+  const filteredListings = useMemo(() => {
+    const scopedPool =
+      searchScope === 'map_area' && effectiveAppliedViewportBounds
+        ? filteredHubListings.filter((l) =>
+            isPointInViewport(l.coordinates, effectiveAppliedViewportBounds)
+          )
+        : filteredHubListings;
+
     const anchorListing = selectedListingId
-      ? passR3Filtered.find((l) => l.id === selectedListingId) ||
+      ? scopedPool.find((l) => l.id === selectedListingId) ||
         publishedListings.find((l) => l.id === selectedListingId) ||
         null
       : null;
 
     const nowMs = Date.now();
-    return [...passR3Filtered].sort((a, b) => {
+    return [...scopedPool].sort((a, b) => {
       if (anchorListing) {
         if (a.id === anchorListing.id) return -1;
         if (b.id === anchorListing.id) return 1;
@@ -5542,40 +5662,15 @@ export function DiscoveryWorkspace({
       return 0;
     });
   }, [
+    filteredHubListings,
     publishedListings,
-    isRealEstateMode,
-    searchQuery,
     searchScope,
     effectiveAppliedViewportBounds,
-    selectedCategory,
-    selectedSubcategoryId,
-    activeCategorySubtreeIdsOrSlugs,
-    activeHubId,
-    selectedPropertyType,
-    selectedLocality,
-    minRating,
-    verifiedOnly,
-    availableOnly,
-    has360Only,
-    hasCatalogueOnly,
-    priceRangeFilter,
-    activeFilterShape,
+    selectedListingId,
+    selectedVertical,
+    printProfilesByListingId,
     sortBy,
     mapCenter,
-    selectedPrintCapability,
-    printProfilesByListingId,
-    selectedVertical,
-    activeVerticalAttributes,
-    showCivicInList,
-    verifiedBoostedOnly,
-    openNowOnly,
-    selectedListingId,
-    myAreaOnly,
-    pickNDropReadyOnly,
-    followingOnly,
-    isFollowing,
-    favoriteLocalities,
-    activeHubLocalityNodes,
   ]);
 
   const totalCivicPinsCount = useMemo(
@@ -6072,17 +6167,18 @@ export function DiscoveryWorkspace({
     [activeDirectoryListings, hoveredListingId]
   );
 
-  // Map listings honour showCivicOnMap independently from showCivicInList (v40-M7: renders 100% of civic records independently of list pagination)
+  // Map listings derive from filteredHubListings (decoupled from viewport bounds cropping)
+  // so panning NEVER unmounts/remounts unchanged map markers.
   const filteredMapListings = useMemo(() => {
     if (!showCivicOnMap) {
-      return filteredListings.filter((l) => {
+      return filteredHubListings.filter((l) => {
         const printProf = printProfilesByListingId[l.id] ?? null;
         return resolveListingVertical(l, Boolean(printProf)) !== 'public_civic';
       });
     }
 
     const mergedById = new Map<string, Listing>();
-    for (const item of filteredListings) {
+    for (const item of filteredHubListings) {
       if (item?.id && normalizeListingCoordinates(item)) {
         mergedById.set(item.id, item);
       }
@@ -6123,7 +6219,7 @@ export function DiscoveryWorkspace({
 
     return Array.from(mergedById.values());
   }, [
-    filteredListings,
+    filteredHubListings,
     showCivicOnMap,
     civicMapListings,
     publishedListings,
@@ -9073,18 +9169,18 @@ export function DiscoveryWorkspace({
   const suppressedPointMarkerIds = useMemo(() => {
     const set = new Set<string>(activeZoomPolygonIds);
     if (isRealEstateMode) {
-      for (const item of filteredListings) {
+      for (const item of filteredHubListings) {
         if (hasValidRealEstatePolygon(item)) {
           set.add(item.id);
         }
       }
     }
     return set;
-  }, [activeZoomPolygonIds, isRealEstateMode, filteredListings]);
+  }, [activeZoomPolygonIds, isRealEstateMode, filteredHubListings]);
 
   const realEstatePolygonLabelMarkers = useMemo(() => {
     if (!isRealEstateMode) return null;
-    return filteredListings
+    return filteredHubListings
       .filter(
         (item) =>
           hasValidRealEstatePolygon(item) &&
@@ -9140,7 +9236,7 @@ export function DiscoveryWorkspace({
       });
   }, [
     isRealEstateMode,
-    filteredListings,
+    filteredHubListings,
     activeZoomPolygonIds,
     selectedListingId,
     hoveredListingId,
@@ -10788,7 +10884,7 @@ export function DiscoveryWorkspace({
                 <MapGeometryAndViewportSync
                   selectedListing={selectedListing}
                   isRealEstateMode={isRealEstateMode}
-                  filteredListings={filteredListings}
+                  filteredListings={filteredHubListings}
                   onSelectListing={handleSelectListing}
                   drawnShapes={drawnShapes}
                   inProgressPoints={inProgressPoints}
@@ -10872,9 +10968,9 @@ export function DiscoveryWorkspace({
                     onBookPickNDropForRoute={handleBookPickNDropForRoute}
                   />
                 )}
-                {/* Pass V10: Fluid Zoom >= 16 Real Estate Plot Polygons + Area & Price Centroid Pill */}
+                {/* Persistent Real Estate Plot Polygons + Smooth Pill <-> Embedded Label Morph + High-Zoom Edge Chips */}
                 <RealEstateZoomPolygonsLayer
-                  listings={hideAllListingPins ? [] : filteredListings}
+                  listings={hideAllListingPins ? [] : filteredHubListings}
                   selectedListingId={selectedListingId}
                   hoveredListingId={hoveredListingId}
                   areaUnit={areaUnit}
@@ -11102,6 +11198,8 @@ export function DiscoveryWorkspace({
                     printProfile={
                       printProfilesByListingId[selectedListing.id] ?? null
                     }
+                    isSaved={savedListingIds.includes(selectedListing.id)}
+                    onToggleSave={() => toggleSavedListing(selectedListing.id)}
                     variant="mobile-overlay"
                     isLoadingDetails={isLoadingSelectedDetails}
                     onClearSelection={handleClearSelection}

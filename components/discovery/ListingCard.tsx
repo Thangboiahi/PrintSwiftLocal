@@ -4,11 +4,14 @@ import FoundingPartnerBadge from '@/components/shared/FoundingPartnerBadge';
 import React, { useMemo } from 'react';
 import {
   BadgeCheck,
+  Bookmark,
   FileCheck2,
   MapPin,
+  Navigation,
   Package,
   Pentagon,
   Star,
+  X,
   Zap,
 } from 'lucide-react';
 import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
@@ -35,6 +38,7 @@ import { ListingThumbnail } from './SelectedListingCard';
 
 export interface ListingCardProps {
   item: Listing;
+  variant?: 'list' | 'floating';
   isSaved: boolean;
   isHovered: boolean;
   isSelected: boolean;
@@ -56,6 +60,7 @@ export interface ListingCardProps {
   onStartPickNDrop?: () => void;
   onBook?: () => void;
   onClearSelection: () => void;
+  onDismiss?: () => void;
   printProfile?: PrintProfileBadgeSummary | null;
 }
 
@@ -82,6 +87,8 @@ function computeDistancePill(
 
 export function ListingCard({
   item,
+  variant = 'list',
+  isSaved,
   isHovered,
   isSelected,
   isInlineHighlighted,
@@ -92,8 +99,11 @@ export function ListingCard({
   onMouseEnter,
   onMouseLeave,
   onSelect,
+  onToggleSave,
   onExpandDetails,
+  onGetDirections,
   onBook,
+  onDismiss,
   printProfile = null,
 }: ListingCardProps) {
   const { customDefaultCenter } = useAppStore();
@@ -219,31 +229,41 @@ export function ListingCard({
   const isVerified = Boolean(
     item.is_verified || item.verificationStatus === 'verified_demo'
   );
+  const isFloating = variant === 'floating';
+  const showListSelectedStyle = !isFloating && isSelected;
 
   return (
     <div
-      data-testid={`listing-card-${item.id}`}
+      data-testid={
+        isFloating ? 'selected-listing-preview-card' : `listing-card-${item.id}`
+      }
       data-listing-id={item.id}
+      data-variant={variant}
       data-selected={isSelected ? 'true' : 'false'}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={() => {
-        onSelect();
+        if (!isFloating) onSelect();
         onExpandDetails();
       }}
-      className={`group relative w-full min-w-0 max-w-[440px] mx-auto rounded-2xl border bg-[var(--ps-surface)] transition-all duration-150 ease-out cursor-pointer flex flex-col justify-between ${
-        isMobileLandscape ? 'p-2.5 gap-2' : 'p-2.5 sm:p-3 gap-2'
+      className={`group relative w-full min-w-0 max-w-[440px] mx-auto rounded-2xl border transition-all duration-150 ease-out cursor-pointer flex flex-col justify-between ${
+        isMobileLandscape ? 'p-2.5 gap-2' : 'p-3 sm:p-3.5 gap-2.5'
       } ${
-        isSelected
-          ? 'border-[var(--ps-accent)] ring-1 ring-[var(--ps-accent)]/35 shadow-sm bg-[var(--ps-surface-alt)]/30'
-          : isHovered
-            ? 'border-[var(--ps-accent)]/70 shadow-sm bg-[var(--ps-surface-alt)]/25'
-            : 'border-[var(--ps-border)] hover:border-[var(--ps-accent)]/50 shadow-2xs'
+        isFloating
+          ? 'border-[var(--ps-border)] bg-[var(--ps-surface)]/98 backdrop-blur-md shadow-xl'
+          : showListSelectedStyle
+            ? 'border-emerald-500/80 dark:border-emerald-400/80 bg-[var(--ps-surface)] ring-2 ring-emerald-500/80 dark:ring-emerald-400/80 shadow-sm'
+            : isHovered
+              ? 'border-emerald-500/50 bg-[var(--ps-surface)] shadow-sm'
+              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-emerald-500/45 shadow-2xs'
       }`}
     >
       {/* Top Body: Thumbnail (hidden for Real Estate in feeds) + Verified Dot + Clean 3-Part Hierarchy */}
       <div className="flex items-start gap-3">
-        {!(item.listing_vertical === 'real_estate' || item.category === 'real_estate') && (
+        {!(
+          item.listing_vertical === 'real_estate' ||
+          item.category === 'real_estate'
+        ) && (
           <div className="relative shrink-0">
             {(() => {
               const logoDisplay = resolveListingLogoDisplay(item, printProfile);
@@ -273,33 +293,62 @@ export function ListingCard({
         )}
 
         <div className="min-w-0 flex-1 space-y-1">
-          {/* Title */}
-          <div className="flex items-start gap-1.5 min-w-0">
-            <h3
-              data-testid={
-                isInlineHighlighted ? 'selected-listing-title' : undefined
-              }
-              className="text-sm font-bold tracking-tight text-[var(--ps-text)] group-hover:text-[var(--ps-accent)] transition-colors leading-snug line-clamp-2 min-w-0"
-            >
-              {cleanTitle}
-            </h3>
-            {(item.listing_vertical === 'real_estate' ||
-              item.category === 'real_estate') &&
-              isVerified && (
-                <span
-                  title="Verified on DD oodle"
-                  className="shrink-0 mt-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow-2xs"
-                >
-                  <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+          {/* Title + inline Selected tag (list) or Dismiss × (floating) */}
+          <div className="flex items-start justify-between gap-2 min-w-0">
+            <div className="flex items-start gap-1.5 min-w-0 flex-1">
+              <h3
+                data-testid={
+                  isInlineHighlighted ? 'selected-listing-title' : undefined
+                }
+                className="text-sm font-bold tracking-tight text-[var(--ps-text)] group-hover:text-[var(--ps-accent)] transition-colors leading-snug line-clamp-2 min-w-0"
+              >
+                {cleanTitle}
+              </h3>
+              {(item.listing_vertical === 'real_estate' ||
+                item.category === 'real_estate') &&
+                isVerified && (
+                  <span
+                    title="Verified on DD oodle"
+                    className="shrink-0 mt-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow-2xs"
+                  >
+                    <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                  </span>
+                )}
+              {item.is_founding_partner && (
+                <FoundingPartnerBadge
+                  variant="dot"
+                  number={item.founding_partner_number}
+                  className="mt-0.5"
+                />
+              )}
+              {isSample && (
+                <span className="shrink-0 mt-0.5 rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
+                  Sample
                 </span>
               )}
-            {item.is_founding_partner && (
-              <FoundingPartnerBadge variant="dot" number={item.founding_partner_number} className="mt-0.5" />
-            )}
-            {isSample && (
-              <span className="shrink-0 mt-0.5 rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
-                Sample
+            </div>
+
+            {showListSelectedStyle && (
+              <span className="mt-0.5 shrink-0 inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span>Selected</span>
               </span>
+            )}
+
+            {isFloating && onDismiss && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDismiss();
+                }}
+                aria-label="Close selected listing preview"
+                title="Close preview"
+                data-testid="selected-listing-close-btn"
+                className="-mr-1 -mt-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
             )}
           </div>
 
@@ -324,7 +373,10 @@ export function ListingCard({
             </span>
 
             {priceLabel && (
-              <span className="inline-flex items-center rounded-md bg-[var(--ps-accent-soft)] px-2 py-0.5 font-bold text-[var(--ps-accent)] tabular-nums whitespace-nowrap">
+              <span
+                data-testid={isFloating ? 'selected-listing-price' : undefined}
+                className="inline-flex items-center rounded-md bg-[var(--ps-accent-soft)] px-2 py-0.5 font-bold text-[var(--ps-accent)] tabular-nums whitespace-nowrap"
+              >
                 {priceLabel}
               </span>
             )}
@@ -426,18 +478,60 @@ export function ListingCard({
         </div>
       )}
 
-      {/* Single Clean Primary Action Button */}
+      {/* Unified Row 5 Action Bar: Primary CTA + Compact Directions + Save/Bookmark */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="border-t border-[var(--ps-border)]/70 pt-2"
+        data-testid={isFloating ? 'selected-listing-controls' : undefined}
+        className="flex items-center gap-2 border-t border-[var(--ps-border)]/70 pt-2"
       >
         <ListingPrimaryActionButton
           listing={item}
           printProfile={printProfile}
+          testId={isFloating ? 'selected-listing-primary-cta' : undefined}
           onBook={onBook}
           onCivicFallback={onExpandDetails}
-          className="inline-flex h-8 sm:h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--btn-primary-bg,var(--ps-accent))] px-3 text-xs font-semibold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-2xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
+          className="inline-flex h-10 flex-1 min-w-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-3.5 text-xs font-semibold text-[var(--btn-primary-fg,var(--ps-accent-fg))] shadow-xs transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
         />
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onGetDirections();
+          }}
+          title="Directions"
+          aria-label={`Directions to ${cleanTitle}`}
+          data-testid={
+            isFloating ? 'selected-listing-route-btn' : `listing-route-btn-${item.id}`
+          }
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
+        >
+          <Navigation className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSave();
+          }}
+          aria-pressed={isSaved}
+          aria-label={isSaved ? `Remove ${cleanTitle} from saved` : `Save ${cleanTitle}`}
+          title={isSaved ? 'Saved' : 'Save listing'}
+          data-testid={
+            isFloating ? 'selected-listing-save-btn' : `listing-save-btn-${item.id}`
+          }
+          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+            isSaved
+              ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]'
+          }`}
+        >
+          <Bookmark
+            className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
       </div>
     </div>
   );

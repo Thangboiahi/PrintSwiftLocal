@@ -70,10 +70,10 @@ export function ExploreSheetSizeToggle({
   const stopProp = (e: React.SyntheticEvent) => e.stopPropagation();
 
   const btnClass = (active: boolean) =>
-    `relative inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer ${
+    `relative inline-flex h-7 w-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer ${
       active
-        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
     }`;
 
   return (
@@ -84,7 +84,7 @@ export function ExploreSheetSizeToggle({
       onClick={stopProp}
       onPointerDown={stopProp}
       onMouseDown={stopProp}
-      className="inline-flex items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5 gap-0.5 shrink-0"
+      className="inline-flex items-center p-0.5 rounded-full bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shrink-0"
     >
       <button
         type="button"
@@ -711,7 +711,8 @@ export function ExploreUnifiedSheet({
             >
               <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-[var(--ps-accent)]" />
               <span className="truncate text-xs font-extrabold text-[var(--ps-text)]">
-                {filteredListingsCount} Listings ·{' '}
+                {filteredListingsCount}{' '}
+                {filteredListingsCount === 1 ? 'Listing' : 'Listings'} ·{' '}
                 {searchScope === 'global'
                   ? 'Entire Directory'
                   : 'Visible Map Area'}
@@ -757,7 +758,7 @@ export function ExploreUnifiedSheet({
                   ? 'desktop-header-reload-btn'
                   : 'mobile-sheet-reload-btn'
               }
-              className="relative inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
+              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
             >
               <RotateCcw
                 className={`w-3.5 h-3.5 ${isFeedRefreshing ? 'animate-spin' : ''}`}
