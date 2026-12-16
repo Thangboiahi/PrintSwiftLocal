@@ -494,11 +494,12 @@ function detectFloatingCartOpen(): boolean {
   const cartBarOpen =
     window.innerWidth < 1024 &&
     document.documentElement.getAttribute('data-floating-cart-open') === 'true';
-  const bookingsMobileHidden =
+  const commerceOrBookingsMobileHidden =
     window.innerWidth < 768 &&
     (document.documentElement.getAttribute('data-bookings-fab-hidden') === 'true' ||
-      window.location.pathname.startsWith('/bookings'));
-  return cartBarOpen || bookingsMobileHidden;
+      window.location.pathname.startsWith('/bookings') ||
+      window.location.pathname.startsWith('/marketplace'));
+  return cartBarOpen || commerceOrBookingsMobileHidden;
 }
 
 /**
