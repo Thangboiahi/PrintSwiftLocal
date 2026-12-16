@@ -1121,7 +1121,7 @@ export function CommerceHubClient() {
                 !isBusy &&
                 !closedState.isTemporarilyClosed,
               canOrderOnlinePrint,
-              supportsPickNDrop: prof.supports_pick_n_drop,
+              supportsPickNDrop: Boolean(prof.supports_pick_n_drop),
               turnaroundLabel:
                 TURNAROUND_BADGE_LABELS[prof.turnaround_badge]?.shortLabel || null,
               bwRateInr: bwRate,
