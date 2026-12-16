@@ -780,6 +780,7 @@ export function UnifiedBookingsHub({
               : rawRoute.listings
           ) as Record<string, unknown> | undefined;
 
+          const baseFare = Number(rawRoute.base_fare_inr ?? 0);
           const routeRec: BusRouteRecord = {
             id: String(rawRoute.id || ''),
             listing_id: String(rawRoute.listing_id || ''),
@@ -800,9 +801,12 @@ export function UnifiedBookingsHub({
             ) as SeatPricingMode),
             seat_matrix_rows: Number(rawRoute.seat_matrix_rows || 0) || undefined,
             seat_matrix_cols: Number(rawRoute.seat_matrix_cols || 0) || undefined,
-            seat_matrix_json: normalizeSeatMatrix(rawRoute.seat_matrix_json),
+            seat_matrix_json: normalizeSeatMatrix(
+              rawRoute.seat_matrix_json,
+              baseFare
+            ),
             total_seats: Number(rawRoute.total_seats || 32),
-            base_fare_inr: Number(rawRoute.base_fare_inr || 0),
+            base_fare_inr: baseFare,
             estimated_duration_mins:
               typeof rawRoute.estimated_duration_mins === 'number'
                 ? rawRoute.estimated_duration_mins
@@ -827,6 +831,7 @@ export function UnifiedBookingsHub({
           const schedId = String(row.id || '');
           const counts = countMap.get(schedId);
           const totalSeats = Number(row.total_seats ?? routeRec.total_seats ?? 32);
+          const schedFare = Number(row.fare_inr ?? baseFare ?? 0);
           const availSeats =
             counts !== undefined
               ? counts.available
@@ -847,8 +852,15 @@ export function UnifiedBookingsHub({
               typeof row.driver_name === 'string' ? row.driver_name : null,
             driver_phone:
               typeof row.driver_phone === 'string' ? row.driver_phone : null,
-            fare_inr: Number(row.fare_inr ?? routeRec.base_fare_inr ?? 0),
+            fare_inr: schedFare,
             total_seats: totalSeats,
+            seat_pricing_mode: String(
+              row.seat_pricing_mode || routeRec.seat_pricing_mode || 'per_seat'
+            ) as SeatPricingMode,
+            seat_matrix_snapshot: normalizeSeatMatrix(
+              row.seat_matrix_snapshot ?? rawRoute.seat_matrix_json,
+              schedFare
+            ),
             blocked_seats: Array.isArray(row.blocked_seats)
               ? (row.blocked_seats as string[]).map(String)
               : [],
