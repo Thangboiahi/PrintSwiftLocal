@@ -332,6 +332,12 @@ function AppShellInner({
     };
 
     syncHeight(true);
+    let rafId: number | null = null;
+    let settleTimer: number | null = null;
+    if (!isFullscreenMap) {
+      rafId = window.requestAnimationFrame(() => syncHeight(false));
+      settleTimer = window.setTimeout(() => syncHeight(false), 120);
+    }
     const handleBannerDismissed = () => {
       window.requestAnimationFrame(() => syncHeight(false));
       window.setTimeout(() => syncHeight(false), 60);
@@ -340,6 +346,8 @@ function AppShellInner({
     window.addEventListener('printswift:banner-dismissed', handleBannerDismissed);
     if (!el || typeof ResizeObserver === 'undefined') {
       return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        if (settleTimer !== null) window.clearTimeout(settleTimer);
         window.removeEventListener('printswift:announcement-dismissed', handleBannerDismissed);
         window.removeEventListener('printswift:banner-dismissed', handleBannerDismissed);
       };
@@ -349,6 +357,8 @@ function AppShellInner({
     const handleResize = () => syncHeight(false);
     window.addEventListener('resize', handleResize);
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
       observer.disconnect();
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('printswift:announcement-dismissed', handleBannerDismissed);
@@ -356,13 +366,27 @@ function AppShellInner({
     };
   }, [isFullscreenMap, isHeaderHidden, headerHeight]);
 
+  const handleFullscreenMapChange = React.useCallback(
+    (next: boolean) => {
+      setIsFullscreenMap(next);
+      if (!next) {
+        setMobileScrollDirection('up', true);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('dd:fullscreen-exited'));
+        }
+      }
+    },
+    [setMobileScrollDirection]
+  );
+
   // Never persist fullscreen map across route changes or upon returning to /explore
   useEffect(() => {
     setIsFullscreenMap(false);
+    setMobileScrollDirection('up', true);
     if (typeof document !== 'undefined' && document.fullscreenElement) {
       void document.exitFullscreen?.().catch(() => {});
     }
-  }, [pathname, isRouteOverlayActive]);
+  }, [pathname, isRouteOverlayActive, setMobileScrollDirection]);
 
   const activeAuthUserId = authUser?.id || authSession?.user?.id || null;
 
@@ -840,7 +864,7 @@ function AppShellInner({
                 apiKeyAvailable={apiKeyAvailable}
                 isActiveView={true}
                 onOpenFullDetailPage={handleOpenFullDetailPage}
-                onFullscreenMapChange={setIsFullscreenMap}
+                onFullscreenMapChange={handleFullscreenMapChange}
                 selectedLocalityOverride={headerLocality}
                 onSelectLocalityOverride={setHeaderLocality}
                 onInitiateListingFromGeometry={handleInitiateListingFromGeometry}

@@ -629,22 +629,27 @@ export function buildPricePillSvgIcon(opts: {
   dotColor?: string | null;
   isSelected?: boolean;
   isHovered?: boolean;
+  compact?: boolean;
 }): EncodedSvgMarkerIcon {
   const label = (opts.text || '').trim() || 'Pin';
   const isSelected = Boolean(opts.isSelected);
   const isHovered = Boolean(opts.isHovered);
-  const hasIcon = Boolean(opts.iconKey);
-  const hasDot = Boolean(opts.dotColor);
+  const isCompact = Boolean(opts.compact) && !isSelected;
+  const hasIcon = !isCompact && Boolean(opts.iconKey);
+  const hasDot = !isCompact && Boolean(opts.dotColor);
 
-  const fontSize = isSelected ? 11.5 : 10.5;
-  const charWidth = isSelected ? 6.9 : 6.4;
-  const textWidth = Math.max(24, Math.ceil(label.length * charWidth));
-  const pillHeight = isSelected ? 28 : 24;
-  const padX = isSelected ? 11 : 9;
+  const fontSize = isCompact ? 10 : isSelected ? 11.5 : 10.5;
+  const charWidth = isCompact ? 5.9 : isSelected ? 6.9 : 6.4;
+  const textWidth = Math.max(isCompact ? 18 : 24, Math.ceil(label.length * charWidth));
+  const pillHeight = isCompact ? 19 : isSelected ? 28 : 24;
+  const padX = isCompact ? 6 : isSelected ? 11 : 9;
   const iconSpace = hasIcon ? 14 : 0;
   const dotSpace = hasDot ? 9 : 0;
-  const pillWidth = Math.min(220, Math.max(46, textWidth + padX * 2 + iconSpace + dotSpace));
-  const outerPad = isSelected ? 5 : 3;
+  const pillWidth = Math.min(
+    220,
+    Math.max(isCompact ? 32 : 46, textWidth + padX * 2 + iconSpace + dotSpace)
+  );
+  const outerPad = isSelected ? 5 : isCompact ? 2 : 3;
   const width = pillWidth + outerPad * 2;
   const height = pillHeight + outerPad * 2;
   const rx = pillHeight / 2;
@@ -652,9 +657,9 @@ export function buildPricePillSvgIcon(opts: {
   const fillColor = opts.fillColor || '#6d28d9';
   const textColor = opts.textColor || '#ffffff';
   const borderColor = opts.borderColor || '#ffffff';
-  const ringColor = opts.ringColor || null;
+  const ringColor = isCompact ? null : opts.ringColor || null;
 
-  const cacheKey = `pill:${label}:${opts.iconKey || ''}:${fillColor}:${textColor}:${borderColor}:${ringColor || ''}:${opts.dotColor || ''}:${isSelected ? 1 : 0}:${isHovered ? 1 : 0}`;
+  const cacheKey = `pill:${label}:${hasIcon ? opts.iconKey || '' : ''}:${fillColor}:${textColor}:${borderColor}:${ringColor || ''}:${hasDot ? opts.dotColor || '' : ''}:${isSelected ? 1 : 0}:${isHovered ? 1 : 0}:${isCompact ? 1 : 0}`;
   const cached = SVG_ICON_CACHE.get(cacheKey);
   if (cached) return cached;
 
@@ -673,14 +678,16 @@ export function buildPricePillSvgIcon(opts: {
   const ringMarkup = ringColor
     ? `<rect x="${x0 - 2}" y="${y0 - 2}" width="${pillWidth + 4}" height="${pillHeight + 4}" rx="${rx + 2}" fill="none" stroke="${escapeXml(ringColor)}" stroke-width="2.2"/>`
     : '';
+  const strokeWidth = isCompact ? '1.4' : '2';
+  const fontWeight = isCompact ? '700' : '800';
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     ringMarkup,
     `<rect x="${x0}" y="${y0 + 1}" width="${pillWidth}" height="${pillHeight}" rx="${rx}" fill="rgba(15,23,42,0.24)"/>`,
-    `<rect x="${x0}" y="${y0}" width="${pillWidth}" height="${pillHeight}" rx="${rx}" fill="${escapeXml(fillColor)}" stroke="${escapeXml(borderColor)}" stroke-width="2"/>`,
+    `<rect x="${x0}" y="${y0}" width="${pillWidth}" height="${pillHeight}" rx="${rx}" fill="${escapeXml(fillColor)}" stroke="${escapeXml(borderColor)}" stroke-width="${strokeWidth}"/>`,
     iconMarkup,
-    `<text x="${textCenterX.toFixed(1)}" y="${(cy + fontSize * 0.35).toFixed(1)}" text-anchor="middle" fill="${escapeXml(textColor)}" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="${fontSize}" font-weight="800">${escapeXml(label)}</text>`,
+    `<text x="${textCenterX.toFixed(1)}" y="${(cy + fontSize * 0.35).toFixed(1)}" text-anchor="middle" fill="${escapeXml(textColor)}" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="${fontSize}" font-weight="${fontWeight}">${escapeXml(label)}</text>`,
     dotMarkup,
     '</svg>',
   ].join('');

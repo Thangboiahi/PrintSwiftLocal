@@ -82,7 +82,6 @@ export function RealEstateSummaryModal({
     if (target) startAction(target);
   };
   const [profile, setProfile] = useState<ListingRealEstateProfile | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [isTourOpen, setIsTourOpen] = useState(false);
   const [layoutInfo, setLayoutInfo] = useState<{ name: string; siblings: number } | null>(null);
   const nearby = useNearbyEssentials(listing.id);
@@ -118,10 +117,8 @@ export function RealEstateSummaryModal({
     let active = true;
     async function fetchProfile() {
       if (!isSupabaseConfigured() || !isUuid(listing.id)) {
-        if (active) setIsLoading(false);
         return;
       }
-      setIsLoading(true);
       try {
         const { data } = await supabase
           .from('listing_real_estate_profiles')
@@ -131,8 +128,8 @@ export function RealEstateSummaryModal({
         if (active && data) {
           setProfile(data as ListingRealEstateProfile);
         }
-      } finally {
-        if (active) setIsLoading(false);
+      } catch {
+        // Fallback cleanly to listing.vertical_summary
       }
     }
     void fetchProfile();
@@ -283,22 +280,6 @@ export function RealEstateSummaryModal({
         onOpenFullDetailPage(listing.id);
       }}
     >
-      {isLoading ? (
-        <div
-          className="space-y-2.5"
-          data-testid="real-estate-summary-skeleton"
-        >
-          <div className="flex flex-wrap gap-1.5">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="dd-shimmer h-7 w-24 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]"
-              />
-            ))}
-          </div>
-          <div className="dd-shimmer h-40 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]" />
-        </div>
-      ) : (
         <div className="space-y-3">
           {/* Regional Trust & Utility Specs */}
           <div className="flex flex-wrap gap-1.5">
@@ -434,7 +415,6 @@ export function RealEstateSummaryModal({
             </div>
           )}
         </div>
-      )}
       <VirtualTourImmersiveModal
         open={isTourOpen}
         scenes={tourScenes}

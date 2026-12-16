@@ -180,6 +180,9 @@ interface FloatingMapToolbarProps {
   /** v40r: Real Estate "Schools & Clinics" essentials overlay */
   showEssentialsOverlay?: boolean;
   onToggleEssentialsOverlay?: () => void;
+  /** Opens filter modal ONLY when top Search & Filter bar is hidden (fullscreen or scrolled away) */
+  onOpenFilterModal?: () => void;
+  activeFilterCount?: number;
 }
 
 export function FloatingMapToolbar({
@@ -213,6 +216,8 @@ export function FloatingMapToolbar({
   onChangeLayerMode,
   showEssentialsOverlay = false,
   onToggleEssentialsOverlay,
+  onOpenFilterModal,
+  activeFilterCount = 0,
   verifiedBoostedOnly = false,
   onToggleVerifiedBoostedOnly,
   selectedVertical = 'all',
@@ -858,37 +863,65 @@ export function FloatingMapToolbar({
     >
       <div className="flex flex-col min-h-0 max-h-full">
       {isCollapsed ? (
-        /* COLLAPSED STATE: Single ultra-slim map-tools icon (clickable to expand, draggable to reposition) */
-        <button
-          type="button"
-          onClick={() => {
-            if (dragSuppressClickRef.current) return;
-            updateCollapsedState(false);
-          }}
-          title={
-            drawnShapesCount > 0
-              ? `Expand Map Tools (${POSITION_LABELS[position]}, ${drawnShapesCount} ${drawnShapesCount === 1 ? 'drawing' : 'drawings'}) — Click to open or drag to dock`
-              : `Expand Map Tools (${POSITION_LABELS[position]}) — Click to open or drag to dock`
-          }
-          aria-label={
-            drawnShapesCount > 0
-              ? `Expand floating map tools (${drawnShapesCount} ${drawnShapesCount === 1 ? 'drawing' : 'drawings'})`
-              : 'Expand floating map tools'
-          }
-          aria-expanded={false}
-          data-testid="map-toolbar-expand-btn"
-          className="w-11 h-11 min-w-[44px] min-h-[44px] relative flex items-center justify-center shrink-0 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all cursor-pointer"
-        >
-          <Sliders className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
-          {drawnShapesCount > 0 && (
-            <span
-              data-testid="map-toolbar-collapsed-draw-count-badge"
-              className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center"
+        /* COLLAPSED STATE: Right-edge glassmorphic Map Layers toggle (+ Filter button strictly when top bar is hidden/fullscreen) */
+        <div className="flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (dragSuppressClickRef.current) return;
+              updateCollapsedState(false);
+            }}
+            title={
+              drawnShapesCount > 0
+                ? `Map Layers & Tools (${POSITION_LABELS[position]}, ${drawnShapesCount} ${drawnShapesCount === 1 ? 'drawing' : 'drawings'}) — Click to open or drag to dock`
+                : `Map Layers & Tools (${POSITION_LABELS[position]}) — Click to open or drag to dock`
+            }
+            aria-label={
+              drawnShapesCount > 0
+                ? `Open map layers and tools (${drawnShapesCount} ${drawnShapesCount === 1 ? 'drawing' : 'drawings'})`
+                : 'Open map layers and tools'
+            }
+            aria-expanded={false}
+            data-testid="map-toolbar-expand-btn"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] relative flex items-center justify-center shrink-0 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all cursor-pointer"
+          >
+            <Layers className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
+            {drawnShapesCount > 0 && (
+              <span
+                data-testid="map-toolbar-collapsed-draw-count-badge"
+                className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center"
+              >
+                {drawnShapesCount}
+              </span>
+            )}
+          </button>
+          {onOpenFilterModal && (isFullscreenMap || isHidden) && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                if (dragSuppressClickRef.current) return;
+                onOpenFilterModal();
+              }}
+              title="Open filters"
+              aria-label={
+                activeFilterCount > 0
+                  ? `Open filters (${activeFilterCount} active)`
+                  : 'Open filters'
+              }
+              data-testid="map-floating-filter-btn"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] relative flex items-center justify-center shrink-0 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all cursor-pointer"
             >
-              {drawnShapesCount}
-            </span>
+              <Sliders className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
+              {activeFilterCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
           )}
-        </button>
+        </div>
       ) : (
         /* EXPANDED STATE: Phase 57-B 3-zone layout (Pinned Drag Handle | Scrollable Tool Buttons | Pinned Collapse Chevron) */
         <div
@@ -904,7 +937,7 @@ export function FloatingMapToolbar({
               : forceCompactMobileRow
                 ? 'flex-row flex-nowrap lg:flex-col items-center min-w-0 max-w-full lg:min-h-0 lg:max-h-[65dvh] overflow-hidden'
                 : 'flex-col items-center min-h-0 max-h-[65dvh] overflow-hidden'
-          } p-1 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg`}
+          } p-1 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md`}
         >
           {/* ZONE 1: Pinned Drag Handle (fixed outside scrollable region) */}
           <div

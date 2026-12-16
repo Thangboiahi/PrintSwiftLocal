@@ -65,7 +65,7 @@ export function MapLayerModeController({
       }
     };
     apply();
-    const listener = map.addListener('zoom_changed', apply);
+    const listener = map.addListener('idle', apply);
     return () => {
       listener.remove();
     };

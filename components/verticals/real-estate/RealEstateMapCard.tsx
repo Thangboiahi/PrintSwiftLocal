@@ -1,12 +1,10 @@
 'use client';
 
 import React from 'react';
-import Image from 'next/image';
 import { ListingPrimaryActionButton } from '@/components/actions/ListingPrimaryActionButton';
 import { useHydrated } from '@/hooks/useHydrated';
 import {
   BadgeCheck,
-  Home,
   MapPin,
   Pentagon,
   Route,
@@ -34,10 +32,7 @@ import type {
   RealEstatePricePeriod,
   RealEstatePropertyType,
 } from '@/lib/real-estate/types';
-import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
-import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
-import { resolveListingLogoDisplay } from '@/lib/listings/official-branding';
 import { CardLocalityWithDistance } from '@/components/verticals/CardDistanceContext';
 
 export interface RealEstateMapCardProps {
@@ -229,8 +224,6 @@ export function RealEstateMapCard({
   const nearby = useNearbyEssentials(item.id, isHydrated);
   const nearbyStrip = nearby ? formatNearbyMicroStrip(nearby, 2) : null;
 
-  const logoDisplay = resolveListingLogoDisplay(item);
-  const coverUrl = logoDisplay.thumbnailUrl || '';
   const cleanTitle = item.title.replace(/^\[SAMPLE\]\s*/i, '');
 
   return (
@@ -254,54 +247,28 @@ export function RealEstateMapCard({
               : 'border-[var(--ps-border)] hover:border-violet-500/50 shadow-2xs'
       }`}
     >
-      {/* Top Row: Thumbnail + Verified Dot, Title, Locality & Distance, Compact Price/Status/Trust Pills */}
-      <div className="flex items-start gap-2.5">
-        <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-violet-500/25 bg-violet-500/10">
-          {logoDisplay.useOfficialDDoodleLogo ? (
-            <div
-              role="img"
-              aria-label={`${cleanTitle} — Official DD oodle`}
-              data-testid="ddoodle-official-logo"
-              className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--ps-surface)] to-[var(--ps-surface-alt)]"
-            >
-              <DDoodleLogo variant="icon" size={30} />
-            </div>
-          ) : coverUrl ? (
-            <Image
-              loader={supabaseMediaImageLoader}
-              src={coverUrl}
-              alt={cleanTitle}
-              fill
-              sizes="64px"
-              referrerPolicy="no-referrer"
-              className="object-cover"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-violet-600 dark:text-violet-400">
-              <Home className="h-6 w-6" aria-hidden="true" />
-            </div>
-          )}
+      {/* Top Row (Full-Width Real Estate Layout — No Thumbnail in Feed) */}
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex items-center gap-1.5 min-w-0">
           {dealRibbon && (
             <span
-              className={`absolute left-0 top-0 rounded-br-lg px-1.5 py-0.5 text-[8.5px] font-extrabold tracking-wider ${dealRibbon.cls}`}
+              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider ${dealRibbon.cls}`}
             >
               {dealRibbon.label}
             </span>
           )}
+          <h3 className="truncate text-xs sm:text-sm font-bold leading-snug text-[var(--ps-text)] group-hover:text-violet-700 dark:group-hover:text-violet-300">
+            {cleanTitle}
+          </h3>
           {isVerified && (
             <span
               title={pattaVerified ? 'Patta Verified' : 'Verified Property'}
-              className="pointer-events-none absolute bottom-1 right-1 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
+              className="shrink-0 inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow-2xs"
             >
               <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
             </span>
           )}
         </div>
-
-        <div className="min-w-0 flex-1 space-y-1">
-          <h3 className="truncate text-xs sm:text-sm font-bold leading-snug text-[var(--ps-text)] group-hover:text-violet-700 dark:group-hover:text-violet-300">
-            {cleanTitle}
-          </h3>
 
           <div className="flex items-center gap-1 text-[11px] text-[var(--ps-text-muted)] min-w-0">
             <MapPin className="h-3 w-3 shrink-0 text-violet-500" aria-hidden="true" />
@@ -394,7 +361,6 @@ export function RealEstateMapCard({
               )}
             </div>
           )}
-        </div>
       </div>
 
       {/* Single 44px+ Primary Action CTA (Secondary actions live in RealEstateSummaryModal) */}

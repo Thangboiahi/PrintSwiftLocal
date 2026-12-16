@@ -31,6 +31,8 @@ import {
   isListingPriceOnRequest,
   type ListingVerticalIconKey,
 } from '@/lib/verticals/listing-vertical-config';
+import { formatPropertyAreaForUnit } from '@/lib/real-estate/helpers';
+import { formatPricePerSqft, formatRoadPill } from '@/lib/real-estate/specs';
 import { Listing, ListingCategory } from '@/lib/types';
 
 function computeSelectedDistancePill(
@@ -167,13 +169,63 @@ export function SelectedListingCard({
   variant = 'desktop-sidebar',
   isLoadingDetails = false,
 }: SelectedListingCardProps) {
-  const { customDefaultCenter } = useAppStore();
+  const { customDefaultCenter, areaUnit } = useAppStore();
   const { hubLocalities } = useAppConfig();
 
   const config = getListingVerticalConfig(listing, { printProfile });
   const primaryAction = resolveListingPrimaryAction(listing, { printProfile });
 
   const isRealEstate = config.vertical === 'real_estate';
+  const reSummary = (listing.vertical_summary || {}) as Record<string, unknown>;
+  const reAreaSqft = isRealEstate
+    ? reSummary.area_sqft !== null && reSummary.area_sqft !== undefined
+      ? Number(reSummary.area_sqft)
+      : listing.realEstateDetails?.plotAreaSqm
+        ? Math.round(listing.realEstateDetails.plotAreaSqm * 10.7639)
+        : listing.realEstateDetails?.builtUpAreaSqm
+          ? Math.round(listing.realEstateDetails.builtUpAreaSqm * 10.7639)
+          : null
+    : null;
+  const reAreaText =
+    isRealEstate && reAreaSqft && reAreaSqft > 0
+      ? formatPropertyAreaForUnit(reAreaSqft, areaUnit)
+      : null;
+  const rePricePerSqft = isRealEstate
+    ? formatPricePerSqft(
+        getListingNumericPriceInr(listing, 'real_estate'),
+        reAreaSqft,
+        typeof reSummary.deal_type === 'string' ? reSummary.deal_type : null
+      )
+    : null;
+  const rePattaVerified = Boolean(
+    isRealEstate &&
+      (reSummary.patta_verified ||
+        reSummary.patta_status === 'verified_patta' ||
+        reSummary.patta_status === 'patta_available' ||
+        reSummary.patta_status === 'dag_chitha_verified')
+  );
+  const reRoadPill = isRealEstate
+    ? formatRoadPill({
+        main_road_name:
+          typeof reSummary.main_road_name === 'string'
+            ? reSummary.main_road_name
+            : null,
+        main_road_distance_m:
+          reSummary.main_road_distance_m !== null &&
+          reSummary.main_road_distance_m !== undefined
+            ? Number(reSummary.main_road_distance_m)
+            : null,
+        approach_road_width_ft:
+          reSummary.approach_road_width_ft !== null &&
+          reSummary.approach_road_width_ft !== undefined
+            ? Number(reSummary.approach_road_width_ft)
+            : null,
+        approach_road_surface:
+          typeof reSummary.approach_road_surface === 'string'
+            ? reSummary.approach_road_surface
+            : null,
+      })
+    : null;
   const showPrice =
     isRealEstate ||
     isListingPriceOnRequest(listing) ||
@@ -245,30 +297,32 @@ export function SelectedListingCard({
         data-testid="selected-listing-open-summary"
         className="flex items-center gap-2.5 rounded-xl -m-1 p-1 cursor-pointer hover:bg-[var(--ps-surface-alt)]/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)]"
       >
-        <div className="relative shrink-0">
-          {(() => {
-            const logoDisplay = resolveListingLogoDisplay(listing, printProfile);
-            return (
-              <ListingThumbnail
-                src={logoDisplay.thumbnailUrl ?? undefined}
-                forceOfficialLogo={logoDisplay.useOfficialDDoodleLogo}
-                alt={cleanTitle}
-                category={listing.category}
-                iconKey={config.iconKey}
-                show360Badge={has360}
-                className="w-14 h-14 sm:w-16 sm:h-16 shrink-0"
-              />
-            );
-          })()}
-          {isVerified && (
-            <span
-              title="Verified on DD oodle"
-              className="pointer-events-none absolute top-1 left-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
-            >
-              <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
-            </span>
-          )}
-        </div>
+        {!isRealEstate && (
+          <div className="relative shrink-0">
+            {(() => {
+              const logoDisplay = resolveListingLogoDisplay(listing, printProfile);
+              return (
+                <ListingThumbnail
+                  src={logoDisplay.thumbnailUrl ?? undefined}
+                  forceOfficialLogo={logoDisplay.useOfficialDDoodleLogo}
+                  alt={cleanTitle}
+                  category={listing.category}
+                  iconKey={config.iconKey}
+                  show360Badge={has360}
+                  className="w-14 h-14 sm:w-16 sm:h-16 shrink-0"
+                />
+              );
+            })()}
+            {isVerified && (
+              <span
+                title="Verified on DD oodle"
+                className="pointer-events-none absolute top-1 left-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
+              >
+                <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="min-w-0 flex-1 space-y-0.5">
           {/* Line 1: Title */}
@@ -276,6 +330,14 @@ export function SelectedListingCard({
             <h3 className="truncate text-sm font-bold text-[var(--ps-text)] leading-tight">
               {cleanTitle}
             </h3>
+            {isRealEstate && (isVerified || rePattaVerified) && (
+              <span
+                title={rePattaVerified ? 'Patta Verified' : 'Verified on DD oodle'}
+                className="shrink-0 inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow-2xs"
+              >
+                <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+              </span>
+            )}
             {listing.is_founding_partner && (
               <FoundingPartnerBadge variant="dot" number={listing.founding_partner_number} className="mt-0.5" />
             )}
@@ -309,8 +371,8 @@ export function SelectedListingCard({
             )}
           </div>
 
-          {/* Line 3: Compact Price / Status / Rating */}
-          <div className="flex items-center gap-1.5 min-w-0 overflow-hidden text-[10px]">
+          {/* Line 3: Compact Price / Real Estate Specs / Status / Rating */}
+          <div className="flex flex-wrap items-center gap-1 min-w-0 overflow-hidden text-[10px]">
             {priceLabel && (
               <span
                 data-testid="selected-listing-price"
@@ -319,14 +381,37 @@ export function SelectedListingCard({
                 {priceLabel}
               </span>
             )}
-            <span
-              title={config.iconLabel}
-              data-testid="selected-listing-eyebrow"
-              className="truncate rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 font-bold uppercase tracking-wider text-[var(--ps-text-muted)]"
-            >
-              {config.eyebrowLabel}
-            </span>
-            {listing.rating > 0 && (
+            {rePricePerSqft && (
+              <span className="shrink-0 rounded-md px-1 py-0.5 font-mono font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                {rePricePerSqft}
+              </span>
+            )}
+            {reAreaText && (
+              <span className="shrink-0 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-semibold text-[var(--ps-text)] tabular-nums">
+                {reAreaText}
+              </span>
+            )}
+            {rePattaVerified && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                Patta
+              </span>
+            )}
+            {reRoadPill && (
+              <span className="truncate max-w-[140px] rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 font-semibold text-[var(--ps-text-muted)]">
+                {reRoadPill}
+              </span>
+            )}
+            {!isRealEstate && (
+              <span
+                title={config.iconLabel}
+                data-testid="selected-listing-eyebrow"
+                className="truncate rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 font-bold uppercase tracking-wider text-[var(--ps-text-muted)]"
+              >
+                {config.eyebrowLabel}
+              </span>
+            )}
+            {!isRealEstate && listing.rating > 0 && (
               <span className="inline-flex shrink-0 items-center gap-0.5 font-bold text-amber-600 dark:text-amber-400 tabular-nums">
                 <Star className="h-3 w-3 fill-current" aria-hidden="true" />
                 <span>{listing.rating.toFixed(1)}</span>

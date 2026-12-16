@@ -861,12 +861,12 @@ export function ListingSummarySheetShell({
       className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:px-4 sm:pt-[calc(var(--app-header-height,56px)+12px)] sm:pb-4 [@media(max-height:500px)]:items-center [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-2 backdrop-blur-xs"
     >
       <motion.div
-        initial={{ opacity: 0, y: 28, scale: 0.985 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 24, scale: 0.985 }}
+        initial={{ opacity: 0, y: 24 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 24 }}
         transition={{ duration: 0.18, ease: 'easeOut' }}
         onClick={(e) => e.stopPropagation()}
-        className={`flex w-full ${maxWidthClassName} max-h-[92dvh] sm:max-h-[calc(100dvh-var(--app-header-height,56px)-28px)] [@media(max-height:500px)]:max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl [@media(max-height:500px)]:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl`}
+        className={`flex w-full ${maxWidthClassName} h-auto max-h-[85dvh] [@media(max-height:500px)]:max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl [@media(max-height:500px)]:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-2xl`}
       >
         {sheetCardInner}
       </motion.div>

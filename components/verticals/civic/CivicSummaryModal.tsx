@@ -123,7 +123,6 @@ export function CivicSummaryModal({
   const [profile, setProfile] = useState<ListingCivicProfile | null>(
     initialProfile
   );
-  const [isLoading, setIsLoading] = useState<boolean>(!initialProfile);
   const [nowMs, setNowMs] = useState<number>(0);
 
   useEffect(() => {
@@ -150,7 +149,6 @@ export function CivicSummaryModal({
     }
     let active = true;
     const loadProfile = async () => {
-      setIsLoading(true);
       try {
         const { data, error } = await supabase
           .from('listing_civic_profiles')
@@ -208,8 +206,8 @@ export function CivicSummaryModal({
                 : null,
           });
         }
-      } finally {
-        if (active) setIsLoading(false);
+      } catch {
+        // Fallback cleanly to listing.vertical_summary
       }
     };
     queueMicrotask(() => {
@@ -435,16 +433,6 @@ export function CivicSummaryModal({
         // (e.g. the civic directory) still get it via this prop.
         onRecenter={onCenterOnMap ? () => onCenterOnMap(listing) : undefined}
       >
-        {isLoading ? (
-          <div className="space-y-3">
-            <div className="dd-shimmer h-14 rounded-xl bg-[var(--ps-surface-alt)]" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div className="dd-shimmer h-14 rounded-xl bg-[var(--ps-surface-alt)]" />
-              <div className="dd-shimmer h-14 rounded-xl bg-[var(--ps-surface-alt)]" />
-            </div>
-            <div className="dd-shimmer h-36 rounded-xl bg-[var(--ps-surface-alt)]" />
-          </div>
-        ) : (
           <div className="space-y-3.5">
             {/* 1. Live Civic Alert Strip */}
             {activeLiveAlert && (
@@ -833,7 +821,6 @@ export function CivicSummaryModal({
               </AnimatePresence>
             </section>
           </div>
-        )}
       </ListingSummarySheetShell>
       {confirmCorrectionDialog}
     </>

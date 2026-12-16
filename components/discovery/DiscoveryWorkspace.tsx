@@ -614,6 +614,22 @@ function getRealEstatePolygonLabel(
   return parts.length > 0 ? parts.join(' • ') : listing.title;
 }
 
+function padViewportBounds(
+  bounds: MapViewportBounds,
+  padFraction = 0.12
+): MapViewportBounds {
+  const latSpan = Math.max(0.002, Math.abs(bounds.north - bounds.south));
+  const lngSpan = Math.max(0.002, Math.abs(bounds.east - bounds.west));
+  const latPad = latSpan * padFraction;
+  const lngPad = lngSpan * padFraction;
+  return {
+    north: Math.min(85, bounds.north + latPad),
+    south: Math.max(-85, bounds.south - latPad),
+    east: Math.min(180, bounds.east + lngPad),
+    west: Math.max(-180, bounds.west - lngPad),
+  };
+}
+
 interface MapGeometryAndViewportSyncProps {
   selectedListing: Listing | null;
   isRealEstateMode: boolean;
@@ -645,6 +661,11 @@ interface MapGeometryAndViewportSyncProps {
   onMapDragPanVisibilityChange?: (visible: boolean) => void;
   suppressNextIdleRef?: React.MutableRefObject<boolean>;
   onDebouncedMapIdle?: (cam: {
+    bounds: MapViewportBounds;
+    center: LatLngPoint;
+    zoom: number;
+  }) => void;
+  onLayoutResizeBoundsSync?: (cam: {
     bounds: MapViewportBounds;
     center: LatLngPoint;
     zoom: number;
@@ -713,6 +734,7 @@ function MapGeometryAndViewportSync({
   onMapDragPanVisibilityChange,
   suppressNextIdleRef,
   onDebouncedMapIdle,
+  onLayoutResizeBoundsSync,
   activeZoomPolygonIds,
 }: MapGeometryAndViewportSyncProps) {
   const map = useMap();
@@ -740,16 +762,22 @@ function MapGeometryAndViewportSync({
     onDebouncedMapIdleRef.current = onDebouncedMapIdle;
   }, [onDebouncedMapIdle]);
 
+  const onLayoutResizeBoundsSyncRef = useRef(onLayoutResizeBoundsSync);
+  useEffect(() => {
+    onLayoutResizeBoundsSyncRef.current = onLayoutResizeBoundsSync;
+  }, [onLayoutResizeBoundsSync]);
+
   // Track last fetched/settled center+zoom so passive container resizes never trigger updating_map loops
   const lastBoundsRef = useRef<{ lat: number; lng: number; zoom: number } | null>(
     null
   );
   const programmaticMoveUntilRef = useRef<number>(0);
 
-  // Recalculate usable Google Map dimensions when split-screen or orientation changes (passive resize — never triggers updating_map)
+  // Recalculate usable Google Map dimensions when split-screen, sheet height, fullscreen, or orientation changes
+  // and re-sync live bounds so Auto-mode and visible markers stay accurate after layout resize.
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps?.event) return;
-    programmaticMoveUntilRef.current = Date.now() + 650;
+    programmaticMoveUntilRef.current = Date.now() + 450;
     if (suppressNextIdleRef) {
       suppressNextIdleRef.current = true;
     }
@@ -758,15 +786,39 @@ function MapGeometryAndViewportSync({
     if (centerBefore) {
       map.panTo(centerBefore);
     }
+    const syncTimer = setTimeout(() => {
+      const b = map.getBounds();
+      const c = map.getCenter();
+      const z = map.getZoom() ?? 14;
+      if (!b || !c) return;
+      const ne = b.getNorthEast();
+      const sw = b.getSouthWest();
+      const cam = {
+        bounds: {
+          north: ne.lat(),
+          south: sw.lat(),
+          east: ne.lng(),
+          west: sw.lng(),
+        },
+        center: { lat: c.lat(), lng: c.lng() },
+        zoom: z,
+      };
+      lastBoundsRef.current = {
+        lat: cam.center.lat,
+        lng: cam.center.lng,
+        zoom: cam.zoom,
+      };
+      onViewportChangeRef.current(cam.bounds, cam.center, cam.zoom, false);
+      onLayoutResizeBoundsSyncRef.current?.(cam);
+    }, 150);
+    return () => clearTimeout(syncTimer);
   }, [map, layoutResizeKey, isDesktopPanelOpen, suppressNextIdleRef]);
 
-  // Phase 57: Bind strictly to genuine user interaction (dragend / zoom_changed) with delta threshold (>0.0005 deg or zoom change) and 250ms debounce.
-  // NEVER trigger updating_map from passive container resizes or raw bounds_changed.
+  // Smooth 60fps interaction: zero setState during drag/pinch-zoom (`center_changed`, `bounds_changed`, `zoom_changed`).
+  // Run viewport sync, bounds filtering, and Auto-mode fetches strictly on Google Maps `idle` (~150ms debounce).
   useEffect(() => {
     if (!map) return;
-    let isDragging = false;
     let initialDragLat: number | null = null;
-    let fetchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     let idleSnapDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     let hasSeededInitial = false;
 
@@ -789,67 +841,13 @@ function MapGeometryAndViewportSync({
       };
     };
 
-    const hasExceededDeltaThreshold = (
-      nextCenter: { lat: number; lng: number },
-      nextZoom: number
-    ): boolean => {
-      const prev = lastBoundsRef.current;
-      if (!prev) return false;
-      const latDelta = Math.abs(nextCenter.lat - prev.lat);
-      const lngDelta = Math.abs(nextCenter.lng - prev.lng);
-      const zoomDelta = Math.abs(nextZoom - prev.zoom);
-      return latDelta > 0.003 || lngDelta > 0.003 || zoomDelta >= 1;
-    };
-
-    const scheduleUserMapSync = () => {
-      const cam = readCamera();
-      if (!cam) return;
-      if (!hasExceededDeltaThreshold(cam.center, cam.zoom)) {
-        return;
-      }
-
-      if (fetchDebounceTimer) {
-        clearTimeout(fetchDebounceTimer);
-      }
-
-      onMapActivityStatusChangeRef.current?.('moving');
-      setMapStatusStore({ isPanning: true });
-      setAppStatus('updating_map');
-
-      fetchDebounceTimer = setTimeout(() => {
-        try {
-          const settled = readCamera() || cam;
-          lastBoundsRef.current = {
-            lat: settled.center.lat,
-            lng: settled.center.lng,
-            zoom: settled.zoom,
-          };
-          onViewportChangeRef.current(
-            settled.bounds,
-            settled.center,
-            settled.zoom,
-            true
-          );
-        } finally {
-          onMapActivityStatusChangeRef.current?.('idle');
-          setMapStatusStore({ isPanning: false, isLoading: false });
-          clearAppStatus();
-        }
-      }, 600);
-    };
-
     const handleDragStart = () => {
-      isDragging = true;
       programmaticMoveUntilRef.current = 0;
       if (suppressNextIdleRef) {
         suppressNextIdleRef.current = false;
       }
       const center = map.getCenter();
       initialDragLat = center ? center.lat() : null;
-      if (fetchDebounceTimer) {
-        clearTimeout(fetchDebounceTimer);
-        fetchDebounceTimer = null;
-      }
       if (idleSnapDebounceTimer) {
         clearTimeout(idleSnapDebounceTimer);
         idleSnapDebounceTimer = null;
@@ -857,36 +855,18 @@ function MapGeometryAndViewportSync({
     };
 
     const handleDragEnd = () => {
-      isDragging = false;
       const center = map.getCenter();
       if (center && initialDragLat !== null) {
         const deltaLat = center.lat() - initialDragLat;
-        // 3x less sensitive header pan threshold (0.012 lat) evaluated strictly on dragend
+        // Header pan threshold evaluated strictly on dragend
         if (Math.abs(deltaLat) > 0.012) {
           onMapDragPanVisibilityChangeRef.current?.(deltaLat > 0);
         }
       }
       initialDragLat = null;
-      scheduleUserMapSync();
-    };
-
-    const handleZoomChanged = () => {
-      if (isDragging || Date.now() < programmaticMoveUntilRef.current) {
-        const cam = readCamera();
-        if (cam) {
-          lastBoundsRef.current = {
-            lat: cam.center.lat,
-            lng: cam.center.lng,
-            zoom: cam.zoom,
-          };
-        }
-        return;
-      }
-      scheduleUserMapSync();
     };
 
     const handleIdle = () => {
-      isDragging = false;
       initialDragLat = null;
       if (idleSnapDebounceTimer) {
         clearTimeout(idleSnapDebounceTimer);
@@ -908,28 +888,41 @@ function MapGeometryAndViewportSync({
           zoom: cam.zoom,
         };
         onViewportChangeRef.current(cam.bounds, cam.center, cam.zoom, false);
-      } else if (Date.now() < programmaticMoveUntilRef.current) {
+        return;
+      }
+      if (wasProgrammaticIdle) {
         lastBoundsRef.current = {
           lat: cam.center.lat,
           lng: cam.center.lng,
           zoom: cam.zoom,
         };
+        onViewportChangeRef.current(cam.bounds, cam.center, cam.zoom, false);
+        return;
       }
-      if (!wasProgrammaticIdle) {
-        idleSnapDebounceTimer = setTimeout(() => {
-          idleSnapDebounceTimer = null;
-          const settledCam = readCamera() || cam;
-          onDebouncedMapIdleRef.current?.(settledCam);
-        }, 150);
-      }
+
+      idleSnapDebounceTimer = setTimeout(() => {
+        idleSnapDebounceTimer = null;
+        const settledCam = readCamera() || cam;
+        lastBoundsRef.current = {
+          lat: settledCam.center.lat,
+          lng: settledCam.center.lng,
+          zoom: settledCam.zoom,
+        };
+        onViewportChangeRef.current(
+          settledCam.bounds,
+          settledCam.center,
+          settledCam.zoom,
+          true
+        );
+        onDebouncedMapIdleRef.current?.(settledCam);
+        onMapActivityStatusChangeRef.current?.('idle');
+        setMapStatusStore({ isPanning: false, isLoading: false });
+        clearAppStatus();
+      }, 150);
     };
 
     const dragStartListener = map.addListener('dragstart', handleDragStart);
     const dragEndListener = map.addListener('dragend', handleDragEnd);
-    const zoomChangedListener = map.addListener(
-      'zoom_changed',
-      handleZoomChanged
-    );
     const idleListener = map.addListener('idle', handleIdle);
 
     const initialCam = readCamera();
@@ -949,15 +942,11 @@ function MapGeometryAndViewportSync({
     }
 
     return () => {
-      if (fetchDebounceTimer) {
-        clearTimeout(fetchDebounceTimer);
-      }
       if (idleSnapDebounceTimer) {
         clearTimeout(idleSnapDebounceTimer);
       }
       dragStartListener.remove();
       dragEndListener.remove();
-      zoomChangedListener.remove();
       idleListener.remove();
       clearAppStatus();
     };
@@ -1112,11 +1101,11 @@ function MapGeometryAndViewportSync({
         const isSelected = selectedListing?.id === listing.id;
         const propPoly = new google.maps.Polygon({
           paths: boundary,
-          strokeColor: isSelected ? '#d97706' : '#059669',
-          strokeOpacity: isSelected ? 1 : 0.92,
-          strokeWeight: isSelected ? 4 : 2.5,
-          fillColor: isSelected ? '#f59e0b' : '#10b981',
-          fillOpacity: isSelected ? 0.36 : 0.24,
+          strokeColor: isSelected ? '#10b981' : '#ffffff',
+          strokeOpacity: isSelected ? 1 : 0.9,
+          strokeWeight: isSelected ? 3 : 1.75,
+          fillColor: isSelected ? '#10b981' : '#ffffff',
+          fillOpacity: isSelected ? 0.22 : 0.08,
           zIndex: isSelected ? 60 : 30,
           clickable: true,
           map,
@@ -1132,11 +1121,11 @@ function MapGeometryAndViewportSync({
     ) {
       const propPoly = new google.maps.Polygon({
         paths: selectedListing.realEstateDetails.boundaryPolygon,
-        strokeColor: '#059669',
-        strokeOpacity: 0.95,
+        strokeColor: '#10b981',
+        strokeOpacity: 1,
         strokeWeight: 3,
         fillColor: '#10b981',
-        fillOpacity: 0.28,
+        fillOpacity: 0.22,
         map,
       });
       overlaysRef.current.push(propPoly);
@@ -1607,9 +1596,10 @@ interface ClusteredListingMarkersProps {
   /** Listing IDs whose duplicate standard point markers are suppressed because an active polygon badge is shown */
   suppressedListingIds?: Set<string>;
   hasValidMapId?: boolean;
+  layoutResizeKey?: string;
 }
 
-function ClusteredListingMarkers({
+const ClusteredListingMarkers = React.memo(function ClusteredListingMarkers({
   listings,
   selectedListing,
   selectedListingId,
@@ -1621,6 +1611,7 @@ function ClusteredListingMarkers({
   onHoverListing,
   onLongPressListing,
   suppressedListingIds,
+  layoutResizeKey,
 }: ClusteredListingMarkersProps) {
   const map = useMap();
   const markersRef = useRef<Record<string, Marker>>({});
@@ -1632,6 +1623,22 @@ function ClusteredListingMarkers({
   useEffect(() => {
     activeSelectedIdRef.current = activeSelectedId;
   }, [activeSelectedId]);
+
+  const clusterableListings = useMemo(
+    () =>
+      listings.filter(
+        (item) =>
+          item.id !== selectedListing?.id &&
+          item.id !== selectedListingId &&
+          !suppressedListingIds?.has(item.id)
+      ),
+    [listings, selectedListing?.id, selectedListingId, suppressedListingIds]
+  );
+
+  const clusterableIdsKey = useMemo(
+    () => clusterableListings.map((item) => item.id).join('|'),
+    [clusterableListings]
+  );
 
   // Re-render cluster pins dynamically whenever the user toggles Dark/Light mode or theme preset
   useEffect(() => {
@@ -1730,22 +1737,40 @@ function ClusteredListingMarkers({
     };
   }, [map, themeRevision]);
 
-  // Synchronize MarkerClusterer whenever selectedListing?.id changes so the active pin is excluded from clustering
+  // Cleanly reconcile MarkerClusterer whenever visible/filtered listings, active selection,
+  // bottom-sheet height, or fullscreen layout changes so zero markers drop out or stay stale.
   useEffect(() => {
     const clusterer = clustererRef.current;
     if (!clusterer) return;
-    if (activeSelectedId && markersRef.current[activeSelectedId]) {
-      clusterer.removeMarker(markersRef.current[activeSelectedId]);
-      delete markersRef.current[activeSelectedId];
+    const validIds = new Set(clusterableListings.map((item) => item.id));
+    for (const id of Object.keys(markersRef.current)) {
+      if (
+        !validIds.has(id) ||
+        id === selectedListing?.id ||
+        id === activeSelectedId
+      ) {
+        delete markersRef.current[id];
+      }
     }
-    const filteredMarkers = Object.entries(markersRef.current)
-      .filter(([id]) => id !== selectedListing?.id && id !== activeSelectedId)
+    const nextMarkers = Object.entries(markersRef.current)
+      .filter(
+        ([id]) =>
+          validIds.has(id) &&
+          id !== selectedListing?.id &&
+          id !== activeSelectedId
+      )
       .map(([, marker]) => marker);
     clusterer.clearMarkers();
-    if (filteredMarkers.length > 0) {
-      clusterer.addMarkers(filteredMarkers);
+    if (nextMarkers.length > 0) {
+      clusterer.addMarkers(nextMarkers);
     }
-  }, [selectedListing?.id, activeSelectedId]);
+  }, [
+    clusterableIdsKey,
+    clusterableListings,
+    selectedListing?.id,
+    activeSelectedId,
+    layoutResizeKey,
+  ]);
 
   const setMarkerRef = useCallback((marker: Marker | null, key: string) => {
     if (key === activeSelectedIdRef.current) {
@@ -1780,17 +1805,6 @@ function ClusteredListingMarkers({
   const noopSetMarkerRef = useCallback(() => {
     // Selected listing marker is rendered independently and never passed to MarkerClusterer
   }, []);
-
-  const clusterableListings = useMemo(
-    () =>
-      listings.filter(
-        (item) =>
-          item.id !== selectedListing?.id &&
-          item.id !== selectedListingId &&
-          !suppressedListingIds?.has(item.id)
-      ),
-    [listings, selectedListing?.id, selectedListingId, suppressedListingIds]
-  );
 
   return (
     <>
@@ -1828,7 +1842,7 @@ function ClusteredListingMarkers({
         )}
     </>
   );
-}
+});
 
 function ExploreUrlSearchSync({
   onSearchChange,
@@ -2194,9 +2208,6 @@ export function DiscoveryWorkspace({
   >([]);
   // v40r: Map Layers (Automatic / Map (Data Saver) / Satellite) + RE toolbox overlays
   const [mapLayerMode, setMapLayerModeState] = useState<MapLayerMode>('auto');
-  const [isAutoSatelliteActive, setIsAutoSatelliteActive] = useState(false);
-  const [isAutoSatelliteChipDismissed, setIsAutoSatelliteChipDismissed] =
-    useState(false);
   const [showEssentialsOverlay, setShowEssentialsOverlay] = useState(false);
   useEffect(() => {
     try {
@@ -2210,7 +2221,6 @@ export function DiscoveryWorkspace({
   }, []);
   const setMapLayerMode = useCallback((mode: MapLayerMode) => {
     setMapLayerModeState(mode);
-    setIsAutoSatelliteChipDismissed(false);
     try {
       window.localStorage.setItem(MAP_LAYER_MODE_STORAGE_KEY, mode);
     } catch {
@@ -2794,6 +2804,18 @@ export function DiscoveryWorkspace({
         effectiveDefaultCenter
       );
 
+      const hasRealBounds =
+        bounds &&
+        Number.isFinite(bounds.north) &&
+        Number.isFinite(bounds.south) &&
+        Number.isFinite(bounds.east) &&
+        Number.isFinite(bounds.west) &&
+        bounds.north > bounds.south &&
+        bounds.east > bounds.west;
+      const canonicalBounds = hasRealBounds
+        ? bounds
+        : computeDefaultViewportBounds(centerPt, z);
+
       // Ignore the initial mount idle callback so initial bounds stay deterministic across all viewports
       if (
         !hasInitializedBoundsRef.current &&
@@ -2801,6 +2823,7 @@ export function DiscoveryWorkspace({
         Math.abs(z - 14) < 0.25
       ) {
         hasInitializedBoundsRef.current = true;
+        liveMapBoundsRef.current = canonicalBounds;
         lastFetchedCameraRef.current = {
           lat: centerPt.lat,
           lng: centerPt.lng,
@@ -2812,20 +2835,10 @@ export function DiscoveryWorkspace({
 
       if (cameraDebounceRef.current) {
         clearTimeout(cameraDebounceRef.current);
+        cameraDebounceRef.current = null;
       }
 
-      cameraDebounceRef.current = setTimeout(() => {
-        const hasRealBounds =
-          bounds &&
-          Number.isFinite(bounds.north) &&
-          Number.isFinite(bounds.south) &&
-          Number.isFinite(bounds.east) &&
-          Number.isFinite(bounds.west) &&
-          bounds.north > bounds.south &&
-          bounds.east > bounds.west;
-        const canonicalBounds = hasRealBounds
-          ? bounds
-          : computeDefaultViewportBounds(centerPt, z);
+      const commitSync = () => {
         liveMapBoundsRef.current = canonicalBounds;
         setLiveViewportBounds(canonicalBounds);
         setCurrentMapCenter(centerPt);
@@ -2852,9 +2865,9 @@ export function DiscoveryWorkspace({
           }
           const prevCam = lastFetchedCameraRef.current;
           const exceededCameraThreshold =
-            Math.abs(centerPt.lat - prevCam.lat) > 0.003 ||
-            Math.abs(centerPt.lng - prevCam.lng) > 0.003 ||
-            Math.abs(z - prevCam.zoom) >= 1;
+            Math.abs(centerPt.lat - prevCam.lat) > 0.0015 ||
+            Math.abs(centerPt.lng - prevCam.lng) > 0.0015 ||
+            Math.abs(z - prevCam.zoom) >= 0.5;
 
           if (
             exceededCameraThreshold ||
@@ -2878,8 +2891,15 @@ export function DiscoveryWorkspace({
           if (useVectorStylePreview || !apiKeyAvailable) {
             onSettledVectorCenterRef.current?.(centerPt);
           }
-        }, 220);
-      }, 600);
+        }, 120);
+      };
+
+      // Google Maps already debounces on `idle` (~150ms); commit immediately without double-delaying.
+      if (useVectorStylePreview || !apiKeyAvailable) {
+        cameraDebounceRef.current = setTimeout(commitSync, 150);
+      } else {
+        commitSync();
+      }
     },
     [
       effectiveDefaultCenter,
@@ -4234,19 +4254,14 @@ export function DiscoveryWorkspace({
   const isTabletPortrait = activeLayoutProfile.isTabletPortrait;
   const isDesktopViewport = activeLayoutProfile.isDesktop;
 
-  const toggleFullscreenMap = useCallback(() => {
-    suppressNextCameraMoveRef.current = true;
-    const next = !isFullscreenMap;
-    if (next) {
-      if (panelMode === 'listings') {
-        sheetStateBeforeFullscreenRef.current = mobileSheetState;
-        setMobileSheetState('collapsed');
-      } else if (panelMode === 'pick_n_drop' && isSplitScreen && !isPndPickerMode) {
-        setMobileSheetState('partial');
-      } else if (panelMode === 'action' && isSplitScreen) {
-        setMobileSheetState('expanded');
-      }
-    } else {
+  const handleSetHeaderVisibleRef = useRef<
+    ((visible: boolean, force?: boolean) => void) | null
+  >(null);
+  const fullscreenHistoryPushedRef = useRef<boolean>(false);
+
+  const exitFullscreenMap = useCallback(
+    (options?: { fromPopstate?: boolean }) => {
+      suppressNextCameraMoveRef.current = true;
       if (panelMode === 'listings') {
         if (isSplitScreen) {
           updateDesktopPanelOpen(true);
@@ -4262,39 +4277,159 @@ export function DiscoveryWorkspace({
       } else if (isSplitScreen) {
         updateDesktopPanelOpen(true);
       }
-    }
-    setIsFullscreenMap(next);
-    onFullscreenMapChange?.(next);
-    if (typeof document !== 'undefined') {
-      try {
-        if (next) {
-          const el = splitContainerRef.current as
-            | (HTMLDivElement & {
-                requestFullscreen?: () => Promise<void>;
-                webkitRequestFullscreen?: () => Promise<void>;
-              })
-            | null;
-          if (el?.requestFullscreen) {
-            void el.requestFullscreen().catch(() => {});
-          } else if (el?.webkitRequestFullscreen) {
-            void el.webkitRequestFullscreen().catch(() => {});
+
+      setIsFullscreenMap(false);
+      onFullscreenMapChange?.(false);
+      handleSetHeaderVisibleRef.current?.(true, true);
+
+      if (typeof document !== 'undefined') {
+        try {
+          const docWithWebkit = document as Document & {
+            webkitFullscreenElement?: Element | null;
+            webkitExitFullscreen?: () => Promise<void> | void;
+          };
+          if (document.fullscreenElement && document.exitFullscreen) {
+            void document.exitFullscreen().catch(() => {});
+          } else if (
+            docWithWebkit.webkitFullscreenElement &&
+            docWithWebkit.webkitExitFullscreen
+          ) {
+            void docWithWebkit.webkitExitFullscreen();
           }
-        } else if (document.fullscreenElement && document.exitFullscreen) {
-          void document.exitFullscreen().catch(() => {});
+        } catch {
+          // ignore fullscreen exit errors
         }
-      } catch {
-        // Graceful CSS viewport-fill fallback already active via isFullscreenMap
       }
+
+      if (
+        !options?.fromPopstate &&
+        fullscreenHistoryPushedRef.current &&
+        typeof window !== 'undefined'
+      ) {
+        fullscreenHistoryPushedRef.current = false;
+        try {
+          if (window.history.state?.ddFullscreenMap) {
+            window.history.back();
+          }
+        } catch {
+          // ignore history errors
+        }
+      } else {
+        fullscreenHistoryPushedRef.current = false;
+      }
+
+      if (typeof window !== 'undefined') {
+        const triggerMapResize = () => {
+          const gMap = exploreGoogleMapRef.current;
+          if (gMap && typeof google !== 'undefined' && google.maps?.event) {
+            google.maps.event.trigger(gMap, 'resize');
+          }
+        };
+        window.requestAnimationFrame(triggerMapResize);
+        window.setTimeout(triggerMapResize, 160);
+      }
+    },
+    [
+      panelMode,
+      mobileSheetState,
+      isSplitScreen,
+      onFullscreenMapChange,
+      updateDesktopPanelOpen,
+    ]
+  );
+
+  const toggleFullscreenMap = useCallback(() => {
+    if (isFullscreenMap) {
+      exitFullscreenMap();
+      return;
+    }
+    suppressNextCameraMoveRef.current = true;
+    if (panelMode === 'listings') {
+      sheetStateBeforeFullscreenRef.current = mobileSheetState;
+      setMobileSheetState('collapsed');
+    } else if (panelMode === 'pick_n_drop' && isSplitScreen && !isPndPickerMode) {
+      setMobileSheetState('partial');
+    } else if (panelMode === 'action' && isSplitScreen) {
+      setMobileSheetState('expanded');
+    }
+    setIsFullscreenMap(true);
+    onFullscreenMapChange?.(true);
+
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), ddFullscreenMap: true },
+          ''
+        );
+        fullscreenHistoryPushedRef.current = true;
+      } catch {
+        fullscreenHistoryPushedRef.current = false;
+      }
+      const triggerMapResize = () => {
+        const gMap = exploreGoogleMapRef.current;
+        if (gMap && typeof google !== 'undefined' && google.maps?.event) {
+          google.maps.event.trigger(gMap, 'resize');
+        }
+      };
+      window.requestAnimationFrame(triggerMapResize);
+      window.setTimeout(triggerMapResize, 140);
     }
   }, [
     isFullscreenMap,
+    exitFullscreenMap,
     panelMode,
     mobileSheetState,
     isSplitScreen,
     isPndPickerMode,
     onFullscreenMapChange,
-    updateDesktopPanelOpen,
   ]);
+
+  // Listen to native fullscreenchange / webkitfullscreenchange, Escape key, and Android back gesture (popstate)
+  useEffect(() => {
+    if (!isFullscreenMap || typeof window === 'undefined') return;
+
+    const handleNativeFullscreenChange = () => {
+      const docWithWebkit = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      if (!document.fullscreenElement && !docWithWebkit.webkitFullscreenElement) {
+        exitFullscreenMap();
+      }
+    };
+
+    const handlePopState = () => {
+      if (fullscreenHistoryPushedRef.current) {
+        fullscreenHistoryPushedRef.current = false;
+        exitFullscreenMap({ fromPopstate: true });
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        exitFullscreenMap();
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleNativeFullscreenChange);
+    document.addEventListener(
+      'webkitfullscreenchange',
+      handleNativeFullscreenChange
+    );
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener(
+        'fullscreenchange',
+        handleNativeFullscreenChange
+      );
+      document.removeEventListener(
+        'webkitfullscreenchange',
+        handleNativeFullscreenChange
+      );
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isFullscreenMap, exitFullscreenMap]);
 
   // Always collapse the filter/category tray on route entry, query navigation,
   // or short mobile landscape viewports so it never persists open across page loads.
@@ -6100,10 +6235,13 @@ export function DiscoveryWorkspace({
 
       const isAuto = Boolean(options?.isAuto);
       const preserveSelection = Boolean(options?.preserveSelection);
+      const effectiveBounds = isAuto
+        ? padViewportBounds(targetBounds, 0.12)
+        : targetBounds;
 
       suppressNextCameraMoveRef.current = true;
-      setAppliedViewportBounds(targetBounds);
-      appliedBoundsRef.current = targetBounds;
+      setAppliedViewportBounds(effectiveBounds);
+      appliedBoundsRef.current = effectiveBounds;
       setAppliedMapZoom(targetZoom);
       appliedZoomRef.current = targetZoom;
       lastFetchedCameraRef.current = {
@@ -6117,7 +6255,7 @@ export function DiscoveryWorkspace({
       if (
         !preserveSelection &&
         selectedListing &&
-        !isPointInViewport(selectedListing.coordinates, targetBounds)
+        !isPointInViewport(selectedListing.coordinates, effectiveBounds)
       ) {
         setSelectedListingId(null);
         setSummaryModalListing(null);
@@ -6127,7 +6265,7 @@ export function DiscoveryWorkspace({
         const matchedCount =
           selectedCategory === 'vehicles'
             ? filteredVehicleListings.length
-            : computeMatchingListingIdsForBounds(targetBounds).length;
+            : computeMatchingListingIdsForBounds(effectiveBounds).length;
         setAutoSearchFlashCount(matchedCount);
         if (autoSearchFlashTimerRef.current) {
           clearTimeout(autoSearchFlashTimerRef.current);
@@ -6144,7 +6282,7 @@ export function DiscoveryWorkspace({
       }
 
       const runFetch = () => {
-        void fetchPublishedListings(targetBounds, {
+        void fetchPublishedListings(effectiveBounds, {
           hubId: activeHub?.id || null,
           hubSlug: activeHub?.slug || null,
         })
@@ -6177,7 +6315,7 @@ export function DiscoveryWorkspace({
       if (isAuto) {
         runFetch();
       } else {
-        searchAreaDebounceRef.current = setTimeout(runFetch, 600);
+        searchAreaDebounceRef.current = setTimeout(runFetch, 250);
       }
     },
     [
@@ -6192,7 +6330,16 @@ export function DiscoveryWorkspace({
   );
 
   const handleSearchThisArea = useCallback(() => {
-    const targetBounds = liveMapBoundsRef.current || liveViewportBounds;
+    const gMap = exploreGoogleMapRef.current;
+    const liveGoogleBounds = gMap?.getBounds();
+    const targetBounds = liveGoogleBounds
+      ? {
+          north: liveGoogleBounds.getNorthEast().lat(),
+          south: liveGoogleBounds.getSouthWest().lat(),
+          east: liveGoogleBounds.getNorthEast().lng(),
+          west: liveGoogleBounds.getSouthWest().lng(),
+        }
+      : liveMapBoundsRef.current || liveViewportBounds;
     applyAreaBoundsAndFetch(targetBounds, mapZoomLevel, mapCenter, {
       preserveSelection: false,
       isAuto: false,
@@ -6223,16 +6370,29 @@ export function DiscoveryWorkspace({
         setAutoSearchFlashCount(null);
         return;
       }
-      if (hasCameraMoved && panelModeRef.current !== 'pick_n_drop') {
-        const targetBounds = liveMapBoundsRef.current || liveViewportBounds;
-        applyAreaBoundsAndFetch(targetBounds, mapZoomLevel, mapCenter, {
+      if (panelModeRef.current !== 'pick_n_drop') {
+        const gMap = exploreGoogleMapRef.current;
+        const liveGoogleBounds = gMap?.getBounds();
+        const gCenter = gMap?.getCenter();
+        const targetBounds = liveGoogleBounds
+          ? {
+              north: liveGoogleBounds.getNorthEast().lat(),
+              south: liveGoogleBounds.getSouthWest().lat(),
+              east: liveGoogleBounds.getNorthEast().lng(),
+              west: liveGoogleBounds.getSouthWest().lng(),
+            }
+          : liveMapBoundsRef.current || liveViewportBounds;
+        const targetCenter = gCenter
+          ? { lat: gCenter.lat(), lng: gCenter.lng() }
+          : mapCenter;
+        const targetZoom = gMap?.getZoom() ?? mapZoomLevel;
+        applyAreaBoundsAndFetch(targetBounds, targetZoom, targetCenter, {
           preserveSelection: true,
           isAuto: true,
         });
       }
     },
     [
-      hasCameraMoved,
       liveViewportBounds,
       mapZoomLevel,
       mapCenter,
@@ -6256,21 +6416,43 @@ export function DiscoveryWorkspace({
         ) {
           return;
         }
+        const gMap = exploreGoogleMapRef.current;
+        const liveGoogleBounds = gMap?.getBounds();
+        const rawBounds = liveGoogleBounds
+          ? {
+              north: liveGoogleBounds.getNorthEast().lat(),
+              south: liveGoogleBounds.getSouthWest().lat(),
+              east: liveGoogleBounds.getNorthEast().lng(),
+              west: liveGoogleBounds.getSouthWest().lng(),
+            }
+          : cam.bounds;
+        const paddedBounds = padViewportBounds(rawBounds, 0.12);
         const prevIds = computeMatchingListingIdsForBounds(
           appliedBoundsRef.current
         );
-        const nextIds = computeMatchingListingIdsForBounds(cam.bounds);
+        const nextIds = computeMatchingListingIdsForBounds(paddedBounds);
         const prevSet = new Set(prevIds);
         const idsChanged =
           prevIds.length !== nextIds.length ||
           nextIds.some((id) => !prevSet.has(id));
-        if (idsChanged) {
-          applyAreaBoundsAndFetch(cam.bounds, cam.zoom, cam.center, {
+        const prevCam = lastFetchedCameraRef.current;
+        const cameraShifted =
+          Math.abs(cam.center.lat - prevCam.lat) > 0.0008 ||
+          Math.abs(cam.center.lng - prevCam.lng) > 0.0008 ||
+          Math.abs(cam.zoom - prevCam.zoom) >= 0.4;
+        const boundsShifted = hasMeaningfulViewportChange(
+          appliedBoundsRef.current,
+          paddedBounds,
+          appliedZoomRef.current,
+          cam.zoom
+        );
+        if (idsChanged || cameraShifted || boundsShifted) {
+          applyAreaBoundsAndFetch(rawBounds, cam.zoom, cam.center, {
             preserveSelection: true,
             isAuto: true,
           });
         }
-      }, 350);
+      }, 40);
     },
     [computeMatchingListingIdsForBounds, applyAreaBoundsAndFetch]
   );
@@ -6690,6 +6872,18 @@ export function DiscoveryWorkspace({
     [syncCrosshairAtCenter, evaluateAutoSearchOnIdle]
   );
 
+  const handleLayoutResizeBoundsSync = useCallback(
+    (cam: { bounds: MapViewportBounds; center: LatLngPoint; zoom: number }) => {
+      if (autoSearchAreaRef.current && panelModeRef.current !== 'pick_n_drop') {
+        applyAreaBoundsAndFetch(cam.bounds, cam.zoom, cam.center, {
+          preserveSelection: true,
+          isAuto: true,
+        });
+      }
+    },
+    [applyAreaBoundsAndFetch]
+  );
+
   useEffect(() => {
     onSettledVectorCenterRef.current = syncCrosshairAtCenter;
     return () => {
@@ -6738,17 +6932,13 @@ export function DiscoveryWorkspace({
       setMobileSheetState('collapsed');
       recordListingInteraction(target.id, 'viewsCount');
       handleCenterOnListing(target);
-      if (target.is_civic_record || target.listing_vertical === 'public_civic') {
-        setSummaryModalListing(target);
-      } else {
-        setSummaryModalListing(null);
-      }
+      // Marker/polygon tap ONLY highlights the pin/plot and opens the compact bottom preview card
+      setSummaryModalListing(null);
     },
     [handleCenterOnListing, recordListingInteraction, setMobileSheetState]
   );
 
-  // Select Listing Handler (synchronizes selection + switches to map mode if needed + centers map + collapses mobile sheet to bar)
-  // Phase 72-B: public_civic listings terminate directly at CivicSummaryModal (no /listing/[id] detail route)
+  // Select Listing Handler: highlights pin/plot and opens compact SelectedListingCard ONLY (never auto-opens Summary modal)
   const handleSelectListing = useCallback(
     (listingId: string) => {
       if (suppressNextMapClickAfterLongPressRef.current) return;
@@ -6782,13 +6972,11 @@ export function DiscoveryWorkspace({
       }
       setDiscoveryMode('map');
       setSelectedListingId(listingId);
+      setSummaryModalListing(null);
       setActiveClusterSummary(null);
       setMobileSheetState('collapsed');
       recordListingInteraction(listingId, 'viewsCount');
       handleCenterOnListing(target);
-      if (target.is_civic_record || target.listing_vertical === 'public_civic') {
-        setSummaryModalListing(target);
-      }
     },
     [
       recordListingInteraction,
@@ -7643,14 +7831,26 @@ export function DiscoveryWorkspace({
   >(new WeakMap());
   const lastHeaderVisibilityToggleAtRef = useRef<number>(0);
 
+  // Re-acquire the header portal slot whenever fullscreen exits or /explore becomes active,
+  // because AppShell unmounts & remounts <Header /> around fullscreen transitions.
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    queueMicrotask(() => {
-      setUnifiedHeaderSlot(
-        document.getElementById('unified-header-discovery-slot')
-      );
-    });
-  }, []);
+    if (typeof document === 'undefined' || !isActiveView || isFullscreenMap) {
+      return;
+    }
+    const resolveSlot = () => {
+      const el = document.getElementById('unified-header-discovery-slot');
+      setUnifiedHeaderSlot((prev) => (prev === el ? prev : el));
+    };
+    resolveSlot();
+    const rafId = window.requestAnimationFrame(resolveSlot);
+    const t1 = window.setTimeout(resolveSlot, 80);
+    const t2 = window.setTimeout(resolveSlot, 220);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [isActiveView, isFullscreenMap]);
 
   const handleSetHeaderVisible = useCallback(
     (visible: boolean, force = false) => {
@@ -7664,6 +7864,10 @@ export function DiscoveryWorkspace({
     },
     [onListScrollDirectionChange]
   );
+
+  useEffect(() => {
+    handleSetHeaderVisibleRef.current = handleSetHeaderVisible;
+  }, [handleSetHeaderVisible]);
 
   // Calm, 3x less sensitive scroll evaluator for #explore-scroll-container:
   // Ignore deltas < 18px & elastic overscroll; never hide below scrollTop 120;
@@ -8895,33 +9099,37 @@ export function DiscoveryWorkspace({
         const centroid = getPolygonCentroid(boundary);
         const isSelected = item.id === selectedListingId;
         const isHovered = item.id === hoveredListingId;
-        const labelText = getRealEstatePolygonLabel(item, areaUnit);
+        const labelText = isSelected
+          ? getRealEstatePolygonLabel(item, areaUnit)
+          : formatPlotPriceLabel(item, { compact: true });
         const iconSpec = buildPricePillSvgIcon({
           text: labelText,
           fillColor: isSelected
-            ? '#020617'
+            ? '#10b981'
             : isHovered
               ? '#ffffff'
-              : '#047857',
+              : '#0f172a',
           textColor: isSelected
-            ? '#fcd34d'
+            ? '#ffffff'
             : isHovered
               ? '#020617'
               : '#ffffff',
           borderColor: isSelected
-            ? '#fbbf24'
+            ? '#ffffff'
             : isHovered
               ? '#020617'
-              : '#ffffff',
-          ringColor: isSelected ? 'rgba(251,191,36,0.75)' : null,
+              : 'rgba(255,255,255,0.85)',
+          dotColor: null,
+          ringColor: isSelected ? 'rgba(16,185,129,0.55)' : null,
           isSelected,
           isHovered,
+          compact: !isSelected,
         });
         return (
           <LegacyMarker
             key={`re-poly-label-${item.id}`}
             position={centroid}
-            zIndex={isSelected ? 999 : isHovered ? 860 : 650}
+            zIndex={isSelected ? 1020 : isHovered ? 860 : 650}
             icon={toGoogleMarkerIcon(iconSpec)}
             title={`${item.title}: ${labelText}`}
             onClick={() => handleSelectListing(item.id)}
@@ -9041,9 +9249,14 @@ export function DiscoveryWorkspace({
     [selectedListing, searchScope, appliedViewportBounds]
   );
 
+  const connectedHeaderSlot =
+    unifiedHeaderSlot && unifiedHeaderSlot.isConnected
+      ? unifiedHeaderSlot
+      : null;
+
   const discoveryControlsContent =
     isActiveView && !isFullscreenMap ? (
-      unifiedHeaderSlot ? (
+      connectedHeaderSlot ? (
         discoveryControlsInner
       ) : (
         <motion.header
@@ -9075,7 +9288,7 @@ export function DiscoveryWorkspace({
           : 'flex flex-col lg:flex-row w-full h-full flex-1 min-h-0 overflow-hidden'
       } bg-[var(--ps-bg)] ${
         isFullscreenMap
-          ? 'fixed inset-0 z-50 h-dvh w-screen overflow-hidden'
+          ? 'fixed inset-0 z-[70] h-dvh w-screen overflow-hidden'
           : isMobileLandscape
             ? 'h-[calc(100dvh-var(--app-header-height,52px))]'
             : ''
@@ -9087,9 +9300,9 @@ export function DiscoveryWorkspace({
           so Logo/Profile Navbar, Search Input row, and Category Filter row
           animate with spring physics on list scroll and map drag.
          ===================================================================== */}
-      {isActiveView
-        ? unifiedHeaderSlot
-          ? createPortal(discoveryControlsContent, unifiedHeaderSlot)
+      {isActiveView && !isFullscreenMap
+        ? connectedHeaderSlot
+          ? createPortal(discoveryControlsContent, connectedHeaderSlot)
           : discoveryControlsContent
         : null}
 
@@ -9702,12 +9915,12 @@ export function DiscoveryWorkspace({
                       asButton
                       onClick={() => {
                         if (isFullscreenMap) {
-                          setIsFullscreenMap(false);
-                          onFullscreenMapChange?.(false);
+                          exitFullscreenMap();
+                          return;
                         }
                         handleSetHeaderVisible(true, true);
                       }}
-                      className="h-9 min-w-9 p-0.5 rounded-full shadow-md bg-[var(--ps-surface)]/95 backdrop-blur-md border border-[var(--ps-border)]/80 text-[var(--ps-text)] hover:scale-105 transition-all"
+                      className="h-9 min-w-9 p-0.5 rounded-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md text-[var(--ps-text)] hover:scale-105 transition-all"
                     />
                   </div>
 
@@ -9796,7 +10009,7 @@ export function DiscoveryWorkspace({
                         ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
                         : undefined
                     }
-                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-108px)] h-8 rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-lg flex items-center overflow-hidden"
+                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-116px)] h-9 sm:h-8 rounded-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md flex items-center overflow-hidden"
                   >
                     {/* Left Segment: 1-tap Civic Quick Toggle */}
                     <button
@@ -9948,38 +10161,6 @@ export function DiscoveryWorkspace({
               </div>
             )}
 
-            {/* v40r: Auto-satellite status chip (dismissible) */}
-            {mapLayerMode === 'auto' &&
-              isAutoSatelliteActive &&
-              !isAutoSatelliteChipDismissed &&
-              apiKeyAvailable &&
-              !useVectorStylePreview && (
-                <div
-                  data-testid="auto-satellite-chip"
-                  className="pointer-events-auto absolute left-1/2 top-14 z-30 -translate-x-1/2 flex items-center gap-1 rounded-full border border-white/25 bg-slate-950/80 py-1 pl-3 pr-1 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md"
-                >
-                  <span className="whitespace-nowrap">Satellite (Auto)</span>
-                  <span aria-hidden className="text-white/50">·</span>
-                  <button
-                    type="button"
-                    data-testid="auto-satellite-switch-to-map"
-                    onClick={() => setMapLayerMode('map')}
-                    className="min-h-[32px] whitespace-nowrap rounded-full px-2 font-bold text-sky-300 hover:bg-white/10 cursor-pointer"
-                  >
-                    Switch to Map
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Dismiss satellite notice"
-                    data-testid="auto-satellite-chip-dismiss"
-                    onClick={() => setIsAutoSatelliteChipDismissed(true)}
-                    className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 hover:bg-white/10 hover:text-white cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
             {/* PART C: Floating Map Toolbar (Positioned inside synced map overlay frame) */}
             <FloatingMapToolbar
               mapViewportRef={mapOverlayFrameRef}
@@ -10072,6 +10253,8 @@ export function DiscoveryWorkspace({
               onChangeLayerMode={setMapLayerMode}
               showEssentialsOverlay={showEssentialsOverlay}
               onToggleEssentialsOverlay={() => setShowEssentialsOverlay((v) => !v)}
+              onOpenFilterModal={() => setIsFilterModalOpen(true)}
+              activeFilterCount={activeFilterCount}
               isPickNDropOpen={isPickNDropOpen}
               onTogglePickNDrop={() => {
                 selectedListingIdBeforeActionRef.current = null;
@@ -10095,7 +10278,7 @@ export function DiscoveryWorkspace({
               }}
             />
 
-            {/* Pass V7 + v40-M3: Unified Fixed Top-Left Map Utility Stack (Fullscreen + Zoom In/Out + My Location GPS + Recenter Hub) */}
+            {/* Pass V7 + v40-M3: Unified Fixed Top-Left Map Utility Stack (Fullscreen + Zoom In/Out + My Location GPS) */}
             <div
               data-testid="map-top-right-utility-stack"
               onPointerDown={(e) => e.stopPropagation()}
@@ -10107,9 +10290,9 @@ export function DiscoveryWorkspace({
                     }
                   : undefined
               }
-              className={`pointer-events-auto absolute left-3 ${
-                isHidden || isFullscreenMap ? 'top-14' : 'top-3'
-              } z-[28] w-10 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 backdrop-blur-md shadow-lg flex flex-col items-center divide-y divide-[var(--ps-border)]/70 overflow-hidden transition-[top] duration-300 ease-out`}
+              className={`pointer-events-auto absolute left-2.5 sm:left-3 ${
+                isHidden || isFullscreenMap ? 'top-14' : 'top-2.5 sm:top-3'
+              } z-[28] w-11 sm:w-10 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md flex flex-col items-center divide-y divide-black/10 dark:divide-white/10 overflow-hidden transition-[top] duration-300 ease-out`}
             >
               {/* 1. Fullscreen / Exit Fullscreen */}
               <button
@@ -10129,7 +10312,7 @@ export function DiscoveryWorkspace({
                 }
                 aria-pressed={isFullscreenMap}
                 data-testid="map-extracted-fullscreen-btn"
-                className="w-10 h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
+                className="w-11 h-11 sm:w-10 sm:h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
               >
                 {isFullscreenMap ? (
                   <Minimize2 className="w-4 h-4" aria-hidden="true" />
@@ -10164,7 +10347,7 @@ export function DiscoveryWorkspace({
                 title="Zoom in"
                 aria-label="Zoom in"
                 data-testid="map-toolbar-zoom-in-btn"
-                className="w-10 h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
+                className="w-11 h-11 sm:w-10 sm:h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -10195,7 +10378,7 @@ export function DiscoveryWorkspace({
                 title="Zoom out"
                 aria-label="Zoom out"
                 data-testid="map-toolbar-zoom-out-btn"
-                className="w-10 h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors cursor-pointer"
+                className="w-11 h-11 sm:w-10 sm:h-9 flex items-center justify-center text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <Minus className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -10210,12 +10393,12 @@ export function DiscoveryWorkspace({
                 title="My Location (GPS)"
                 aria-label="Center map on my current GPS location"
                 data-testid="map-top-right-locate-btn"
-                className={`w-10 h-9 flex items-center justify-center transition-colors cursor-pointer ${
+                className={`w-11 h-11 sm:w-10 sm:h-9 flex items-center justify-center transition-colors cursor-pointer ${
                   isLocating
                     ? 'text-[var(--ps-accent)] bg-[var(--ps-accent)]/10 animate-pulse'
                     : userLocation
-                      ? 'text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70'
-                      : 'text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70'
+                      ? 'text-[var(--ps-accent)] hover:bg-black/5 dark:hover:bg-white/10'
+                      : 'text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-black/5 dark:hover:bg-white/10'
                 }`}
               >
                 <LocateFixed
@@ -10382,12 +10565,15 @@ export function DiscoveryWorkspace({
                   data-testid="marker-hover-preview"
                   className="hidden sm:flex absolute bottom-4 left-4 z-20 max-w-xs rounded-2xl bg-[var(--ps-surface)]/95 backdrop-blur-md border border-[var(--ps-border)] shadow-2xl p-2.5 items-center gap-2.5 pointer-events-none"
                 >
-                  <ListingThumbnail
-                    src={hoveredListing.coverImage}
-                    alt={hoveredListing.title}
-                    category={hoveredListing.category}
-                    className="w-14 h-14"
-                  />
+                  {hoveredListing.listing_vertical !== 'real_estate' &&
+                    hoveredListing.category !== 'real_estate' && (
+                      <ListingThumbnail
+                        src={hoveredListing.coverImage}
+                        alt={hoveredListing.title}
+                        category={hoveredListing.category}
+                        className="w-14 h-14"
+                      />
+                    )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded bg-[var(--ps-surface-alt)] text-[var(--ps-accent)] truncate">
@@ -10612,13 +10798,14 @@ export function DiscoveryWorkspace({
                   recenterTrigger={recenterTrigger}
                   defaultCenter={effectiveDefaultCenter}
                   isDesktopPanelOpen={!isFullscreenMap && isDesktopPanelOpen}
-                  layoutResizeKey={`${activeLayoutProfile.profile}-${effectiveListingSplitPct}-${viewportDims.width}x${viewportDims.height}-${isFullscreenMap ? 'fs' : 'norm'}`}
+                  layoutResizeKey={`${activeLayoutProfile.profile}-${effectiveListingSplitPct}-${viewportDims.width}x${viewportDims.height}-${isFullscreenMap ? 'fs' : 'norm'}-${mobileSheetState}`}
                   clusterExpansionTarget={clusterExpansionTarget}
                   zoomCommand={zoomCommand}
                   onMapActivityStatusChange={setUniversalMapStatus}
                   onMapDragPanVisibilityChange={handleSetHeaderVisible}
                   suppressNextIdleRef={suppressNextIdleRef}
                   onDebouncedMapIdle={handleExploreDebouncedMapIdle}
+                  onLayoutResizeBoundsSync={handleLayoutResizeBoundsSync}
                   activeZoomPolygonIds={activeZoomPolygonIds}
                 />
 
@@ -10648,6 +10835,7 @@ export function DiscoveryWorkspace({
                   onLongPressListing={handleLongPressListing}
                   suppressedListingIds={suppressedPointMarkerIds}
                   hasValidMapId={hasValidMapId}
+                  layoutResizeKey={`${activeLayoutProfile.profile}-${isFullscreenMap ? 'fs' : 'norm'}-${mobileSheetState}`}
                 />
 
                 {/* Phase 17 & 25-B: Pulsing "You Are Here" User Location Marker & Directions Route Renderer (with Center-Pin Fallback) */}
@@ -10699,7 +10887,6 @@ export function DiscoveryWorkspace({
                   mode={mapLayerMode}
                   baseMapType={cloudMapConfig.mapTypeId}
                   isRealEstate={isRealEstateMode || selectedVertical === 'real_estate'}
-                  onAutoSatelliteChange={setIsAutoSatelliteActive}
                 />
                 <RealEstateEssentialsOverlayLayer
                   listings={activeDirectoryListings}

@@ -25,16 +25,25 @@ export const EDGE_LABEL_ZOOM = 17;
 /** v40r: Privacy halo radius (m) for listings with show_exact_pin === false. */
 export const PRIVACY_HALO_RADIUS_M = 140;
 
-/** v40s: sibling-plot styling (by availability) when a layout plot is selected. */
-const SIBLING_STYLE: Record<
-  string,
-  { stroke: string; satStroke: string; fill: string; fillOpacity: number; strokeOpacity: number }
-> = {
-  available: { stroke: '#10b981', satStroke: '#FFFFFF', fill: '#10b981', fillOpacity: 0.2, strokeOpacity: 0.98 },
-  under_offer: { stroke: '#f59e0b', satStroke: '#fbbf24', fill: '#f59e0b', fillOpacity: 0.24, strokeOpacity: 0.95 },
-  sold_rented: { stroke: '#94a3b8', satStroke: '#cbd5e1', fill: '#475569', fillOpacity: 0.32, strokeOpacity: 0.6 },
-  paused: { stroke: '#94a3b8', satStroke: '#cbd5e1', fill: '#475569', fillOpacity: 0.32, strokeOpacity: 0.6 },
-};
+/** Muted slate/grey styling for unavailable/reserved/under-offer plots (never bright yellow/amber). */
+const UNAVAILABLE_PLOT_STATUSES = new Set([
+  'sold_rented',
+  'under_offer',
+  'reserved',
+  'paused',
+]);
+
+function getUnavailablePlotTag(availability: string): 'Sold' | 'Hold' | null {
+  if (availability === 'sold_rented') return 'Sold';
+  if (
+    availability === 'under_offer' ||
+    availability === 'reserved' ||
+    availability === 'paused'
+  ) {
+    return 'Hold';
+  }
+  return null;
+}
 
 function buildEdgeLabelIcon(text: string): { url: string; width: number; height: number } {
   const width = Math.max(44, Math.round(text.length * 6.6 + 14));
@@ -346,13 +355,13 @@ export function RealEstateZoomPolygonsLayer({
     };
     syncZoom();
     syncDetails();
-    const listener = map.addListener('zoom_changed', () => {
+    const idleListener = map.addListener('idle', () => {
       syncZoom();
       syncDetails();
     });
     const typeListener = map.addListener('maptypeid_changed', syncDetails);
     return () => {
-      listener.remove();
+      idleListener.remove();
       typeListener.remove();
     };
   }, [map]);
@@ -550,56 +559,47 @@ export function RealEstateZoomPolygonsLayer({
     for (const entry of visibleEntries) {
       const isSelected = entry.listing.id === selectedListingId;
       const isHovered = entry.listing.id === hoveredListingId;
-      const sibling =
-        !isSelected && selectedLayoutId !== null && entry.layoutId === selectedLayoutId
-          ? SIBLING_STYLE[entry.availability] || SIBLING_STYLE.available
-          : null;
-      // v40r: On satellite/hybrid imagery plots use crisp white borders with an 8% tint;
-      // selected / hovered thicken to 3px with a 22% fill.
-      // v40s: layout siblings of the selected plot: Available white/emerald,
-      // Under Offer amber, Sold muted grey.
-      const strokeColor = sibling
+      const isUnavailable = UNAVAILABLE_PLOT_STATUSES.has(entry.availability);
+
+      // Consistent Zillow-style plot styling:
+      // - Actively selected plot ONLY gets bright emerald accent border (#10b981, 3px).
+      // - Unselected unavailable/under_offer/reserved/sold plots get muted slate/grey tint (rgba(15,23,42,0.45)).
+      // - All unselected available plots (including corner/featured/boosted) get crisp white outline (#FFFFFF, 1.75px) + neutral 0.08 fill on satellite/hybrid, and clean slate outline on light roadmap.
+      const strokeColor = isSelected
+        ? '#10b981'
+        : isUnavailable
+          ? '#94a3b8'
+          : isSatelliteView
+            ? '#FFFFFF'
+            : '#475569';
+      const fillColor = isSelected
+        ? '#10b981'
+        : isUnavailable
+          ? '#0f172a'
+          : isSatelliteView
+            ? '#FFFFFF'
+            : '#0f172a';
+      const targetFill = isSelected
         ? isSatelliteView
-          ? sibling.satStroke
-          : sibling.stroke
-        : isSatelliteView
-          ? '#FFFFFF'
-          : isSelected || entry.isBoosted
-            ? '#f59e0b'
-            : '#7c3aed';
-      const fillColor = sibling
-        ? sibling.fill
-        : isSatelliteView
-          ? '#FFFFFF'
-          : isSelected
-            ? '#f59e0b'
-            : '#7c3aed';
-      const targetFill = sibling
-        ? sibling.fillOpacity
-        : isSatelliteView
-          ? isSelected || isHovered
-            ? 0.22
-            : 0.08
-          : isSelected || isHovered
-            ? 0.34
-            : 0.2;
-      const targetStroke = sibling ? sibling.strokeOpacity : 0.95;
+          ? 0.16
+          : 0.2
+        : isUnavailable
+          ? 0.45
+          : isHovered
+            ? 0.16
+            : 0.08;
+      const targetStroke = isSelected ? 1 : isUnavailable ? 0.8 : 0.95;
+      const strokeWeight = isSelected ? 3 : isHovered ? 2.25 : 1.75;
 
       const poly = new google.maps.Polygon({
         paths: entry.ring,
         strokeColor,
         strokeOpacity: 0,
-        strokeWeight: isSatelliteView
-          ? isSelected || isHovered
-            ? 3
-            : 1.75
-          : isSelected
-            ? 3
-            : 2.5,
+        strokeWeight,
         fillColor,
         fillOpacity: 0,
         clickable: true,
-        zIndex: isSelected ? 540 : 420,
+        zIndex: isSelected ? 540 : isHovered ? 480 : 420,
         map,
       });
 
@@ -660,35 +660,40 @@ export function RealEstateZoomPolygonsLayer({
       {visibleEntries.map((entry) => {
         const isSelected = entry.listing.id === selectedListingId;
         const isHovered = entry.listing.id === hoveredListingId;
-        const label = `${entry.priceText || PRICE_ON_REQUEST_LABEL} · ${entry.areaText}`;
+        const unavailableTag = getUnavailablePlotTag(entry.availability);
+        const isUnavailable = unavailableTag !== null;
+        // Unselected plots render a compact price-only pill (or tiny Sold/Hold tag)
+        // with NO area text and NO trailing dot so adjacent grouped colony plots never collide.
+        const label = isSelected
+          ? `${entry.priceText || PRICE_ON_REQUEST_LABEL} · ${entry.areaText}`
+          : unavailableTag
+            ? unavailableTag
+            : entry.priceText || 'Price';
         const iconSpec = buildPricePillSvgIcon({
           text: label,
-          iconKey: entry.priceText ? null : 'home',
+          iconKey: isSelected && !entry.priceText ? 'home' : null,
           fillColor: isSelected
             ? '#020617'
-            : isHovered
-              ? '#ffffff'
-              : '#6d28d9',
+            : isUnavailable
+              ? '#0f172a'
+              : isHovered
+                ? '#0f172a'
+                : '#1e293b',
           textColor: isSelected
-            ? '#fcd34d'
-            : isHovered
-              ? '#020617'
+            ? '#34d399'
+            : isUnavailable
+              ? '#cbd5e1'
               : '#ffffff',
           borderColor: isSelected
-            ? '#fbbf24'
-            : isHovered
-              ? '#7c3aed'
-              : entry.isBoosted
-                ? '#fcd34d'
-                : '#ffffff',
-          ringColor: isSelected
-            ? 'rgba(251,191,36,0.75)'
-            : entry.isBoosted
-              ? 'rgba(251,191,36,0.7)'
-              : null,
-          dotColor: entry.isPattaVerified ? '#fcd34d' : null,
+            ? '#10b981'
+            : isUnavailable
+              ? '#64748b'
+              : '#ffffff',
+          ringColor: isSelected ? 'rgba(16,185,129,0.55)' : null,
+          dotColor: null,
           isSelected,
           isHovered,
+          compact: !isSelected,
         });
         const icon =
           typeof google !== 'undefined' && google.maps?.Size && google.maps?.Point
@@ -703,9 +708,9 @@ export function RealEstateZoomPolygonsLayer({
           <Marker
             key={`re-zoom-plot-pill-${entry.listing.id}`}
             position={entry.centroid}
-            zIndex={isSelected ? 999 : isHovered ? 850 : 660}
+            zIndex={isSelected ? 1020 : isHovered ? 850 : 660}
             icon={icon}
-            title={`${entry.listing.title}: ${label}`}
+            title={`${entry.listing.title}: ${entry.priceText || PRICE_ON_REQUEST_LABEL} · ${entry.areaText}`}
             onClick={() => onSelectListing(entry.listing.id)}
             onMouseOver={() => onHoverListing(entry.listing.id)}
             onMouseOut={() => onHoverListing(null)}
@@ -726,7 +731,7 @@ export function RealEstateZoomPolygonsLayer({
           <Marker
             key={`re-edge-${edge.listingId}-${edge.index}`}
             position={edge.midpoint}
-            zIndex={980}
+            zIndex={960}
             clickable={false}
             icon={icon}
             title={`Edge ${edge.index + 1}: ${edge.text}`}

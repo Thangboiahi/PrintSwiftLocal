@@ -241,34 +241,36 @@ export function ListingCard({
             : 'border-[var(--ps-border)] hover:border-[var(--ps-accent)]/50 shadow-2xs'
       }`}
     >
-      {/* Top Body: Thumbnail + Verified Dot + Clean 3-Part Hierarchy */}
+      {/* Top Body: Thumbnail (hidden for Real Estate in feeds) + Verified Dot + Clean 3-Part Hierarchy */}
       <div className="flex items-start gap-3">
-        <div className="relative shrink-0">
-          {(() => {
-            const logoDisplay = resolveListingLogoDisplay(item, printProfile);
-            return (
-              <ListingThumbnail
-                src={logoDisplay.thumbnailUrl ?? undefined}
-                forceOfficialLogo={logoDisplay.useOfficialDDoodleLogo}
-                alt={cleanTitle}
-                category={item.category}
-                iconKey={verticalConfig.iconKey}
-                show360Badge={hasValid360Panorama}
-                priority={false}
-                imgClassName="group-hover:scale-105 transition-transform duration-300"
-                className="h-16 w-16"
-              />
-            );
-          })()}
-          {isVerified && (
-            <span
-              title="Verified on DD oodle"
-              className="pointer-events-none absolute top-1 left-1 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
-            >
-              <BadgeCheck className="h-3 w-3" aria-hidden="true" />
-            </span>
-          )}
-        </div>
+        {!(item.listing_vertical === 'real_estate' || item.category === 'real_estate') && (
+          <div className="relative shrink-0">
+            {(() => {
+              const logoDisplay = resolveListingLogoDisplay(item, printProfile);
+              return (
+                <ListingThumbnail
+                  src={logoDisplay.thumbnailUrl ?? undefined}
+                  forceOfficialLogo={logoDisplay.useOfficialDDoodleLogo}
+                  alt={cleanTitle}
+                  category={item.category}
+                  iconKey={verticalConfig.iconKey}
+                  show360Badge={hasValid360Panorama}
+                  priority={false}
+                  imgClassName="group-hover:scale-105 transition-transform duration-300"
+                  className="h-16 w-16"
+                />
+              );
+            })()}
+            {isVerified && (
+              <span
+                title="Verified on DD oodle"
+                className="pointer-events-none absolute top-1 left-1 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs ring-2 ring-[var(--ps-surface)]"
+              >
+                <BadgeCheck className="h-3 w-3" aria-hidden="true" />
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="min-w-0 flex-1 space-y-1">
           {/* Title */}
@@ -281,6 +283,16 @@ export function ListingCard({
             >
               {cleanTitle}
             </h3>
+            {(item.listing_vertical === 'real_estate' ||
+              item.category === 'real_estate') &&
+              isVerified && (
+                <span
+                  title="Verified on DD oodle"
+                  className="shrink-0 mt-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow-2xs"
+                >
+                  <BadgeCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                </span>
+              )}
             {item.is_founding_partner && (
               <FoundingPartnerBadge variant="dot" number={item.founding_partner_number} className="mt-0.5" />
             )}

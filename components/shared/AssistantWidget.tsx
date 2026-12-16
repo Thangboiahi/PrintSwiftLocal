@@ -1443,8 +1443,15 @@ export function AssistantWidget() {
         pathname === '/workspace' ||
         pathname.startsWith('/workspace/'))
   );
+  const isExploreMobileRoute = Boolean(
+    isMobileViewport &&
+      pathname &&
+      (pathname === '/explore' || pathname.startsWith('/explore/'))
+  );
   const isLauncherHidden =
-    isOverlayOpen || (!isOpen && (isPndDrawerOpen || isWorkspaceOrAdminRoute));
+    isOverlayOpen ||
+    (!isOpen &&
+      (isPndDrawerOpen || isWorkspaceOrAdminRoute || isExploreMobileRoute));
 
   const portalContent = (
     <div
@@ -1456,7 +1463,7 @@ export function AssistantWidget() {
     >
       <AnimatePresence mode="wait">
         {!isOpen ? (
-          !isWorkspaceOrAdminRoute && isLauncherReady && (
+          !isWorkspaceOrAdminRoute && !isExploreMobileRoute && isLauncherReady && (
             <motion.div
               key="assistant-dock"
               drag={!isLauncherHidden}

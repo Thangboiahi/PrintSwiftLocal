@@ -588,13 +588,19 @@ export function Header({
     state.lastY = currentScrollY;
   });
 
-  // Reset scroll hysteresis accumulators whenever the route changes
+  // Reset scroll hysteresis accumulators whenever the route changes or fullscreen map exits
   useEffect(() => {
-    windowScrollStateRef.current = { lastY: 0, anchorY: 0, dir: 'up' };
-    scrollStateByTargetRef.current = new WeakMap();
-    queueMicrotask(() => {
+    const resetHeaderScroll = () => {
+      windowScrollStateRef.current = { lastY: 0, anchorY: 0, dir: 'up' };
+      scrollStateByTargetRef.current = new WeakMap();
       commitHeaderHidden(false, true);
-    });
+    };
+    queueMicrotask(resetHeaderScroll);
+    if (typeof window === 'undefined') return;
+    window.addEventListener('dd:fullscreen-exited', resetHeaderScroll);
+    return () => {
+      window.removeEventListener('dd:fullscreen-exited', resetHeaderScroll);
+    };
   }, [pathname, commitHeaderHidden]);
 
   useEffect(() => {

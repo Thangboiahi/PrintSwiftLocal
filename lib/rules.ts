@@ -121,7 +121,7 @@ export function formatArea(valueSqm: number | undefined, unit: AreaUnit = 'sqm')
   if (unit === 'acre' || unit === 'hectare' || unit === 'sangam') {
     return `${converted.toLocaleString('en-IN', { maximumFractionDigits: 4 })} ${symbol}`;
   }
-  return `${converted.toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${symbol}`;
+  return `${Math.round(converted).toLocaleString('en-IN')} ${symbol}`;
 }
 
 export const formatAreaValue = formatArea;
