@@ -31,6 +31,7 @@ export interface UnifiedBookingModalProps {
   initialResourceId?: string | null;
   initialCheckIn?: string | null;
   initialCheckOut?: string | null;
+  initialHour?: number | null;
   listingTitle?: string | null;
   listingVertical?: string | null;
   hubId?: string | null;
@@ -48,6 +49,7 @@ export function UnifiedBookingModal({
   initialResourceId,
   initialCheckIn,
   initialCheckOut,
+  initialHour = null,
   listingTitle,
   listingVertical,
   initialSchedule,
@@ -194,6 +196,7 @@ export function UnifiedBookingModal({
             initialSchedule={initialSchedule}
             initialCheckIn={initialCheckIn}
             initialCheckOut={initialCheckOut}
+            initialHour={initialHour}
             embeddedInModal
             onClose={onClose}
             onBooked={onBooked}

@@ -127,6 +127,7 @@ export interface UnifiedBookingFlowProps {
   initialSchedule?: BusScheduleRecord | null;
   initialCheckIn?: string | null;
   initialCheckOut?: string | null;
+  initialHour?: number | null;
   /** Optional pre-loaded data (skips redundant initial metadata fetch when provided). */
   resources?: ListingBookingResource[];
   hotelProfile?: ListingHotelProfile | null;
@@ -198,6 +199,7 @@ export function UnifiedBookingFlow({
   initialSchedule = null,
   initialCheckIn = null,
   initialCheckOut = null,
+  initialHour = null,
   resources: preloadedResources,
   hotelProfile: preloadedHotelProfile = null,
   hasActiveEntitlement: preloadedEntitlement,
@@ -752,6 +754,24 @@ export function UnifiedBookingFlow({
       .then((data) => {
         if (!cancelled) {
           setAvailability(data);
+          if (
+            typeof initialHour === 'number' &&
+            Number.isFinite(initialHour) &&
+            selectedResource &&
+            venueDate === defaultCheckIn
+          ) {
+            const matchedResource = (data.resources || []).find(
+              (r) => r.resourceId === selectedResource.id
+            );
+            const hourPrefix = `T${String(Math.max(0, Math.min(23, Math.floor(initialHour)))).padStart(2, '0')}:`;
+            const matchedIdx = (matchedResource?.slots || []).findIndex(
+              (s) => s.isAvailable && s.startAt.includes(hourPrefix)
+            );
+            if (matchedIdx >= 0) {
+              setSelectedSlotRange({ startIdx: matchedIdx, endIdx: matchedIdx });
+              return;
+            }
+          }
           setSelectedSlotRange(null);
         }
       })
@@ -781,6 +801,8 @@ export function UnifiedBookingFlow({
     venueDurationUnits,
     checkIn,
     checkOut,
+    initialHour,
+    defaultCheckIn,
   ]);
 
   const availabilityByResourceId = useMemo(() => {

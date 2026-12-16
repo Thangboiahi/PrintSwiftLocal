@@ -173,6 +173,56 @@ h1, h2, h3, h4 {
   --ps-ring: #f59e0b;
 }
 
+/* Preset 6: Grayscale — Pure Monochrome Ink & Paper (0% Saturation) */
+[data-theme-preset="grayscale"] {
+  --color-primary: 0 0% 9%;
+  --color-primary-foreground: 0 0% 100%;
+  --color-secondary: 0 0% 92%;
+  --color-accent: 0 0% 26%;
+  --ps-bg: #f8f8f8;
+  --ps-surface: #ffffff;
+  --ps-surface-alt: #efefef;
+  --ps-border: #e5e5e5;
+  --ps-text: #171717;
+  --ps-text-muted: #525252;
+  --ps-accent: #171717;
+  --ps-accent-fg: #ffffff;
+  --ps-accent-soft: #ebebeb;
+  --ps-ring: #404040;
+  --btn-primary-bg: #171717;
+  --btn-primary-fg: #ffffff;
+}
+.dark[data-theme-preset="grayscale"],
+.dark [data-theme-preset="grayscale"] {
+  --color-primary: 0 0% 94%;
+  --color-primary-foreground: 0 0% 7%;
+  --color-secondary: 0 0% 16%;
+  --color-accent: 0 0% 72%;
+  --ps-bg: #0d0d0d;
+  --ps-surface: #171717;
+  --ps-surface-alt: #212121;
+  --ps-border: #262626;
+  --ps-text: #f0f0f0;
+  --ps-text-muted: #a3a3a3;
+  --ps-accent: #f0f0f0;
+  --ps-accent-fg: #121212;
+  --ps-accent-soft: #292929;
+  --ps-ring: #b8b8b8;
+  --btn-primary-bg: #f0f0f0;
+  --btn-primary-fg: #121212;
+}
+[data-theme-preset="grayscale"] ::selection {
+  background-color: #171717;
+  color: #ffffff;
+}
+.dark[data-theme-preset="grayscale"] ::selection {
+  background-color: #f0f0f0;
+  color: #0d0d0d;
+}
+[data-theme-preset="grayscale"] *:focus-visible {
+  outline-color: var(--ps-ring);
+}
+
 /* ===============================================================
    PHASE 21 & 22: SUBTLE SURFACE ELEVATION
    =============================================================== */
@@ -188,6 +238,12 @@ h1, h2, h3, h4 {
 
 .dark .ps-card {
   border-color: #1f2937;
+}
+
+[data-theme-preset="grayscale"] .ps-card,
+[data-theme-preset="grayscale"] [role="dialog"][aria-modal="true"] > div,
+[data-theme-preset="grayscale"] .ps-modal-card {
+  border-color: var(--ps-border);
 }
 
 [role="dialog"][aria-modal="true"] > div,

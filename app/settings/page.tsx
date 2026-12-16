@@ -1074,12 +1074,25 @@ function SettingsContent() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {THEME_PRESETS.map((preset) => {
                 const isSelected = activePreset === preset.id;
-                const primaryHex = hslToHex(preset.colors.primary, '#131c31');
-                const secondaryHex = hslToHex(
-                  preset.colors.secondary,
-                  '#f2f5f8'
-                );
-                const accentHex = hslToHex(preset.colors.accent, '#2563eb');
+                const isDarkPreview =
+                  appearanceMode === 'dark' ||
+                  (appearanceMode === 'system' &&
+                    typeof document !== 'undefined' &&
+                    document.documentElement.classList.contains('dark'));
+                const swatchTriple = preset.swatches
+                  ? isDarkPreview
+                    ? preset.swatches.dark
+                    : preset.swatches.light
+                  : null;
+                const primaryHex =
+                  swatchTriple?.[0] ||
+                  hslToHex(preset.colors.primary, '#131c31');
+                const secondaryHex =
+                  swatchTriple?.[1] ||
+                  hslToHex(preset.colors.secondary, '#f2f5f8');
+                const accentHex =
+                  swatchTriple?.[2] ||
+                  hslToHex(preset.colors.accent, '#2563eb');
 
                 return (
                   <button
@@ -1099,15 +1112,15 @@ function SettingsContent() {
                       aria-hidden="true"
                     >
                       <span
-                        className="h-4 w-4 rounded-full border border-white dark:border-slate-900 shadow-xs"
+                        className="h-4 w-4 rounded-full border border-white dark:border-neutral-900 shadow-xs"
                         style={{ backgroundColor: primaryHex }}
                       />
                       <span
-                        className="h-4 w-4 rounded-full border border-slate-300 dark:border-slate-700 shadow-xs"
+                        className="h-4 w-4 rounded-full border border-neutral-300 dark:border-neutral-700 shadow-xs"
                         style={{ backgroundColor: secondaryHex }}
                       />
                       <span
-                        className="h-4 w-4 rounded-full border border-white dark:border-slate-900 shadow-xs"
+                        className="h-4 w-4 rounded-full border border-white dark:border-neutral-900 shadow-xs"
                         style={{ backgroundColor: accentHex }}
                       />
                     </div>

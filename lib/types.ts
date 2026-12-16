@@ -62,7 +62,7 @@ export type StaffPermission =
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
 
-export type ThemePreset = 'neutral' | 'ocean' | 'forest' | 'slate' | 'clay';
+export type ThemePreset = 'neutral' | 'grayscale' | 'ocean' | 'forest' | 'slate' | 'clay';
 
 export type MapAppearanceVariant = 'light' | 'dark';
 

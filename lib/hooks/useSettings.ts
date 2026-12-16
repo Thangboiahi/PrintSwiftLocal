@@ -459,6 +459,7 @@ export function useSettings() {
       const nextColors = providerSelectThemePreset(presetId);
       const legacyStoreMap: Record<CuratedThemePresetId, ThemePreset> = {
         minimal_neutral: 'neutral',
+        grayscale: 'grayscale',
         warm_clay: 'clay',
         lamka_pine: 'forest',
         royal_indigo: 'ocean',

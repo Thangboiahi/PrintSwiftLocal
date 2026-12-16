@@ -25,6 +25,7 @@ export interface ThemeColorsConfig {
 
 export type CuratedThemePresetId =
   | 'minimal_neutral'
+  | 'grayscale'
   | 'warm_clay'
   | 'lamka_pine'
   | 'royal_indigo'
@@ -37,6 +38,11 @@ export interface CuratedThemePresetDefinition {
   name: string;
   tagline: string;
   colors: ThemeColorsConfig;
+  darkColors?: ThemeColorsConfig;
+  swatches?: {
+    light: [string, string, string];
+    dark: [string, string, string];
+  };
 }
 
 export const THEME_PRESETS: readonly CuratedThemePresetDefinition[] = [
@@ -48,6 +54,25 @@ export const THEME_PRESETS: readonly CuratedThemePresetDefinition[] = [
       primary: '222 47% 14%',
       secondary: '210 20% 96%',
       accent: '221 83% 53%',
+    },
+  },
+  {
+    id: 'grayscale',
+    name: 'Grayscale',
+    tagline: 'Pure monochrome ink & paper',
+    colors: {
+      primary: '0 0% 9%',
+      secondary: '0 0% 92%',
+      accent: '0 0% 26%',
+    },
+    darkColors: {
+      primary: '0 0% 94%',
+      secondary: '0 0% 16%',
+      accent: '0 0% 72%',
+    },
+    swatches: {
+      light: ['#171717', '#E5E5E5', '#525252'],
+      dark: ['#F0F0F0', '#292929', '#B8B8B8'],
     },
   },
   {
@@ -134,6 +159,9 @@ export function getPresetById(
     clay: 'warm_clay',
     forest: 'lamka_pine',
     ocean: 'royal_indigo',
+    mono: 'grayscale',
+    monochrome: 'grayscale',
+    grayscale: 'grayscale',
   };
   const resolvedId = legacyMap[normalized] || normalized;
   return THEME_PRESETS.find((preset) => preset.id === resolvedId) ?? null;
@@ -174,24 +202,43 @@ function parseHslTriplet(hslString: string): ParsedHsl | null {
  */
 export function resolveSafeThemeCssTokens(
   colors: ThemeColorsConfig,
-  isDark: boolean
+  isDark: boolean,
+  presetId?: ThemePresetId
 ): {
   primary: string;
   primaryForeground: string;
   secondary: string;
   accent: string;
 } {
+  if (presetId === 'grayscale') {
+    return isDark
+      ? {
+          primary: '0 0% 94%',
+          primaryForeground: '0 0% 7%',
+          secondary: '0 0% 16%',
+          accent: '0 0% 72%',
+        }
+      : {
+          primary: '0 0% 9%',
+          primaryForeground: '0 0% 100%',
+          secondary: '0 0% 92%',
+          accent: '0 0% 26%',
+        };
+  }
+
   const parsedPrimary = parseHslTriplet(colors.primary);
+  const isPureAchromatic = Boolean(parsedPrimary && parsedPrimary.s === 0);
   let effectivePrimary = colors.primary;
   let effectivePrimaryL = parsedPrimary?.l ?? 45;
 
   if (parsedPrimary && isDark && parsedPrimary.l < 35) {
-    if (parsedPrimary.l <= 20 && parsedPrimary.s <= 50) {
-      // Dark neutral primary (e.g., Minimal Neutral 222 47% 14%) -> crisp slate-white in Dark Mode
+    if (isPureAchromatic) {
+      effectivePrimary = '0 0% 94%';
+      effectivePrimaryL = 94;
+    } else if (parsedPrimary.l <= 20 && parsedPrimary.s <= 50) {
       effectivePrimary = '210 40% 96%';
       effectivePrimaryL = 96;
     } else {
-      // Rich dark brand hue (e.g., Lamka Pine 158 64% 30%) -> lift lightness for legibility on dark surfaces
       const liftedL = 56;
       const liftedS = Math.min(82, Math.max(parsedPrimary.s, 48));
       effectivePrimary = `${Number(parsedPrimary.h.toFixed(1))} ${Number(
@@ -200,7 +247,6 @@ export function resolveSafeThemeCssTokens(
       effectivePrimaryL = liftedL;
     }
   } else if (parsedPrimary && isDark && parsedPrimary.l < 48) {
-    // Slightly brighten mid-dark brand hues in dark mode for crisp text/icon contrast
     const liftedL = 60;
     effectivePrimary = `${Number(parsedPrimary.h.toFixed(1))} ${Number(
       parsedPrimary.s.toFixed(1)
@@ -209,7 +255,11 @@ export function resolveSafeThemeCssTokens(
   }
 
   const primaryForeground =
-    effectivePrimaryL >= 62 ? '222 47% 11%' : '0 0% 100%';
+    effectivePrimaryL >= 62
+      ? isPureAchromatic
+        ? '0 0% 7%'
+        : '222 47% 11%'
+      : '0 0% 100%';
 
   const parsedSecondary = parseHslTriplet(colors.secondary);
   let effectiveSecondary = colors.secondary;
@@ -419,7 +469,8 @@ export function applyScaleMatrixAndColorsToDom(
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   const isDark = root.classList.contains('dark');
-  const resolved = resolveSafeThemeCssTokens(colors, isDark);
+  const resolvedPreset = presetId ?? matchCuratedPresetForColors(colors);
+  const resolved = resolveSafeThemeCssTokens(colors, isDark, resolvedPreset);
 
   const pxValue = `${matrix.text}px`;
   root.style.setProperty('--scale-text', pxValue);
@@ -435,7 +486,6 @@ export function applyScaleMatrixAndColorsToDom(
   root.style.setProperty('--color-secondary', resolved.secondary);
   root.style.setProperty('--color-accent', resolved.accent);
 
-  // Sync legacy --ps-accent and semantic --btn-primary variables so all modules reflect the unified palette
   root.style.setProperty('--ps-accent', `hsl(${resolved.primary})`);
   root.style.setProperty(
     '--ps-accent-fg',
@@ -444,10 +494,17 @@ export function applyScaleMatrixAndColorsToDom(
   root.style.setProperty('--btn-primary-bg', `hsl(${resolved.primary})`);
   root.style.setProperty('--btn-primary-fg', `hsl(${resolved.primaryForeground})`);
 
-  root.dataset.uiScale = deriveUiScalePresetFromMatrix(matrix);
-  if (presetId) {
-    root.dataset.colorPreset = presetId;
+  if (resolvedPreset === 'grayscale') {
+    root.style.setProperty('--ps-accent-soft', isDark ? '#292929' : '#ebebeb');
+    root.style.setProperty('--ps-ring', isDark ? '#b8b8b8' : '#404040');
+  } else {
+    root.style.removeProperty('--ps-accent-soft');
+    root.style.removeProperty('--ps-ring');
   }
+
+  root.dataset.uiScale = deriveUiScalePresetFromMatrix(matrix);
+  root.dataset.colorPreset = resolvedPreset;
+  root.dataset.themePreset = resolvedPreset;
 }
 
 export const ThemeScaleContext = createContext<ThemeScaleContextValue>({
