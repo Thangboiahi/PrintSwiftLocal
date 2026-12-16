@@ -38,6 +38,7 @@ export interface BookingsDatePickerModalProps {
   occupancyByResource?: Map<string, ResourceOccupancySlice[]>;
   nowIst?: { ymd: string; hour: number };
   title?: string;
+  zIndexClass?: string;
   onClose: () => void;
   onSelectDate: (ymd: string) => void;
   onSelectRange?: (checkInYmd: string, checkOutYmd: string) => void;
@@ -56,6 +57,7 @@ export function BookingsDatePickerModal({
   occupancyByResource,
   nowIst,
   title,
+  zIndexClass = 'z-[98]',
   onClose,
   onSelectDate,
   onSelectRange,
@@ -202,7 +204,7 @@ export function BookingsDatePickerModal({
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-[98] flex items-end justify-center sm:items-center sm:p-4"
+          className={`fixed inset-0 ${zIndexClass} flex items-end justify-center sm:items-center sm:p-4`}
           role="dialog"
           aria-modal="true"
           aria-label={modalHeading}

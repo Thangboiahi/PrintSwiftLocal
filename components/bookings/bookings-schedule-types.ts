@@ -63,6 +63,65 @@ export type HallDurationFilter = 'any' | 'half_day' | 'full_day';
 export type EventsHorizonFilter = 'upcoming' | 'this_week' | 'this_month';
 export type TableMealBand = 'any' | 'lunch' | 'dinner' | 'custom';
 
+export type ResourceSubtype =
+  | 'turf'
+  | 'court'
+  | 'study_hall'
+  | 'hall'
+  | 'room'
+  | 'desk';
+
+export interface RecurrencePassRules {
+  weekly_discount_pct?: number;
+  monthly_pass_inr?: number;
+  monthly_shift_hours?: number;
+}
+
+export type RecurrenceFrequency =
+  | 'once'
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'custom';
+
+export interface RecurringPreviewOccurrence {
+  date: string;
+  weekday: number;
+  status: 'available' | 'conflict' | 'off_day' | 'blackout';
+  reason: string | null;
+  hours: number[];
+  price_inr: number;
+  units_remaining: number;
+}
+
+export interface RecurringPreviewSummary {
+  total_requested: number;
+  available_count: number;
+  conflict_count: number;
+  off_day_count: number;
+  base_total_inr: number;
+  pass_discount_inr: number;
+  final_total_inr: number;
+  pricing_mode: 'standard' | 'weekly_discount' | 'monthly_pass';
+}
+
+export interface RecurringPreviewResponse {
+  ok: boolean;
+  occurrences: RecurringPreviewOccurrence[];
+  summary: RecurringPreviewSummary;
+  taken_seats: string[];
+}
+
+export interface DeskSeatCell {
+  key: string;
+  label: string;
+  zone?: string | null;
+  rowIndex: number;
+  colIndex: number;
+  isGap: boolean;
+  isDisabled: boolean;
+}
+
 export interface ListingResourceSummary {
   id: string;
   listing_id: string;
@@ -79,6 +138,10 @@ export interface ListingResourceSummary {
   weekly_off_days: number[];
   blackout_dates: string[];
   is_active: boolean;
+  supports_recurrence?: boolean;
+  recurrence_pass_rules?: RecurrencePassRules | null;
+  seat_matrix_json?: unknown;
+  resource_subtype?: ResourceSubtype | null;
 }
 
 export interface ResourceOccupancySlice {
@@ -213,11 +276,14 @@ export interface DirectBookingRequest {
   dateYmd: string;
   checkOutYmd?: string | null;
   hour?: number | null;
+  slotHours?: number[] | null;
   minute?: number | null;
   guests?: number | null;
   period?: BookingCapabilityUnit | 'morning_half' | 'evening_half' | null;
   resourceId?: string | null;
+  seatLabel?: string | null;
   busSchedule?: BusScheduleRecord | null;
+  openRecurring?: boolean;
 }
 
 export interface RollingDateChip {
@@ -1264,3 +1330,240 @@ export function isDateWithinEventsHorizon(
   }
   return eventDateYmd <= addDaysToYmd(todayYmd, 31);
 }
+
+const STUDY_HALL_NAME_PATTERN =
+  /\b(study\s*hall|reading\s*room|library|study\s*cabin|desk|workstation|co-?study|exam\s*hall)\b/i;
+
+export function parseRecurrencePassRules(raw: unknown): RecurrencePassRules | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const weekly = Number(obj.weekly_discount_pct ?? 0);
+  const monthly = Number(obj.monthly_pass_inr ?? 0);
+  const shiftHours = Number(obj.monthly_shift_hours ?? 0);
+  const out: RecurrencePassRules = {};
+  if (Number.isFinite(weekly) && weekly > 0) out.weekly_discount_pct = weekly;
+  if (Number.isFinite(monthly) && monthly > 0) out.monthly_pass_inr = monthly;
+  if (Number.isFinite(shiftHours) && shiftHours > 0) {
+    out.monthly_shift_hours = shiftHours;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+export function isStudyHallResource(res: ListingResourceSummary): boolean {
+  if (res.resource_subtype === 'study_hall' || res.resource_subtype === 'desk') {
+    return true;
+  }
+  if (res.seat_matrix_json != null) {
+    const parsed = extractNormalizedDeskSeats(res.seat_matrix_json);
+    if (parsed.seats.length > 0) return true;
+  }
+  return STUDY_HALL_NAME_PATTERN.test(res.name || '');
+}
+
+export function hasStudyHallResources(item: UnifiedScheduleItem): boolean {
+  if (item.resources.some((r) => r.is_active !== false && isStudyHallResource(r))) {
+    return true;
+  }
+  return STUDY_HALL_NAME_PATTERN.test(`${item.title} ${item.categoryPill}`);
+}
+
+export function isContiguousHours(hours: number[]): boolean {
+  if (hours.length <= 1) return true;
+  const sorted = Array.from(new Set(hours)).sort((a, b) => a - b);
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] !== sorted[i - 1] + 1) return false;
+  }
+  return true;
+}
+
+export function splitHoursIntoRuns(hours: number[]): Array<{ start: number; end: number }> {
+  const sorted = Array.from(
+    new Set(
+      hours
+        .map((h) => Math.floor(h))
+        .filter((h) => Number.isFinite(h) && h >= 0 && h <= 23)
+    )
+  ).sort((a, b) => a - b);
+  if (sorted.length === 0) return [];
+  const runs: Array<{ start: number; end: number }> = [];
+  let runStart = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      runs.push({ start: runStart, end: prev + 1 });
+      runStart = sorted[i];
+      prev = sorted[i];
+    }
+  }
+  runs.push({ start: runStart, end: prev + 1 });
+  return runs;
+}
+
+export function formatSlotHoursSummary(
+  hours: number[],
+  compact = false
+): string {
+  const runs = splitHoursIntoRuns(hours);
+  if (runs.length === 0) return '';
+  if (runs.length === 1) {
+    const r = runs[0];
+    if (compact) {
+      return `${formatHourCompact(r.start)}–${formatHourCompact(r.end)}`;
+    }
+    return `${formatHour12Full(r.start, 0)} – ${formatHour12Full(r.end, 0)}`;
+  }
+  return runs
+    .map((r) => `${formatHour12Short(r.start)}–${formatHour12Short(r.end)}`)
+    .join(', ');
+}
+
+const GAP_SEAT_TYPES = new Set(['aisle', 'gap', 'empty', 'driver', 'walkway', 'blank']);
+
+function parseDeskSeatEntry(
+  entry: unknown,
+  rowIndex: number,
+  colIndex: number
+): DeskSeatCell | null {
+  if (entry == null) {
+    return {
+      key: `gap-${rowIndex}-${colIndex}`,
+      label: '',
+      zone: null,
+      rowIndex,
+      colIndex,
+      isGap: true,
+      isDisabled: true,
+    };
+  }
+  if (typeof entry === 'string') {
+    const trimmed = entry.trim();
+    if (!trimmed || GAP_SEAT_TYPES.has(trimmed.toLowerCase())) {
+      return {
+        key: `gap-${rowIndex}-${colIndex}`,
+        label: '',
+        zone: null,
+        rowIndex,
+        colIndex,
+        isGap: true,
+        isDisabled: true,
+      };
+    }
+    return {
+      key: `${rowIndex}-${colIndex}-${trimmed}`,
+      label: trimmed,
+      zone: null,
+      rowIndex,
+      colIndex,
+      isGap: false,
+      isDisabled: false,
+    };
+  }
+  if (typeof entry === 'object' && !Array.isArray(entry)) {
+    const obj = entry as Record<string, unknown>;
+    const rawType = String(obj.type ?? '').trim().toLowerCase();
+    const rawLabel = String(
+      obj.label ?? obj.seat_label ?? obj.code ?? obj.id ?? ''
+    ).trim();
+    const isGap = !rawLabel || GAP_SEAT_TYPES.has(rawType);
+    const isBlocked =
+      obj.is_blocked === true ||
+      obj.disabled === true ||
+      obj.is_disabled === true ||
+      rawType === 'blocked';
+    const zone =
+      typeof obj.zone === 'string' && obj.zone.trim()
+        ? obj.zone.trim()
+        : typeof obj.tag === 'string' && obj.tag.trim()
+        ? obj.tag.trim()
+        : null;
+    if (isGap) {
+      return {
+        key: `gap-${rowIndex}-${colIndex}`,
+        label: '',
+        zone: null,
+        rowIndex,
+        colIndex,
+        isGap: true,
+        isDisabled: true,
+      };
+    }
+    return {
+      key: `${rowIndex}-${colIndex}-${rawLabel}`,
+      label: rawLabel,
+      zone,
+      rowIndex,
+      colIndex,
+      isGap: false,
+      isDisabled: isBlocked,
+    };
+  }
+  return null;
+}
+
+export function extractNormalizedDeskSeats(seatMatrixJson: unknown): {
+  rows: DeskSeatCell[][];
+  seats: DeskSeatCell[];
+} {
+  if (!seatMatrixJson) return { rows: [], seats: [] };
+
+  let source: unknown = seatMatrixJson;
+  if (typeof source === 'object' && !Array.isArray(source)) {
+    const obj = source as Record<string, unknown>;
+    if (Array.isArray(obj.rows)) {
+      source = obj.rows;
+    } else if (Array.isArray(obj.seats)) {
+      source = obj.seats;
+    } else if (Array.isArray(obj.cells)) {
+      source = obj.cells;
+    } else {
+      return { rows: [], seats: [] };
+    }
+  }
+
+  if (!Array.isArray(source) || source.length === 0) {
+    return { rows: [], seats: [] };
+  }
+
+  const rows: DeskSeatCell[][] = [];
+  const seats: DeskSeatCell[] = [];
+  const seenLabels = new Set<string>();
+
+  const is2D = Array.isArray(source[0]);
+
+  if (is2D) {
+    (source as unknown[]).forEach((rowRaw, rIdx) => {
+      if (!Array.isArray(rowRaw)) return;
+      const parsedRow: DeskSeatCell[] = [];
+      rowRaw.forEach((cellRaw, cIdx) => {
+        const cell = parseDeskSeatEntry(cellRaw, rIdx, cIdx);
+        if (!cell) return;
+        parsedRow.push(cell);
+        if (!cell.isGap && !seenLabels.has(cell.label.toLowerCase())) {
+          seenLabels.add(cell.label.toLowerCase());
+          seats.push(cell);
+        }
+      });
+      if (parsedRow.length > 0) rows.push(parsedRow);
+    });
+  } else {
+    // Flat array of strings or objects — group into rows of 4 for compact display
+    const flatParsed: DeskSeatCell[] = [];
+    source.forEach((entry, idx) => {
+      const cell = parseDeskSeatEntry(entry, Math.floor(idx / 4), idx % 4);
+      if (!cell || cell.isGap) return;
+      if (!seenLabels.has(cell.label.toLowerCase())) {
+        seenLabels.add(cell.label.toLowerCase());
+        flatParsed.push(cell);
+        seats.push(cell);
+      }
+    });
+    for (let i = 0; i < flatParsed.length; i += 4) {
+      rows.push(flatParsed.slice(i, i + 4));
+    }
+  }
+
+  return { rows, seats };
+}
+

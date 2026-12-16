@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  Armchair,
   ArrowRight,
   BedDouble,
   Bookmark,
@@ -14,10 +15,10 @@ import {
   Clock,
   Compass,
   ExternalLink,
-  Flame,
   MapPin,
   Navigation,
   Phone,
+  Sparkles,
   Star,
   Ticket,
   Trophy,
@@ -25,6 +26,7 @@ import {
   View,
 } from 'lucide-react';
 import { ShareButton } from '@/components/ui/ShareButton';
+import { SlotRangePicker } from '@/components/bookings/SlotRangePicker';
 import {
   addDaysToYmd,
   diffYmdDays,
@@ -36,9 +38,9 @@ import {
   computeItemHourlyCells,
   computeStayNightlyAvailability,
   computeTableHalfHourSlots,
+  extractNormalizedDeskSeats,
   findNextOpenOpportunity,
   formatCompactInr,
-  formatHourCompact,
   formatShortRangeDates,
   type BookingCapabilityUnit,
   type DirectBookingRequest,
@@ -163,6 +165,20 @@ export function BookingListingCard({
     stayCheckOut > selectedDate ? stayCheckOut : addDaysToYmd(selectedDate, 1);
   const nights = diffYmdDays(selectedDate, safeCheckOut);
 
+  const [selectedHours, setSelectedHours] = useState<number[]>([]);
+
+  useEffect(() => {
+    setSelectedHours([]);
+  }, [selectedDate, selectedResourceId, effectiveUnit]);
+
+  const parsedDeskSeats = useMemo(
+    () => extractNormalizedDeskSeats(activeResource?.seat_matrix_json),
+    [activeResource]
+  );
+  const hasNumberedSeats = parsedDeskSeats.seats.length > 0;
+  const monthlyPassInr =
+    activeResource?.recurrence_pass_rules?.monthly_pass_inr ?? null;
+
   // Live computations per widget kind
   const hourlyCells = useMemo(() => {
     if (
@@ -188,10 +204,11 @@ export function BookingListingCard({
     selectedResourceId,
   ]);
 
-  const visibleHourlyPills = useMemo(() => {
+  // Operational cells for SlotRangePicker (keeps in-window Booked slots visible as drag obstacles)
+  const interactiveSlotCells = useMemo(() => {
     if (hourlyCells.length === 0) return [];
     return hourlyCells.filter((c) => {
-      if (c.status !== 'available' && c.status !== 'limited') return false;
+      if (c.status === 'past' || c.status === 'closed') return false;
       if (timeWindow.band !== 'all') {
         if (c.hour < timeWindow.startHour || c.hour > timeWindow.endHour) return false;
       }
@@ -199,8 +216,18 @@ export function BookingListingCard({
     });
   }, [hourlyCells, timeWindow]);
 
+  const visibleHourlyPills = useMemo(() => {
+    return interactiveSlotCells.filter(
+      (c) => c.status === 'available' || c.status === 'limited'
+    );
+  }, [interactiveSlotCells]);
+
   const nextOpenOpportunity = useMemo(() => {
-    if (item.kind === 'turf' && item.entitled && visibleHourlyPills.length === 0) {
+    if (
+      (item.kind === 'turf' || (item.kind === 'hall' && effectiveUnit === 'hourly')) &&
+      item.entitled &&
+      visibleHourlyPills.length === 0
+    ) {
       return findNextOpenOpportunity(
         item,
         selectedDate,
@@ -384,43 +411,32 @@ export function BookingListingCard({
       }
 
       return (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {visibleHourlyPills.map((cell) => (
-            <button
-              key={cell.hour}
-              type="button"
-              onClick={() =>
-                onDirectBook({
-                  item,
-                  dateYmd: selectedDate,
-                  hour: cell.hour,
-                  period: 'hourly',
-                  resourceId: cell.resourceId ?? activeResource?.id ?? null,
-                })
-              }
-              className={`group inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition active:scale-[0.98] ${
-                cell.status === 'limited'
-                  ? 'border-amber-500/45 bg-amber-500/10 text-[var(--ps-text)] hover:border-amber-500 hover:bg-amber-500/20'
-                  : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]'
-              }`}
-            >
-              <span>{formatHourCompact(cell.hour)}</span>
-              {cell.rateInr ? (
-                <span className="font-bold opacity-80">
-                  {formatCompactInr(cell.rateInr)}
-                </span>
-              ) : (
-                <span className="font-semibold opacity-75">Open</span>
-              )}
-              {cell.isPeak && (
-                <Flame
-                  className="h-3 w-3 shrink-0 text-amber-500 group-hover:text-current"
-                  aria-label="Peak hour"
-                />
-              )}
-            </button>
-          ))}
-        </div>
+        <SlotRangePicker
+          cells={interactiveSlotCells}
+          selectedHours={selectedHours}
+          onChangeHours={setSelectedHours}
+          totalUnits={activeResource?.total_units ?? 1}
+          hasNumberedSeats={hasNumberedSeats}
+          showFloatingBar
+          showHint
+          layout="rail"
+          ctaLabel={hasNumberedSeats ? 'Pick Desk' : 'Book Now'}
+          onConfirmBook={(hours) => {
+            if (hours.length === 0) return;
+            onDirectBook({
+              item,
+              dateYmd: selectedDate,
+              hour: hours[0],
+              slotHours: hours,
+              period: 'hourly',
+              resourceId:
+                interactiveSlotCells.find((c) => c.hour === hours[0])
+                  ?.resourceId ??
+                activeResource?.id ??
+                null,
+            });
+          }}
+        />
       );
     }
 
@@ -848,6 +864,50 @@ export function BookingListingCard({
             <MapPin className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
             <span className="truncate">{item.routeLine || item.locality}</span>
           </div>
+
+          {(monthlyPassInr || hasNumberedSeats || (activeResource && activeResource.total_units > 1 && (item.kind === 'turf' || effectiveUnit === 'hourly'))) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {monthlyPassInr && item.entitled && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onDirectBook({
+                      item,
+                      dateYmd: selectedDate,
+                      hour: visibleHourlyPills[0]?.hour ?? activeResource?.open_hour ?? 6,
+                      slotHours:
+                        selectedHours.length > 0
+                          ? selectedHours
+                          : visibleHourlyPills[0]
+                          ? [visibleHourlyPills[0].hour]
+                          : undefined,
+                      period: 'hourly',
+                      resourceId: activeResource?.id ?? null,
+                      openRecurring: true,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-800 dark:text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
+                >
+                  <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                  Monthly Pass · ₹{Math.round(monthlyPassInr).toLocaleString('en-IN')}/mo
+                </button>
+              )}
+              {hasNumberedSeats && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                  <Armchair className="h-2.5 w-2.5" aria-hidden="true" />
+                  {parsedDeskSeats.seats.length} desks
+                </span>
+              )}
+              {!hasNumberedSeats &&
+                activeResource &&
+                activeResource.total_units > 1 &&
+                (item.kind === 'turf' || effectiveUnit === 'hourly') && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                    {activeResource.total_units} seats/units
+                  </span>
+                )}
+            </div>
+          )}
         </div>
 
         {/* Right Quick Controls: Per-venue Calendar (when applicable) + Bookmark */}

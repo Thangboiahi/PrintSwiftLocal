@@ -43,6 +43,8 @@ import {
   formatShortRangeDates,
   getCurrentIstNow,
   isDateWithinEventsHorizon,
+  isStudyHallResource,
+  parseRecurrencePassRules,
   type BookingCapabilityUnit,
   type BookingsHubVertical,
   type BookingsViewMode,
@@ -52,6 +54,7 @@ import {
   type ListingResourceSummary,
   type MyScheduleStripItem,
   type ResourceOccupancySlice,
+  type ResourceSubtype,
   type TableMealBand,
   type TimeWindowFilter,
   type TravelModeFilter,
@@ -136,6 +139,9 @@ const SORT_OPTIONS: CustomSelectOption[] = [
 
 const TURF_SPORTS_PATTERN =
   /\b(turf|futsal|football|cricket|badminton|pickleball|tennis|court|arena|sports|stadium|ground|pitch)\b/i;
+
+const STUDY_HALL_LISTING_PATTERN =
+  /\b(study\s*hall|reading\s*room|library|study\s*cabin|co-?study)\b/i;
 
 const TICKETED_EVENT_PATTERN =
   /\b(concert|music\s+fest|festival|live\s+show|charity\s+match|night\s+show|ticketed|comedy\s+night|expo|cultural\s+night|gala|summit|conference|tournament|workshop|event\s+pass)\b/i;
@@ -743,7 +749,7 @@ export function UnifiedBookingsHub({
         .eq('lifecycle_status', 'active')
         .neq('listing_vertical', 'real_estate')
         .or(
-          'listing_vertical.in.(booking_venue,hotel_stay,restaurant_food,sports),root_key.eq.booking_venue,category.eq.sports,subcategory.ilike.%turf%,subcategory.ilike.%futsal%,subcategory.ilike.%football%,subcategory.ilike.%badminton%,subcategory.ilike.%sports%,title.ilike.%turf%,title.ilike.%futsal%,title.ilike.%arena%'
+          'listing_vertical.in.(booking_venue,hotel_stay,restaurant_food,sports),root_key.eq.booking_venue,category.eq.sports,subcategory.ilike.%turf%,subcategory.ilike.%futsal%,subcategory.ilike.%football%,subcategory.ilike.%badminton%,subcategory.ilike.%sports%,subcategory.ilike.%study%,subcategory.ilike.%library%,title.ilike.%turf%,title.ilike.%futsal%,title.ilike.%arena%,title.ilike.%study hall%,title.ilike.%reading room%'
         )
         .order('rating', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
@@ -1166,7 +1172,10 @@ export function UnifiedBookingsHub({
           ({ listing, raw }) =>
             listing.listing_vertical === 'booking_venue' ||
             listing.listing_vertical === 'hotel_stay' ||
-            isTurfOrSportsListing(listing, raw)
+            isTurfOrSportsListing(listing, raw) ||
+            STUDY_HALL_LISTING_PATTERN.test(
+              `${listing.title || ''} ${listing.subcategory || ''}`
+            )
         );
 
         const resourcesByListing = new Map<string, ListingResourceSummary[]>();
@@ -1180,7 +1189,7 @@ export function UnifiedBookingsHub({
             supabase
               .from('listing_booking_resources')
               .select(
-                'id, listing_id, name, booking_unit, base_rate_inr, peak_rate_inr, peak_start_hour, peak_end_hour, open_hour, close_hour, total_units, advance_percent, weekly_off_days, blackout_dates, is_active'
+                'id, listing_id, name, booking_unit, base_rate_inr, peak_rate_inr, peak_start_hour, peak_end_hour, open_hour, close_hour, total_units, advance_percent, weekly_off_days, blackout_dates, is_active, supports_recurrence, recurrence_pass_rules, seat_matrix_json, resource_subtype'
               )
               .in('listing_id', candidateIds)
               .eq('is_active', true),
@@ -1197,6 +1206,20 @@ export function UnifiedBookingsHub({
               const lid = String(rr.listing_id || '');
               if (!id || !lid) continue;
               allResourceIds.push(id);
+
+              const rawSubtype =
+                typeof rr.resource_subtype === 'string'
+                  ? rr.resource_subtype.trim().toLowerCase()
+                  : '';
+              const validSubtype: ResourceSubtype | null =
+                rawSubtype === 'turf' ||
+                rawSubtype === 'court' ||
+                rawSubtype === 'study_hall' ||
+                rawSubtype === 'hall' ||
+                rawSubtype === 'room' ||
+                rawSubtype === 'desk'
+                  ? rawSubtype
+                  : null;
 
               const parsed: ListingResourceSummary = {
                 id,
@@ -1232,6 +1255,12 @@ export function UnifiedBookingsHub({
                   ? (rr.blackout_dates as string[]).map(String)
                   : [],
                 is_active: rr.is_active !== false,
+                supports_recurrence: rr.supports_recurrence !== false,
+                recurrence_pass_rules: parseRecurrencePassRules(
+                  rr.recurrence_pass_rules
+                ),
+                seat_matrix_json: rr.seat_matrix_json ?? null,
+                resource_subtype: validSubtype,
               };
 
               const listArr = resourcesByListing.get(lid) || [];
@@ -1415,9 +1444,14 @@ export function UnifiedBookingsHub({
             continue;
           }
 
-          // 3B. Turfs & Sports Courts vs Halls & Venues
+          // 3B. Turfs & Sports Courts vs Study Halls & Venues
+          const matchesStudyHall =
+            resources.some((r) => isStudyHallResource(r)) ||
+            STUDY_HALL_LISTING_PATTERN.test(
+              `${title} ${listing.subcategory || ''}`
+            );
           if (
-            (isTurf || vert === 'booking_venue') &&
+            (isTurf || vert === 'booking_venue' || matchesStudyHall) &&
             isHubSwitchActive(moduleSwitches, 'booking_venues')
           ) {
             if (summary.is_accepting_bookings === false) continue;
@@ -1434,7 +1468,12 @@ export function UnifiedBookingsHub({
             const rate =
               rateMeta?.rate ?? (fallbackRate > 0 ? fallbackRate : 0);
 
-            // Classify strictly as Turf vs Hall based on sports/hourly vs half_day/full_day
+            // Classify strictly as Turf vs Study Hall / Hall based on sports/study_hall/hourly vs half_day/full_day
+            const isStudyHall =
+              resources.some((r) => isStudyHallResource(r)) ||
+              /\b(study\s*hall|reading\s*room|library|study\s*cabin)\b/i.test(
+                `${title} ${listing.subcategory || ''}`
+              );
             const hasOnlyDayResources =
               resources.length > 0 &&
               resources.every(
@@ -1442,9 +1481,12 @@ export function UnifiedBookingsHub({
                   r.booking_unit === 'half_day' ||
                   r.booking_unit === 'full_day'
               );
-            const resolvedAsTurf = isTurf && !hasOnlyDayResources;
+            const resolvedAsTurf = isTurf && !isStudyHall && !hasOnlyDayResources;
 
             const derivedUnits = new Set<BookingCapabilityUnit>();
+            if (isStudyHall) {
+              derivedUnits.add('hourly');
+            }
             for (const r of resources) {
               if (r.booking_unit === 'hourly' || r.booking_unit === 'slot') {
                 derivedUnits.add('hourly');
@@ -1455,7 +1497,7 @@ export function UnifiedBookingsHub({
               }
             }
             if (derivedUnits.size === 0) {
-              if (resolvedAsTurf) {
+              if (resolvedAsTurf || isStudyHall) {
                 derivedUnits.add('hourly');
               } else {
                 derivedUnits.add('half_day');
@@ -1463,7 +1505,13 @@ export function UnifiedBookingsHub({
               }
             }
 
-            const unitLabel = resolvedAsTurf ? '/hr' : '/day';
+            const studyPassInr = resources
+              .map((r) => r.recurrence_pass_rules?.monthly_pass_inr ?? 0)
+              .find((n) => n > 0);
+            const unitLabel =
+              resolvedAsTurf || isStudyHall || derivedUnits.has('hourly')
+                ? '/hr'
+                : '/day';
 
             nextItems.push({
               id: `${resolvedAsTurf ? 'turf' : 'hall'}-${listing.id}`,
@@ -1473,20 +1521,27 @@ export function UnifiedBookingsHub({
               bookingUnits: Array.from(derivedUnits),
               title,
               isSample,
-              categoryPill:
-                listing.subcategory ||
-                (resolvedAsTurf ? 'Turf & Sports' : 'Hall & Venue'),
+              categoryPill: isStudyHall
+                ? 'Study Hall'
+                : listing.subcategory ||
+                  (resolvedAsTurf ? 'Turf & Sports' : 'Hall & Venue'),
               locality: listing.locality,
               routeLine: listing.address || listing.locality,
               priceLabel:
-                rate > 0
+                isStudyHall && studyPassInr
+                  ? `Pass ₹${Math.round(studyPassInr).toLocaleString('en-IN')}/mo`
+                  : rate > 0
                   ? `From ₹${Math.round(rate).toLocaleString('en-IN')}${unitLabel}`
                   : resolvedAsTurf
                   ? 'Hourly Slot Booking'
+                  : isStudyHall
+                  ? 'Shift & Desk Pass'
                   : 'Half & Full-Day Venue',
               numericPrice: rate > 0 ? rate : 999999,
               scheduleLine: liveSlotReady
-                ? resolvedAsTurf
+                ? isStudyHall
+                  ? 'Live shift & desk seats'
+                  : resolvedAsTurf
                   ? 'Live hourly availability'
                   : 'Morning · Evening · Full Day'
                 : 'Direct call & enquiry',
@@ -1510,7 +1565,7 @@ export function UnifiedBookingsHub({
               shareUrl: liveSlotReady
                 ? `/listing/${encodeURIComponent(listing.id)}?book=1`
                 : `/listing/${encodeURIComponent(listing.id)}`,
-              sortRank: resolvedAsTurf ? 11 : 13,
+              sortRank: resolvedAsTurf ? 11 : isStudyHall ? 12 : 13,
             });
           } else if (
             vert === 'hotel_stay' &&
@@ -2599,6 +2654,7 @@ export function UnifiedBookingsHub({
       {/* DIRECT IN-PAGE BOOKING SHEET */}
       <DirectBookingSheet
         request={bookingRequest}
+        occupancyByResource={occupancyByResource}
         onClose={() => setBookingRequest(null)}
         onBooked={() => {
           void loadBookingsData();

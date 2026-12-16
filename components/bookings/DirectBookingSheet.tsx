@@ -1,15 +1,19 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
+  Armchair,
   ArrowRight,
   CalendarDays,
   Car,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   Loader2,
@@ -20,6 +24,9 @@ import {
   Phone,
   Plus,
   QrCode,
+  Repeat,
+  Sparkles,
+  Tag,
   Ticket,
   UtensilsCrossed,
   X,
@@ -28,6 +35,8 @@ import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
 import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import { BusSeatBookingModal } from '@/components/verticals/bookings/BusSeatBookingModal';
+import { BookingsDatePickerModal } from '@/components/bookings/BookingsDatePickerModal';
+import { SlotRangePicker } from '@/components/bookings/SlotRangePicker';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
 import {
   CustomSelectModal,
@@ -44,13 +53,25 @@ import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import {
   TIMELINE_HOURS,
+  computeItemHourlyCells,
+  extractNormalizedDeskSeats,
   formatHour12Full,
   formatHour12Short,
+  formatSlotHoursSummary,
+  getCurrentIstNow,
+  getIstDayOfWeek,
+  hasStudyHallResources,
+  isStudyHallResource,
   type DirectBookingRequest,
+  type ListingResourceSummary,
+  type RecurrenceFrequency,
+  type RecurringPreviewResponse,
+  type ResourceOccupancySlice,
 } from '@/components/bookings/bookings-schedule-types';
 
 export interface DirectBookingSheetProps {
   request: DirectBookingRequest | null;
+  occupancyByResource?: Map<string, ResourceOccupancySlice[]>;
   onClose: () => void;
   onBooked?: () => void;
 }
@@ -63,6 +84,8 @@ interface ConfirmationPayload {
   crossVerticalHref?: string | null;
   crossVerticalLabel?: string;
 }
+
+type MonthlySchedulePreset = 'every_day' | 'mon_sat' | 'mon_fri' | 'custom';
 
 const TABLE_SLOTS: ReadonlyArray<{ hour: number; minute: number }> = [
   { hour: 12, minute: 0 },
@@ -93,24 +116,116 @@ const EVENT_TICKET_TIERS = [
   { id: 'group', label: 'Group Pass', subtitle: 'Best for friends' },
 ] as const;
 
+const WEEKDAY_CHIPS: ReadonlyArray<{ dow: number; short: string; full: string }> = [
+  { dow: 0, short: 'S', full: 'Sundays' },
+  { dow: 1, short: 'M', full: 'Mondays' },
+  { dow: 2, short: 'T', full: 'Tuesdays' },
+  { dow: 3, short: 'W', full: 'Wednesdays' },
+  { dow: 4, short: 'T', full: 'Thursdays' },
+  { dow: 5, short: 'F', full: 'Fridays' },
+  { dow: 6, short: 'S', full: 'Saturdays' },
+];
+
+const REPEAT_FREQ_TABS: ReadonlyArray<{ id: RecurrenceFrequency; label: string }> = [
+  { id: 'once', label: 'Once' },
+  { id: 'daily', label: 'Daily' },
+  { id: 'weekly', label: 'Weekly' },
+  { id: 'monthly', label: 'Monthly' },
+  { id: 'custom', label: 'Custom' },
+];
+
 function buildIsoForYmdHour(ymd: string, hour: number, minute = 0): string {
   const safeH = Math.max(0, Math.min(23, Math.floor(hour)));
   const safeM = Math.max(0, Math.min(59, Math.floor(minute)));
   return `${ymd}T${String(safeH).padStart(2, '0')}:${String(safeM).padStart(2, '0')}:00+05:30`;
 }
 
+function formatSeriesHeading(
+  frequency: RecurrenceFrequency,
+  weekdays: number[],
+  monthlyPreset: MonthlySchedulePreset,
+  availableCount: number,
+  totalCount: number,
+  bookingDateYmd: string
+): string {
+  if (frequency === 'once') {
+    return formatShortIstDate(bookingDateYmd);
+  }
+  if (frequency === 'weekly' && weekdays.length === 1) {
+    const wdName =
+      WEEKDAY_CHIPS.find((w) => w.dow === weekdays[0])?.full || 'Days';
+    return `${totalCount} ${wdName}`;
+  }
+  if (frequency === 'monthly') {
+    const presetLabel =
+      monthlyPreset === 'every_day'
+        ? 'Daily'
+        : monthlyPreset === 'mon_sat'
+        ? 'Mon–Sat'
+        : monthlyPreset === 'mon_fri'
+        ? 'Mon–Fri'
+        : 'Custom';
+    return `${availableCount} days (${presetLabel})`;
+  }
+  return `${totalCount} day${totalCount === 1 ? '' : 's'}`;
+}
+
 export function DirectBookingSheet({
   request,
+  occupancyByResource,
   onClose,
   onBooked,
 }: DirectBookingSheetProps) {
   const isHydrated = useHydrated();
   const { user, fullName, phone: authPhone } = useAuth();
+  const nowIst = useMemo(() => getCurrentIstNow(), []);
 
   const item = request?.item ?? null;
+  const activeResources = useMemo<ListingResourceSummary[]>(
+    () => (item ? item.resources.filter((r) => r.is_active !== false) : []),
+    [item]
+  );
+
+  // Determine whether this request should use the new Multi-Slot + Recurring + Desk Seat sheet
+  const isSlotRecurringSheet = useMemo(() => {
+    if (!request || !item || !item.entitled) return false;
+    if (activeResources.length === 0) return false;
+    if (item.kind === 'turf') return true;
+    if (item.kind === 'hall') {
+      if (
+        request.period === 'morning_half' ||
+        request.period === 'evening_half' ||
+        request.period === 'full_day'
+      ) {
+        return false;
+      }
+      if (
+        request.period === 'hourly' ||
+        Boolean(request.slotHours?.length) ||
+        Boolean(request.openRecurring) ||
+        hasStudyHallResources(item)
+      ) {
+        return true;
+      }
+      const targetRes =
+        activeResources.find((r) => r.id === request.resourceId) ||
+        activeResources[0];
+      if (
+        targetRes &&
+        (targetRes.booking_unit === 'hourly' ||
+          targetRes.booking_unit === 'slot' ||
+          isStudyHallResource(targetRes))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [request, item, activeResources]);
+
   const isUnifiedNativeModal = Boolean(
     item &&
       item.entitled &&
+      !isSlotRecurringSheet &&
       (item.kind === 'turf' || item.kind === 'hall' || item.kind === 'stay')
   );
   const isBusSeatModal = Boolean(
@@ -131,12 +246,78 @@ export function DirectBookingSheet({
   const [pickupLoc, setPickupLoc] = useState<string>('');
   const [dropoffLoc, setDropoffLoc] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  const [promoCode, setPromoCode] = useState<string>('');
   const [seatingPref, setSeatingPref] = useState<string>('');
   const [eventTier, setEventTier] = useState<string>('general');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [paymentIntent, setPaymentIntent] = useState<PaymentIntentRecord | null>(null);
+  const [paymentSubtitle, setPaymentSubtitle] = useState<string>('');
   const [confirmation, setConfirmation] = useState<ConfirmationPayload | null>(null);
+
+  // Multi-Slot + Recurring + Desk Seat state
+  const [selectedResourceId, setSelectedResourceId] = useState<string>('');
+  const [bookingDateYmd, setBookingDateYmd] = useState<string>(request?.dateYmd || nowIst.ymd);
+  const [selectedSlotHours, setSelectedSlotHours] = useState<number[]>([]);
+  const [selectedSeatLabel, setSelectedSeatLabel] = useState<string | null>(null);
+  const [repeatExpanded, setRepeatExpanded] = useState<boolean>(false);
+  const [frequency, setFrequency] = useState<RecurrenceFrequency>('once');
+  const [selectedWeekdays, setSelectedWeekdays] = useState<number[]>([0]);
+  const [weeklyWeeks, setWeeklyWeeks] = useState<number>(4);
+  const [useWeeklyCustomEnd, setUseWeeklyCustomEnd] = useState<boolean>(false);
+  const [monthlyPreset, setMonthlyPreset] = useState<MonthlySchedulePreset>('mon_sat');
+  const [monthlyMonths, setMonthlyMonths] = useState<number>(1);
+  const [dailyDays, setDailyDays] = useState<number>(7);
+  const [customEndDate, setCustomEndDate] = useState<string>(() =>
+    addDaysToYmd(nowIst.ymd, 28)
+  );
+  const [skipConflicts, setSkipConflicts] = useState<boolean>(true);
+  const [payMode, setPayMode] = useState<'deposit' | 'full'>('deposit');
+  const [showDateChips, setShowDateChips] = useState<boolean>(false);
+  const [datePickerTarget, setDatePickerTarget] = useState<null | 'start' | 'end'>(null);
+
+  // Server preview state
+  const [previewData, setPreviewData] = useState<RecurringPreviewResponse | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState<boolean>(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewReqSeqRef = useRef<number>(0);
+
+  // Active resource for slot/recurring sheet
+  const activeResource = useMemo<ListingResourceSummary | null>(() => {
+    if (activeResources.length === 0) return null;
+    if (selectedResourceId) {
+      const found = activeResources.find((r) => r.id === selectedResourceId);
+      if (found) return found;
+    }
+    return activeResources[0];
+  }, [activeResources, selectedResourceId]);
+
+  const parsedDeskSeats = useMemo(
+    () => extractNormalizedDeskSeats(activeResource?.seat_matrix_json),
+    [activeResource]
+  );
+
+  const hasNumberedSeats = parsedDeskSeats.seats.length > 0;
+  const supportsRecurrence = activeResource?.supports_recurrence !== false;
+
+  // Compute hourly cells for active resource on bookingDateYmd
+  const slotPickerCells = useMemo(() => {
+    if (!isSlotRecurringSheet || !item || !activeResource) return [];
+    const allCells = computeItemHourlyCells(
+      item,
+      bookingDateYmd,
+      occupancyByResource || new Map(),
+      nowIst,
+      activeResource.id
+    );
+    const openH = Number.isFinite(activeResource.open_hour)
+      ? activeResource.open_hour
+      : 6;
+    const closeH = Number.isFinite(activeResource.close_hour)
+      ? activeResource.close_hour
+      : 22;
+    return allCells.filter((c) => c.hour >= openH && c.hour < closeH);
+  }, [isSlotRecurringSheet, item, activeResource, bookingDateYmd, occupancyByResource, nowIst]);
 
   // Reset state whenever a new booking request opens
   useEffect(() => {
@@ -144,14 +325,66 @@ export function DirectBookingSheet({
     setFormError(null);
     setConfirmation(null);
     setPaymentIntent(null);
+    setPaymentSubtitle('');
     setIsSubmitting(false);
     setGuestName(fullName || '');
     setGuestPhone(authPhone || '');
     setNotes('');
+    setPromoCode('');
     setSeatingPref('');
     setEventTier('general');
     setPickupLoc(request.item.locality || '');
     setDropoffLoc('');
+    setDatePickerTarget(null);
+    setShowDateChips(false);
+    setPreviewData(null);
+    setPreviewError(null);
+
+    const initDate = request.dateYmd || nowIst.ymd;
+    setBookingDateYmd(initDate);
+    const dow = getIstDayOfWeek(initDate);
+    setSelectedWeekdays([dow]);
+    setWeeklyWeeks(4);
+    setUseWeeklyCustomEnd(false);
+    setMonthlyPreset('mon_sat');
+    setMonthlyMonths(1);
+    setDailyDays(7);
+    setCustomEndDate(addDaysToYmd(initDate, 28));
+    setSkipConflicts(true);
+
+    const reqResList = request.item.resources.filter((r) => r.is_active !== false);
+    const initialRes =
+      reqResList.find((r) => r.id === request.resourceId) || reqResList[0] || null;
+    setSelectedResourceId(initialRes?.id || '');
+    setPayMode(
+      initialRes && initialRes.advance_percent > 0 && initialRes.advance_percent < 100
+        ? 'deposit'
+        : 'full'
+    );
+    setSelectedSeatLabel(request.seatLabel || null);
+
+    // Pre-fill selected slot hours
+    if (request.slotHours && request.slotHours.length > 0) {
+      setSelectedSlotHours(
+        Array.from(new Set(request.slotHours)).sort((a, b) => a - b)
+      );
+    } else if (typeof request.hour === 'number') {
+      setSelectedSlotHours([request.hour]);
+    } else {
+      setSelectedSlotHours([]);
+    }
+
+    // Auto-open repeat drawer if explicitly requested (e.g. Monthly Pass badge)
+    const shouldExpandRepeat = Boolean(request.openRecurring);
+    setRepeatExpanded(shouldExpandRepeat);
+    setFrequency(
+      shouldExpandRepeat
+        ? initialRes?.recurrence_pass_rules?.monthly_pass_inr
+          ? 'monthly'
+          : 'weekly'
+        : 'once'
+    );
+
     if (request.item.kind === 'table') {
       const h = request.hour ?? 19;
       const m = request.minute ?? 0;
@@ -168,19 +401,221 @@ export function DirectBookingSheet({
       setSelectedMinute(0);
       setPartyOrSeatCount(1);
     }
-  }, [request, fullName, authPhone]);
+  }, [request, fullName, authPhone, nowIst.ymd]);
 
+  // If no hours are selected yet on slot sheet, auto-pick first open slot on date change
+  useEffect(() => {
+    if (!isSlotRecurringSheet || selectedSlotHours.length > 0) return;
+    const firstOpen = slotPickerCells.find(
+      (c) => c.status === 'available' || c.status === 'limited'
+    );
+    if (firstOpen) {
+      setSelectedSlotHours([firstOpen.hour]);
+    }
+  }, [isSlotRecurringSheet, selectedSlotHours.length, slotPickerCells]);
+
+  // Build exact SQL parameters for preview_recurring_resource_slots
+  const recurrenceRpcParams = useMemo(() => {
+    if (!activeResource || selectedSlotHours.length === 0) return null;
+
+    if (frequency === 'once') {
+      return {
+        p_resource_id: activeResource.id,
+        p_start_date: bookingDateYmd,
+        p_slot_hours: selectedSlotHours,
+        p_frequency: 'once' as const,
+        p_weekdays: null as number[] | null,
+        p_occurrences: 1,
+        p_end_date: null as string | null,
+        p_seat_label: selectedSeatLabel,
+      };
+    }
+
+    if (frequency === 'daily') {
+      const safeDays = Math.max(2, Math.min(30, dailyDays));
+      return {
+        p_resource_id: activeResource.id,
+        p_start_date: bookingDateYmd,
+        p_slot_hours: selectedSlotHours,
+        p_frequency: 'daily' as const,
+        p_weekdays: null as number[] | null,
+        p_occurrences: safeDays,
+        p_end_date: addDaysToYmd(bookingDateYmd, safeDays - 1),
+        p_seat_label: selectedSeatLabel,
+      };
+    }
+
+    if (frequency === 'weekly') {
+      const wds =
+        selectedWeekdays.length > 0
+          ? [...selectedWeekdays].sort((a, b) => a - b)
+          : [getIstDayOfWeek(bookingDateYmd)];
+      if (useWeeklyCustomEnd && customEndDate >= bookingDateYmd) {
+        return {
+          p_resource_id: activeResource.id,
+          p_start_date: bookingDateYmd,
+          p_slot_hours: selectedSlotHours,
+          p_frequency: 'weekly' as const,
+          p_weekdays: wds,
+          p_occurrences: 60,
+          p_end_date: customEndDate,
+          p_seat_label: selectedSeatLabel,
+        };
+      }
+      const totalOcc = Math.min(60, Math.max(1, weeklyWeeks * wds.length));
+      return {
+        p_resource_id: activeResource.id,
+        p_start_date: bookingDateYmd,
+        p_slot_hours: selectedSlotHours,
+        p_frequency: 'weekly' as const,
+        p_weekdays: wds,
+        p_occurrences: totalOcc,
+        p_end_date: null as string | null,
+        p_seat_label: selectedSeatLabel,
+      };
+    }
+
+    if (frequency === 'monthly') {
+      // CRITICAL SQL behavior: 'daily' + weekdays + 30*months end_date evaluates every matching day (up to 60 dates / 90 days) and triggers monthly_pass pricing!
+      const wds =
+        monthlyPreset === 'every_day'
+          ? null
+          : monthlyPreset === 'mon_sat'
+          ? [1, 2, 3, 4, 5, 6]
+          : monthlyPreset === 'mon_fri'
+          ? [1, 2, 3, 4, 5]
+          : selectedWeekdays.length > 0
+          ? [...selectedWeekdays].sort((a, b) => a - b)
+          : [1, 2, 3, 4, 5, 6];
+      const safeMonths = Math.max(1, Math.min(3, monthlyMonths));
+      const endYmd = addDaysToYmd(bookingDateYmd, safeMonths * 30 - 1);
+      return {
+        p_resource_id: activeResource.id,
+        p_start_date: bookingDateYmd,
+        p_slot_hours: selectedSlotHours,
+        p_frequency: 'daily' as const,
+        p_weekdays: wds,
+        p_occurrences: 60,
+        p_end_date: endYmd,
+        p_seat_label: selectedSeatLabel,
+      };
+    }
+
+    // Custom: weekdays + custom end date
+    const wds =
+      selectedWeekdays.length > 0
+        ? [...selectedWeekdays].sort((a, b) => a - b)
+        : [getIstDayOfWeek(bookingDateYmd)];
+    const safeEnd =
+      customEndDate >= bookingDateYmd
+        ? customEndDate
+        : addDaysToYmd(bookingDateYmd, 28);
+    return {
+      p_resource_id: activeResource.id,
+      p_start_date: bookingDateYmd,
+      p_slot_hours: selectedSlotHours,
+      p_frequency: 'custom' as const,
+      p_weekdays: wds,
+      p_occurrences: 60,
+      p_end_date: safeEnd,
+      p_seat_label: selectedSeatLabel,
+    };
+  }, [
+    activeResource,
+    selectedSlotHours,
+    frequency,
+    bookingDateYmd,
+    selectedSeatLabel,
+    dailyDays,
+    selectedWeekdays,
+    useWeeklyCustomEnd,
+    customEndDate,
+    weeklyWeeks,
+    monthlyPreset,
+    monthlyMonths,
+  ]);
+
+  // Debounced (~200ms) live server conflict & pricing preview
+  useEffect(() => {
+    if (!isSlotRecurringSheet || !recurrenceRpcParams) {
+      setPreviewData(null);
+      setPreviewError(null);
+      setIsLoadingPreview(false);
+      return;
+    }
+
+    const seq = ++previewReqSeqRef.current;
+    setIsLoadingPreview(true);
+    setPreviewError(null);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const { data, error } = await supabase.rpc(
+          'preview_recurring_resource_slots',
+          recurrenceRpcParams
+        );
+        if (seq !== previewReqSeqRef.current) return;
+        if (error) {
+          throw new Error(error.message || 'Could not preview slot availability.');
+        }
+        const parsed = data as RecurringPreviewResponse | null;
+        if (parsed && parsed.ok) {
+          setPreviewData(parsed);
+          setPreviewError(null);
+        } else {
+          setPreviewData(null);
+        }
+      } catch (err) {
+        if (seq !== previewReqSeqRef.current) return;
+        setPreviewError(
+          err instanceof Error ? err.message : 'Preview unavailable.'
+        );
+      } finally {
+        if (seq === previewReqSeqRef.current) {
+          setIsLoadingPreview(false);
+        }
+      }
+    }, 200);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isSlotRecurringSheet, recurrenceRpcParams]);
+
+  // Case-insensitive Set of seats booked on any date/hour in preview
+  const takenSeatsLowerSet = useMemo(() => {
+    const set = new Set<string>();
+    const list = previewData?.taken_seats || [];
+    for (const s of list) {
+      if (typeof s === 'string' && s.trim()) {
+        set.add(s.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [previewData]);
+
+  // Auto-clear selected desk seat if it becomes taken under new date/hour/repeat selection
+  useEffect(() => {
+    if (
+      selectedSeatLabel &&
+      takenSeatsLowerSet.has(selectedSeatLabel.trim().toLowerCase())
+    ) {
+      setSelectedSeatLabel(null);
+    }
+  }, [selectedSeatLabel, takenSeatsLowerSet]);
+
+  // Escape key handler
   useEffect(() => {
     if (!useCustomSheet || typeof window === 'undefined') return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !paymentIntent) {
+      if (e.key === 'Escape' && !paymentIntent && !datePickerTarget) {
         e.preventDefault();
         onClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [useCustomSheet, paymentIntent, onClose]);
+  }, [useCustomSheet, paymentIntent, datePickerTarget, onClose]);
 
   const hourSelectOptions = useMemo<CustomSelectOption[]>(
     () =>
@@ -191,7 +626,7 @@ export function DirectBookingSheet({
     []
   );
 
-  // 1. Direct mount for entitled Turf / Venue / Stay -> existing UnifiedBookingModal
+  // 1. Direct mount for entitled Stay / Half-Day or Full-Day Hall -> existing UnifiedBookingModal
   if (isUnifiedNativeModal && request && item) {
     const checkOut =
       item.kind === 'stay'
@@ -233,6 +668,173 @@ export function DirectBookingSheet({
   }
 
   if (!isHydrated || !useCustomSheet || !request || !item) return null;
+
+  const toggleWeekday = (dow: number) => {
+    setSelectedWeekdays((prev) => {
+      if (prev.includes(dow)) {
+        return prev.length > 1 ? prev.filter((d) => d !== dow) : prev;
+      }
+      return [...prev, dow].sort((a, b) => a - b);
+    });
+  };
+
+  // Submit Multi-Slot / Recurring / Desk Seat Booking -> RPC create_recurring_resource_booking
+  const handleSubmitRecurringSlot = async () => {
+    if (!activeResource) return;
+    if (!user?.id) {
+      setFormError('Please sign in first to confirm your booking.');
+      return;
+    }
+    if (selectedSlotHours.length === 0) {
+      setFormError('Select at least one open time slot to continue.');
+      return;
+    }
+    if (hasNumberedSeats && !selectedSeatLabel) {
+      setFormError('Please select an available seat/desk from the map.');
+      return;
+    }
+    if (!guestName.trim()) {
+      setFormError('Please enter your name for this booking.');
+      return;
+    }
+    if (guestPhone.trim() && !isValidCountryPhone(guestPhone)) {
+      setFormError('Please enter a valid phone number.');
+      return;
+    }
+
+    const occurrences = previewData?.occurrences || [];
+    const availableDates = occurrences
+      .filter((o) => o.status === 'available')
+      .map((o) => o.date);
+    const requestedDates =
+      occurrences.length > 0
+        ? occurrences.map((o) => o.date)
+        : [bookingDateYmd];
+
+    const conflictTotal =
+      (previewData?.summary.conflict_count ?? 0) +
+      (previewData?.summary.off_day_count ?? 0);
+
+    if (occurrences.length > 0 && availableDates.length === 0) {
+      setFormError('All selected dates have conflicts or fall on off-days. Pick another date or slot.');
+      return;
+    }
+    if (conflictTotal > 0 && !skipConflicts) {
+      setFormError(
+        'Enable "Skip conflicting dates" or adjust your selected hours/days to proceed.'
+      );
+      return;
+    }
+
+    const datesToSubmit =
+      skipConflicts && availableDates.length > 0
+        ? availableDates
+        : requestedDates;
+
+    setIsSubmitting(true);
+    setFormError(null);
+    try {
+      const rulePayload: Record<string, unknown> = {
+        frequency,
+        pay_mode: payMode,
+        weekdays:
+          frequency === 'weekly' || frequency === 'custom'
+            ? selectedWeekdays
+            : frequency === 'monthly'
+            ? monthlyPreset === 'every_day'
+              ? null
+              : monthlyPreset === 'mon_sat'
+              ? [1, 2, 3, 4, 5, 6]
+              : monthlyPreset === 'mon_fri'
+              ? [1, 2, 3, 4, 5]
+              : selectedWeekdays
+            : null,
+        monthly_preset: frequency === 'monthly' ? monthlyPreset : null,
+        duration_months: frequency === 'monthly' ? monthlyMonths : null,
+      };
+
+      const { data, error } = await supabase.rpc(
+        'create_recurring_resource_booking',
+        {
+          p_resource_id: activeResource.id,
+          p_dates: datesToSubmit,
+          p_slot_hours: selectedSlotHours,
+          p_recurrence_rule: rulePayload,
+          p_seat_label: selectedSeatLabel || null,
+          p_customer_name: guestName.trim(),
+          p_customer_phone: guestPhone.trim() || null,
+          p_notes: notes.trim() || null,
+          p_promo_code: promoCode.trim() || null,
+          p_skip_conflicts: skipConflicts,
+        }
+      );
+
+      if (error) {
+        throw new Error(error.message || 'Could not complete slot booking.');
+      }
+
+      const resPayload = (Array.isArray(data) ? data[0] : data) as {
+        ok?: boolean;
+        booking_ids?: string[];
+        booked_dates?: string[];
+        skipped_dates?: string[];
+        checkin_otp?: string;
+        payment_intent?: PaymentIntentRecord | null;
+        pricing_summary?: {
+          booked_dates_count?: number;
+          final_total_inr?: number;
+          pay_now_inr?: number;
+          pricing_mode?: string;
+          seat_label?: string | null;
+        };
+      } | null;
+
+      const bookedCount =
+        resPayload?.pricing_summary?.booked_dates_count ||
+        resPayload?.booked_dates?.length ||
+        datesToSubmit.length;
+      const hoursLabel = formatSlotHoursSummary(selectedSlotHours);
+      const seatPrefix = selectedSeatLabel ? `Seat ${selectedSeatLabel} · ` : '';
+      const heading = formatSeriesHeading(
+        frequency,
+        selectedWeekdays,
+        monthlyPreset,
+        bookedCount,
+        bookedCount,
+        bookingDateYmd
+      );
+      const seriesSummary = `${seatPrefix}${heading} · ${hoursLabel}`;
+      setPaymentSubtitle(seriesSummary);
+
+      if (resPayload?.payment_intent && resPayload.payment_intent.id) {
+        setPaymentIntent(resPayload.payment_intent);
+        return;
+      }
+
+      const code =
+        resPayload?.checkin_otp ||
+        resPayload?.booking_ids?.[0]?.slice(0, 8).toUpperCase() ||
+        'CONFIRMED';
+      setConfirmation({
+        code,
+        title: `${item.title} · ${activeResource.name}`,
+        whenLabel: seriesSummary,
+        detailLine:
+          bookedCount > 1
+            ? `${bookedCount} dates booked · Show pass QR in Activity`
+            : `${selectedSlotHours.length} hr${selectedSlotHours.length === 1 ? '' : 's'} reserved`,
+        crossVerticalHref: item.pickNDropHref || '/explore?mode=pick_n_drop',
+        crossVerticalLabel: 'Book Pick N Drop Ride to Venue',
+      });
+      onBooked?.();
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Booking could not be completed.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   // Submit Table Reservation -> POST /api/commerce/table-reservations
   const handleSubmitTable = async () => {
@@ -380,6 +982,9 @@ export function DirectBookingSheet({
           error?: string;
         };
         if (intentRes.ok && intentJson.intent) {
+          setPaymentSubtitle(
+            `${formatShortIstDate(request.dateYmd)} · ${formatHour12Short(selectedHour)}`
+          );
           setPaymentIntent(intentJson.intent);
           return;
         }
@@ -430,6 +1035,27 @@ export function DirectBookingSheet({
     !item.entitled &&
     (item.kind === 'turf' || item.kind === 'hall' || item.kind === 'stay');
 
+  // Derived preview summary values for Slot + Recurring Sheet
+  const previewSummary = previewData?.summary ?? null;
+  const previewOccurrences = previewData?.occurrences ?? [];
+  const firstConflictOcc = previewOccurrences.find((o) => o.status !== 'available');
+  const conflictCount =
+    (previewSummary?.conflict_count ?? 0) + (previewSummary?.off_day_count ?? 0);
+  const availableCount = previewSummary?.available_count ?? 0;
+  const finalTotalInr = previewSummary?.final_total_inr ?? 0;
+  const baseTotalInr = previewSummary?.base_total_inr ?? 0;
+  const passDiscountInr = previewSummary?.pass_discount_inr ?? 0;
+  const advancePct =
+    activeResource && activeResource.advance_percent > 0 && activeResource.advance_percent < 100
+      ? activeResource.advance_percent
+      : 100;
+  const payNowEstimate =
+    payMode === 'deposit' && advancePct < 100
+      ? Math.round((finalTotalInr * advancePct) / 100)
+      : Math.round(finalTotalInr);
+
+  const passRules = activeResource?.recurrence_pass_rules ?? null;
+
   return createPortal(
     <>
       <AnimatePresence>
@@ -458,21 +1084,32 @@ export function DirectBookingSheet({
             {/* Header */}
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3.5">
               <div className="min-w-0">
-                <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  {item.kind === 'table' && (
-                    <UtensilsCrossed className="h-3 w-3" aria-hidden="true" />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                    {item.kind === 'table' && (
+                      <UtensilsCrossed className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {item.kind === 'vehicle' && (
+                      <Car className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {item.kind === 'event' && (
+                      <Ticket className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {isCallEnquiryFallback && (
+                      <Phone className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {isSlotRecurringSheet && hasNumberedSeats && (
+                      <Armchair className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {item.categoryPill}
+                  </span>
+                  {isSlotRecurringSheet && passRules?.monthly_pass_inr && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                      <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                      Monthly Pass ₹{Math.round(passRules.monthly_pass_inr).toLocaleString('en-IN')}
+                    </span>
                   )}
-                  {item.kind === 'vehicle' && (
-                    <Car className="h-3 w-3" aria-hidden="true" />
-                  )}
-                  {item.kind === 'event' && (
-                    <Ticket className="h-3 w-3" aria-hidden="true" />
-                  )}
-                  {isCallEnquiryFallback && (
-                    <Phone className="h-3 w-3" aria-hidden="true" />
-                  )}
-                  {item.categoryPill}
-                </span>
+                </div>
                 <h2
                   id="direct-booking-sheet-title"
                   className="mt-1 truncate text-base font-black text-[var(--ps-text)]"
@@ -482,7 +1119,7 @@ export function DirectBookingSheet({
                 <p className="flex items-center gap-1 truncate text-xs text-[var(--ps-text-muted)]">
                   <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span className="truncate">
-                    {item.locality} · {formatShortIstDate(request.dateYmd)}
+                    {item.locality} · {formatShortIstDate(isSlotRecurringSheet ? bookingDateYmd : request.dateYmd)}
                   </span>
                 </p>
               </div>
@@ -539,6 +1176,750 @@ export function DirectBookingSheet({
                       </Link>
                     )}
                   </div>
+                </div>
+              ) : isSlotRecurringSheet && activeResource ? (
+                <div className="space-y-4">
+                  {formError && (
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{formError}</span>
+                    </div>
+                  )}
+
+                  {/* Resource Switcher + Start Date Row */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {activeResources.length >= 2 ? (
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        {activeResources.map((res) => {
+                          const isAct = res.id === activeResource.id;
+                          return (
+                            <button
+                              key={res.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedResourceId(res.id);
+                                setSelectedSeatLabel(null);
+                              }}
+                              className={`min-h-[38px] shrink-0 rounded-xl border px-3 text-xs font-extrabold transition cursor-pointer ${
+                                isAct
+                                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
+                              }`}
+                            >
+                              {res.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-extrabold text-[var(--ps-text)]">
+                          {activeResource.name}
+                        </p>
+                        <p className="text-[11px] font-medium text-[var(--ps-text-muted)]">
+                          {activeResource.total_units > 1 && !hasNumberedSeats
+                            ? `${activeResource.total_units} shared seats/units`
+                            : hasNumberedSeats
+                            ? `${parsedDeskSeats.seats.length} numbered desks`
+                            : `₹${Math.round(activeResource.base_rate_inr).toLocaleString('en-IN')}/hr base`}
+                        </p>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setDatePickerTarget('start')}
+                      className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-extrabold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] cursor-pointer"
+                    >
+                      <CalendarDays className="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
+                      <span>{formatShortIstDate(bookingDateYmd)}</span>
+                    </button>
+                  </div>
+
+                  {/* Multi-Slot Hold-to-Drag / Tap Selector */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Time Slots
+                      </label>
+                      {selectedSlotHours.length > 0 && (
+                        <span className="text-[11px] font-extrabold text-[var(--ps-text)]">
+                          {formatSlotHoursSummary(selectedSlotHours)} · {selectedSlotHours.length}h
+                        </span>
+                      )}
+                    </div>
+
+                    {slotPickerCells.length > 0 ? (
+                      <SlotRangePicker
+                        cells={slotPickerCells}
+                        selectedHours={selectedSlotHours}
+                        onChangeHours={(hrs) => {
+                          setFormError(null);
+                          setSelectedSlotHours(hrs);
+                        }}
+                        totalUnits={activeResource.total_units}
+                        hasNumberedSeats={hasNumberedSeats}
+                        showFloatingBar={false}
+                        showHint
+                        layout="grid"
+                      />
+                    ) : (
+                      <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 p-3 text-xs font-semibold text-[var(--ps-text-muted)]">
+                        No operational slots available on {formatShortIstDate(bookingDateYmd)}. Tap the date pill above to pick another day.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Numbered Desk / Seat Map (when seat_matrix_json is configured) */}
+                  {hasNumberedSeats && (
+                    <div className="space-y-2 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Armchair className="h-4 w-4 text-[var(--ps-accent)]" aria-hidden="true" />
+                          <span className="text-xs font-extrabold text-[var(--ps-text)]">
+                            Choose Desk / Seat
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
+                          {selectedSeatLabel
+                            ? `Selected: ${selectedSeatLabel}`
+                            : `${Math.max(0, parsedDeskSeats.seats.length - takenSeatsLowerSet.size)} open`}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5 overflow-x-auto overscroll-contain pb-0.5">
+                        {parsedDeskSeats.rows.map((row, rIdx) => (
+                          <div
+                            key={`desk-row-${rIdx}`}
+                            className="flex items-center gap-1.5"
+                          >
+                            {row.map((cell) => {
+                              if (cell.isGap) {
+                                return (
+                                  <div
+                                    key={cell.key}
+                                    aria-hidden="true"
+                                    className="h-10 w-4 shrink-0"
+                                  />
+                                );
+                              }
+                              const isTaken =
+                                cell.isDisabled ||
+                                takenSeatsLowerSet.has(cell.label.toLowerCase());
+                              const isPicked =
+                                selectedSeatLabel?.toLowerCase() ===
+                                cell.label.toLowerCase();
+                              return (
+                                <button
+                                  key={cell.key}
+                                  type="button"
+                                  disabled={isTaken}
+                                  onClick={() => {
+                                    setFormError(null);
+                                    setSelectedSeatLabel(isPicked ? null : cell.label);
+                                  }}
+                                  className={`flex min-h-[42px] min-w-[64px] flex-1 flex-col items-center justify-center rounded-xl border px-2 py-1 text-center transition ${
+                                    isTaken
+                                      ? 'cursor-not-allowed border-[var(--ps-border)]/40 bg-[var(--ps-surface-alt)]/45 text-[var(--ps-text-muted)]/50 line-through'
+                                      : isPicked
+                                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs cursor-pointer'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer'
+                                  }`}
+                                >
+                                  <span className="text-[11px] font-extrabold leading-tight">
+                                    {cell.label}
+                                  </span>
+                                  {cell.zone && (
+                                    <span
+                                      className={`text-[9px] font-semibold leading-none ${
+                                        isPicked ? 'opacity-85' : 'text-[var(--ps-text-muted)]'
+                                      }`}
+                                    >
+                                      {cell.zone}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Collapsible Repeat Builder */}
+                  {supportsRecurrence && (
+                    <div className="overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)]">
+                      <button
+                        type="button"
+                        onClick={() => setRepeatExpanded((prev) => !prev)}
+                        aria-expanded={repeatExpanded}
+                        className="flex min-h-[46px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-[var(--ps-surface-alt)]/50 cursor-pointer"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Repeat className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+                          <div className="min-w-0">
+                            <span className="block text-xs font-extrabold text-[var(--ps-text)]">
+                              Repeat Schedule
+                            </span>
+                            <span className="block truncate text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                              {frequency === 'once'
+                                ? 'One-time slot · Tap to book Weekly or Monthly pass'
+                                : frequency === 'weekly'
+                                ? `Weekly · ${selectedWeekdays.length} day${selectedWeekdays.length === 1 ? '' : 's'}/wk`
+                                : frequency === 'monthly'
+                                ? `Monthly Pass · ${monthlyMonths} mo (${monthlyPreset === 'every_day' ? 'Every Day' : monthlyPreset === 'mon_sat' ? 'Mon–Sat' : monthlyPreset === 'mon_fri' ? 'Mon–Fri' : 'Custom'})`
+                                : frequency === 'daily'
+                                ? `Daily · ${dailyDays} days`
+                                : `Custom until ${formatShortIstDate(customEndDate)}`}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {passRules?.weekly_discount_pct && frequency === 'once' && (
+                            <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-text)]">
+                              -{passRules.weekly_discount_pct}%
+                            </span>
+                          )}
+                          {repeatExpanded ? (
+                            <ChevronUp className="h-4 w-4 text-[var(--ps-text-muted)]" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 text-[var(--ps-text-muted)]" aria-hidden="true" />
+                          )}
+                        </div>
+                      </button>
+
+                      <AnimatePresence initial={false}>
+                        {repeatExpanded && (
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.16 }}
+                            className="overflow-hidden border-t border-[var(--ps-border)]"
+                          >
+                            <div className="space-y-3 p-3.5">
+                              {/* Frequency Segmented Control */}
+                              <div className="grid grid-cols-5 gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-1">
+                                {REPEAT_FREQ_TABS.map((tab) => {
+                                  const act = frequency === tab.id;
+                                  return (
+                                    <button
+                                      key={tab.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setFrequency(tab.id);
+                                        if (tab.id === 'weekly' && selectedWeekdays.length === 0) {
+                                          setSelectedWeekdays([getIstDayOfWeek(bookingDateYmd)]);
+                                        }
+                                      }}
+                                      className={`min-h-[36px] rounded-lg px-1 text-[11px] font-extrabold transition cursor-pointer ${
+                                        act
+                                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                      }`}
+                                    >
+                                      {tab.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {/* DAILY controls */}
+                              {frequency === 'daily' && (
+                                <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2">
+                                  <div>
+                                    <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                                      Number of Days
+                                    </p>
+                                    <p className="text-[11px] text-[var(--ps-text-muted)]">
+                                      2 to 30 consecutive days
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setDailyDays((d) => Math.max(2, d - 1))}
+                                      aria-label="Decrease days"
+                                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] cursor-pointer"
+                                    >
+                                      <Minus className="h-3.5 w-3.5" />
+                                    </button>
+                                    <span className="w-8 text-center text-sm font-black text-[var(--ps-text)]">
+                                      {dailyDays}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDailyDays((d) => Math.min(30, d + 1))}
+                                      aria-label="Increase days"
+                                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] cursor-pointer"
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* WEEKLY controls */}
+                              {frequency === 'weekly' && (
+                                <div className="space-y-2.5">
+                                  <div className="space-y-1">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                      Repeat On
+                                    </span>
+                                    <div className="grid grid-cols-7 gap-1">
+                                      {WEEKDAY_CHIPS.map((wd) => {
+                                        const act = selectedWeekdays.includes(wd.dow);
+                                        return (
+                                          <button
+                                            key={wd.dow}
+                                            type="button"
+                                            aria-pressed={act}
+                                            aria-label={wd.full}
+                                            onClick={() => toggleWeekday(wd.dow)}
+                                            className={`min-h-[40px] rounded-xl border text-xs font-extrabold transition cursor-pointer ${
+                                              act
+                                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+                                            }`}
+                                          >
+                                            {wd.short}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  <div className="space-y-1">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                      Duration
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {[2, 4, 8].map((wks) => {
+                                        const act = !useWeeklyCustomEnd && weeklyWeeks === wks;
+                                        return (
+                                          <button
+                                            key={wks}
+                                            type="button"
+                                            onClick={() => {
+                                              setUseWeeklyCustomEnd(false);
+                                              setWeeklyWeeks(wks);
+                                            }}
+                                            className={`min-h-[38px] rounded-xl border px-3 text-xs font-extrabold transition cursor-pointer ${
+                                              act
+                                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                                            }`}
+                                          >
+                                            {wks} wks
+                                          </button>
+                                        );
+                                      })}
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setUseWeeklyCustomEnd(true);
+                                          setDatePickerTarget('end');
+                                        }}
+                                        className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-3 text-xs font-extrabold transition cursor-pointer ${
+                                          useWeeklyCustomEnd
+                                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                                        }`}
+                                      >
+                                        <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+                                        {useWeeklyCustomEnd
+                                          ? `Until ${formatShortIstDate(customEndDate)}`
+                                          : 'End Date'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* MONTHLY controls */}
+                              {frequency === 'monthly' && (
+                                <div className="space-y-2.5">
+                                  <div className="space-y-1">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                      Days Included
+                                    </span>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {(
+                                        [
+                                          { id: 'every_day', label: 'Every Day' },
+                                          { id: 'mon_sat', label: 'Mon–Sat' },
+                                          { id: 'mon_fri', label: 'Mon–Fri' },
+                                          { id: 'custom', label: 'Custom' },
+                                        ] as const
+                                      ).map((p) => {
+                                        const act = monthlyPreset === p.id;
+                                        return (
+                                          <button
+                                            key={p.id}
+                                            type="button"
+                                            onClick={() => setMonthlyPreset(p.id)}
+                                            className={`min-h-[38px] rounded-xl border px-3 text-xs font-extrabold transition cursor-pointer ${
+                                              act
+                                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                                            }`}
+                                          >
+                                            {p.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {monthlyPreset === 'custom' && (
+                                    <div className="grid grid-cols-7 gap-1">
+                                      {WEEKDAY_CHIPS.map((wd) => {
+                                        const act = selectedWeekdays.includes(wd.dow);
+                                        return (
+                                          <button
+                                            key={wd.dow}
+                                            type="button"
+                                            aria-pressed={act}
+                                            aria-label={wd.full}
+                                            onClick={() => toggleWeekday(wd.dow)}
+                                            className={`min-h-[40px] rounded-xl border text-xs font-extrabold transition cursor-pointer ${
+                                              act
+                                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                                            }`}
+                                          >
+                                            {wd.short}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+
+                                  <div className="space-y-1">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                      Pass Duration
+                                    </span>
+                                    <div className="grid grid-cols-3 gap-1.5">
+                                      {[
+                                        { m: 1, label: '1 Month (30d)' },
+                                        { m: 2, label: '2 Months' },
+                                        { m: 3, label: '3 Months' },
+                                      ].map((opt) => {
+                                        const act = monthlyMonths === opt.m;
+                                        return (
+                                          <button
+                                            key={opt.m}
+                                            type="button"
+                                            onClick={() => setMonthlyMonths(opt.m)}
+                                            className={`min-h-[40px] rounded-xl border px-2 text-xs font-extrabold transition cursor-pointer ${
+                                              act
+                                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                                            }`}
+                                          >
+                                            {opt.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* CUSTOM controls */}
+                              {frequency === 'custom' && (
+                                <div className="space-y-2.5">
+                                  <div className="space-y-1">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                      Select Weekdays
+                                    </span>
+                                    <div className="grid grid-cols-7 gap-1">
+                                      {WEEKDAY_CHIPS.map((wd) => {
+                                        const act = selectedWeekdays.includes(wd.dow);
+                                        return (
+                                          <button
+                                            key={wd.dow}
+                                            type="button"
+                                            aria-pressed={act}
+                                            aria-label={wd.full}
+                                            onClick={() => toggleWeekday(wd.dow)}
+                                            className={`min-h-[40px] rounded-xl border text-xs font-extrabold transition cursor-pointer ${
+                                              act
+                                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                                            }`}
+                                          >
+                                            {wd.short}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDatePickerTarget('end')}
+                                    className="flex min-h-[42px] w-full items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-extrabold text-[var(--ps-text)] cursor-pointer"
+                                  >
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <CalendarDays className="h-3.5 w-3.5 opacity-75" />
+                                      End Date
+                                    </span>
+                                    <span>{formatShortIstDate(customEndDate)}</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  )}
+
+                  {/* Live Server Conflict & Pricing Summary Card */}
+                  {selectedSlotHours.length > 0 && (
+                    <div className="space-y-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/65 p-3.5">
+                      {isLoadingPreview ? (
+                        <div className="flex items-center gap-2 text-xs font-bold text-[var(--ps-text-muted)]">
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          <span>Checking live availability &amp; pricing...</span>
+                        </div>
+                      ) : previewError ? (
+                        <div className="flex items-start gap-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                          <span>{previewError}</span>
+                        </div>
+                      ) : previewSummary ? (
+                        <>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-black text-[var(--ps-text)]">
+                                {formatSeriesHeading(
+                                  frequency,
+                                  selectedWeekdays,
+                                  monthlyPreset,
+                                  availableCount,
+                                  previewSummary.total_requested,
+                                  bookingDateYmd
+                                )}{' '}
+                                · {formatSlotHoursSummary(selectedSlotHours)}
+                              </p>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">
+                                  <Check className="h-3 w-3" aria-hidden="true" />
+                                  {availableCount} open
+                                </span>
+                                {conflictCount > 0 && (
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-amber-800 dark:text-amber-300">
+                                    {conflictCount} conflict
+                                    {firstConflictOcc
+                                      ? ` (${formatShortIstDate(firstConflictOcc.date)})`
+                                      : ''}
+                                  </span>
+                                )}
+                                {selectedSeatLabel && (
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[var(--ps-text)]">
+                                    Seat {selectedSeatLabel}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="shrink-0 text-right">
+                              <div className="text-base font-black text-[var(--ps-text)]">
+                                ₹{Math.round(finalTotalInr).toLocaleString('en-IN')}
+                              </div>
+                              {passDiscountInr > 0 && (
+                                <div className="text-[10px] font-bold text-[var(--ps-text-muted)] line-through">
+                                  ₹{Math.round(baseTotalInr).toLocaleString('en-IN')}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Pass / Bundle Savings Pill */}
+                          {passDiscountInr > 0 && (
+                            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300">
+                              <span className="inline-flex items-center gap-1.5">
+                                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                                {previewSummary.pricing_mode === 'monthly_pass'
+                                  ? `Monthly Pass · ₹${Math.round(passRules?.monthly_pass_inr || finalTotalInr).toLocaleString('en-IN')}/mo`
+                                  : `Weekly Discount Applied`}
+                              </span>
+                              <span>
+                                Save ₹{Math.round(passDiscountInr).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* 1-Tap Skip Conflicting Dates Toggle */}
+                          {conflictCount > 0 && availableCount > 0 && (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={skipConflicts}
+                              onClick={() => setSkipConflicts((prev) => !prev)}
+                              className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                                skipConflicts
+                                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                              }`}
+                            >
+                              <span>Skip conflicting dates (Book {availableCount})</span>
+                              <span
+                                className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
+                                  skipConflicts
+                                    ? 'bg-[var(--ps-accent)] justify-end'
+                                    : 'bg-[var(--ps-border)] justify-start'
+                                }`}
+                              >
+                                <span className="h-4 w-4 rounded-full bg-[var(--ps-surface)] shadow-xs" />
+                              </span>
+                            </button>
+                          )}
+
+                          {/* Expandable Mini-Date Chips (for multi-date schedules) */}
+                          {previewOccurrences.length > 1 && (
+                            <div className="pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setShowDateChips((v) => !v)}
+                                className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--ps-text)] underline underline-offset-2 cursor-pointer"
+                              >
+                                {showDateChips
+                                  ? 'Hide date breakdown'
+                                  : `View all ${previewOccurrences.length} dates`}
+                              </button>
+                              {showDateChips && (
+                                <div className="mt-2 flex flex-wrap gap-1.5 max-h-36 overflow-y-auto overscroll-contain">
+                                  {previewOccurrences.map((occ) => {
+                                    const ok = occ.status === 'available';
+                                    return (
+                                      <span
+                                        key={occ.date}
+                                        title={occ.reason || (ok ? 'Open' : occ.status)}
+                                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-extrabold ${
+                                          ok
+                                            ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                                            : 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300 line-through opacity-80'
+                                        }`}
+                                      >
+                                        <span>{formatShortIstDate(occ.date)}</span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Advance Deposit vs Full Payment Switch */}
+                          {advancePct < 100 && finalTotalInr > 0 && (
+                            <div className="grid grid-cols-2 gap-1.5 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setPayMode('deposit')}
+                                className={`min-h-[38px] rounded-xl border px-2 text-[11px] font-extrabold transition cursor-pointer ${
+                                  payMode === 'deposit'
+                                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                                }`}
+                              >
+                                Pay {advancePct}% Advance (₹{Math.round((finalTotalInr * advancePct) / 100).toLocaleString('en-IN')})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPayMode('full')}
+                                className={`min-h-[38px] rounded-xl border px-2 text-[11px] font-extrabold transition cursor-pointer ${
+                                  payMode === 'full'
+                                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                                }`}
+                              >
+                                Pay Full (₹{Math.round(finalTotalInr).toLocaleString('en-IN')})
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {/* Guest Details & Optional Promo/Notes */}
+                  <div className="space-y-2.5">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Booking Name *
+                      </label>
+                      <input
+                        type="text"
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        placeholder="Your full name"
+                        className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-sm text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                      />
+                    </div>
+                    <PhoneInput
+                      label="Contact Phone"
+                      value={guestPhone}
+                      onChange={setGuestPhone}
+                    />
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          <Tag className="h-3 w-3" aria-hidden="true" />
+                          Promo Code
+                        </label>
+                        <input
+                          type="text"
+                          value={promoCode}
+                          onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                          placeholder="Optional code"
+                          className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold uppercase text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Note (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={notes}
+                          onChange={(e) => setNotes(e.target.value)}
+                          placeholder="Team name, exam prep..."
+                          className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Primary Confirm CTA */}
+                  <button
+                    type="button"
+                    disabled={
+                      isSubmitting ||
+                      isLoadingPreview ||
+                      selectedSlotHours.length === 0 ||
+                      (hasNumberedSeats && !selectedSeatLabel) ||
+                      (previewSummary !== null && availableCount === 0)
+                    }
+                    onClick={handleSubmitRecurringSlot}
+                    className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--btn-primary-bg)] px-4 text-xs font-extrabold text-[var(--btn-primary-fg)] hover:opacity-95 disabled:opacity-55 cursor-pointer"
+                  >
+                    {isSubmitting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    {isSubmitting
+                      ? 'Confirming Booking...'
+                      : hasNumberedSeats && !selectedSeatLabel
+                      ? 'Select a Desk / Seat to Continue'
+                      : payNowEstimate > 0
+                      ? `Confirm & Pay ₹${payNowEstimate.toLocaleString('en-IN')}`
+                      : `Confirm ${availableCount > 1 ? `${availableCount} Dates` : 'Slot Booking'}`}
+                  </button>
                 </div>
               ) : isCallEnquiryFallback ? (
                 <div className="space-y-4">
@@ -967,12 +2348,41 @@ export function DirectBookingSheet({
         </div>
       </AnimatePresence>
 
-      {/* Stacked UniversalPaymentModal when vehicle booking intent requires payment */}
+      {/* Nested Custom Date Picker for Start Date / Recurrence End Date */}
+      <BookingsDatePickerModal
+        open={datePickerTarget !== null}
+        mode="single"
+        zIndexClass="z-[115]"
+        selectedDate={datePickerTarget === 'end' ? customEndDate : bookingDateYmd}
+        title={
+          datePickerTarget === 'end'
+            ? 'Select Repeat End Date'
+            : 'Select Booking Date'
+        }
+        onClose={() => setDatePickerTarget(null)}
+        onSelectDate={(ymd) => {
+          if (datePickerTarget === 'end') {
+            setCustomEndDate(ymd >= bookingDateYmd ? ymd : bookingDateYmd);
+          } else {
+            setBookingDateYmd(ymd);
+            setSelectedWeekdays([getIstDayOfWeek(ymd)]);
+            if (customEndDate < ymd) {
+              setCustomEndDate(addDaysToYmd(ymd, 28));
+            }
+          }
+          setDatePickerTarget(null);
+        }}
+      />
+
+      {/* Stacked UniversalPaymentModal when slot/recurring or vehicle intent requires payment */}
       {paymentIntent && (
         <UniversalPaymentModal
           intent={paymentIntent}
           title={`Pay for ${item.title}`}
-          subtitle={`${formatShortIstDate(request.dateYmd)} · ${formatHour12Short(selectedHour)}`}
+          subtitle={
+            paymentSubtitle ||
+            `${formatShortIstDate(request.dateYmd)} · ${formatHour12Short(selectedHour)}`
+          }
           onSubmitted={() => {
             const refCode = paymentIntent.reference_id
               ? paymentIntent.reference_id.slice(0, 8).toUpperCase()
@@ -981,10 +2391,14 @@ export function DirectBookingSheet({
             setConfirmation({
               code: refCode,
               title: item.title,
-              whenLabel: `${formatShortIstDate(request.dateYmd)} · ${formatHour12Short(selectedHour)}`,
+              whenLabel:
+                paymentSubtitle ||
+                `${formatShortIstDate(request.dateYmd)} · ${formatHour12Short(selectedHour)}`,
               detailLine: 'Payment submitted — check pass & OTP in Activity',
-              crossVerticalHref: '/bookings?tab=stays',
-              crossVerticalLabel: 'Book a Stay Nearby',
+              crossVerticalHref: item.pickNDropHref || '/bookings?tab=stays',
+              crossVerticalLabel: item.pickNDropHref
+                ? 'Book Pick N Drop Ride'
+                : 'Book a Stay Nearby',
             });
             onBooked?.();
           }}
