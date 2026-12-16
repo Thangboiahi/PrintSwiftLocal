@@ -65,6 +65,20 @@ interface ConfirmationPayload {
 
 const TABLE_HOURS = [11, 12, 13, 14, 15, 18, 19, 20, 21, 22];
 
+const SEATING_PREFERENCE_CHIPS = [
+  'Indoor',
+  'Outdoor',
+  'Window',
+  'Family Booth',
+  'Quiet Corner',
+] as const;
+
+const EVENT_TICKET_TIERS = [
+  { id: 'general', label: 'General Entry', subtitle: 'Standard access' },
+  { id: 'vip', label: 'VIP / Front', subtitle: 'Priority seating' },
+  { id: 'group', label: 'Group Pass', subtitle: 'Best for friends' },
+] as const;
+
 function buildIsoForYmdHour(ymd: string, hour: number): string {
   const safeH = Math.max(0, Math.min(23, Math.floor(hour)));
   return `${ymd}T${String(safeH).padStart(2, '0')}:00:00+05:30`;
@@ -101,6 +115,8 @@ export function DirectBookingSheet({
   const [pickupLoc, setPickupLoc] = useState<string>('');
   const [dropoffLoc, setDropoffLoc] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  const [seatingPref, setSeatingPref] = useState<string>('');
+  const [eventTier, setEventTier] = useState<string>('general');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [paymentIntent, setPaymentIntent] = useState<PaymentIntentRecord | null>(null);
@@ -116,6 +132,8 @@ export function DirectBookingSheet({
     setGuestName(fullName || '');
     setGuestPhone(authPhone || '');
     setNotes('');
+    setSeatingPref('');
+    setEventTier('general');
     setPickupLoc(request.item.locality || '');
     setDropoffLoc('');
     if (request.item.kind === 'table') {
@@ -214,6 +232,12 @@ export function DirectBookingSheet({
     setFormError(null);
     try {
       const reservedFor = buildIsoForYmdHour(request.dateYmd, selectedHour);
+      const combinedRequest = [
+        seatingPref ? `Seating: ${seatingPref}` : '',
+        notes.trim(),
+      ]
+        .filter(Boolean)
+        .join(' · ');
       const res = await fetch('/api/commerce/table-reservations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -224,7 +248,7 @@ export function DirectBookingSheet({
           reservedFor,
           guestName: guestName.trim(),
           guestPhone: guestPhone.trim() || undefined,
-          specialRequest: notes.trim() || undefined,
+          specialRequest: combinedRequest || undefined,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
@@ -352,6 +376,9 @@ export function DirectBookingSheet({
       setFormError('Please enter attendee name for the event pass.');
       return;
     }
+    const tierLabel =
+      EVENT_TICKET_TIERS.find((t) => t.id === eventTier)?.label ||
+      'General Entry';
     const passCode = `EVT-${item.entityId.slice(0, 4).toUpperCase()}-${String(
       Date.now()
     ).slice(-4)}`;
@@ -359,7 +386,7 @@ export function DirectBookingSheet({
       code: passCode,
       title: item.title,
       whenLabel: `${formatShortIstDate(request.dateYmd)} · ${formatHour12Short(selectedHour)}`,
-      detailLine: `${partyOrSeatCount} RSVP Pass${partyOrSeatCount === 1 ? '' : 'es'} · ${guestName.trim()}`,
+      detailLine: `${partyOrSeatCount} × ${tierLabel} · ${guestName.trim()}`,
       crossVerticalHref: item.pickNDropHref || '/explore?mode=pick_n_drop',
       crossVerticalLabel: 'Arrange Pick N Drop to Event',
     });
@@ -595,6 +622,34 @@ export function DirectBookingSheet({
                     </div>
                   </div>
 
+                  {/* Seating Preference Chips */}
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Seating Preference
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SEATING_PREFERENCE_CHIPS.map((pref) => {
+                        const active = seatingPref === pref;
+                        return (
+                          <button
+                            key={pref}
+                            type="button"
+                            onClick={() =>
+                              setSeatingPref((cur) => (cur === pref ? '' : pref))
+                            }
+                            className={`min-h-[38px] rounded-xl border px-3 text-xs font-bold transition-colors cursor-pointer ${
+                              active
+                                ? 'border-[var(--ps-accent)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+                            }`}
+                          >
+                            {pref}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {/* Guest Name & Phone */}
                   <div className="space-y-2.5">
                     <div className="space-y-1">
@@ -764,6 +819,43 @@ export function DirectBookingSheet({
                       <span>{item.scheduleLine}</span>
                     </div>
                     {item.routeLine && <p>{item.routeLine}</p>}
+                  </div>
+
+                  {/* Ticket Tier Selector */}
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Select Ticket Tier
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {EVENT_TICKET_TIERS.map((tier) => {
+                        const active = eventTier === tier.id;
+                        return (
+                          <button
+                            key={tier.id}
+                            type="button"
+                            onClick={() => setEventTier(tier.id)}
+                            className={`flex min-h-[52px] flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                              active
+                                ? 'border-[var(--ps-accent)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+                            }`}
+                          >
+                            <span className="text-[11px] font-extrabold leading-tight">
+                              {tier.label}
+                            </span>
+                            <span
+                              className={`text-[9px] font-semibold leading-tight ${
+                                active
+                                  ? 'text-[var(--btn-primary-fg)]/80'
+                                  : 'text-[var(--ps-text-muted)]'
+                              }`}
+                            >
+                              {tier.subtitle}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5">

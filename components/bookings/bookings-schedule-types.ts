@@ -464,7 +464,10 @@ export function computeItemHourlyCells(
         status: 'departure',
         rateInr: sch.fare_inr,
         remainingUnits: seatsLeft,
-        label: `${seatsLeft} seats`,
+        label:
+          sch.fare_inr > 0
+            ? `${seatsLeft}st · ₹${Math.round(sch.fare_inr).toLocaleString('en-IN')}`
+            : `${seatsLeft} seats`,
         isPeak: false,
         busSchedule: sch,
       };
@@ -727,7 +730,10 @@ export function computeItemHourlyCells(
       status: limited ? 'limited' : 'available',
       rateInr: bestRate,
       remainingUnits: remainingForHour,
-      label: bestRate && bestRate > 0 ? `₹${Math.round(bestRate)}` : 'Open',
+      label:
+        bestRate && bestRate > 0
+          ? `₹${Math.round(bestRate).toLocaleString('en-IN')}`
+          : 'Open',
       isPeak,
       resourceId: bestResourceId,
     };

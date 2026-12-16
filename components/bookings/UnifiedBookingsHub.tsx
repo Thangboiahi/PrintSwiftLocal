@@ -48,6 +48,7 @@ import { DirectBookingSheet } from '@/components/bookings/DirectBookingSheet';
 import {
   TIMELINE_HOURS,
   computeItemHourlyCells,
+  computeStayNightlyAvailability,
   formatHourCompact,
   formatNavigatorDate,
   getCurrentIstNow,
@@ -2137,6 +2138,15 @@ export function UnifiedBookingsHub({
                         c.status === 'event'
                     )
                     .slice(0, 4);
+                  const stayTonight =
+                    item.kind === 'stay'
+                      ? computeStayNightlyAvailability(
+                          item,
+                          selectedDate,
+                          stayCheckOut,
+                          occupancyByResource
+                        )
+                      : null;
                   const savedType: SavedItemType =
                     item.kind === 'vehicle'
                       ? 'vehicle'
@@ -2203,6 +2213,33 @@ export function UnifiedBookingsHub({
                           </span>
                         </div>
 
+                        {item.kind === 'stay' && stayTonight && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBookingRequest({
+                                item,
+                                dateYmd: selectedDate,
+                                checkOutYmd: stayCheckOut,
+                              })
+                            }
+                            className="inline-flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-3 text-[11px] font-extrabold text-indigo-800 dark:text-indigo-200 hover:border-indigo-500 cursor-pointer"
+                          >
+                            <span>
+                              {stayTonight.isClosed
+                                ? 'Closed on selected date'
+                                : stayTonight.remainingRooms > 0
+                                  ? `${stayTonight.remainingRooms} room${stayTonight.remainingRooms === 1 ? '' : 's'} free tonight`
+                                  : 'Sold out tonight'}
+                            </span>
+                            {stayTonight.ratePerNight ? (
+                              <span>
+                                ₹{Math.round(stayTonight.ratePerNight).toLocaleString('en-IN')}/nt
+                              </span>
+                            ) : null}
+                          </button>
+                        )}
+
                         {item.kind !== 'stay' &&
                           item.entitled &&
                           nextOpenCells.length > 0 && (
@@ -2220,12 +2257,24 @@ export function UnifiedBookingsHub({
                                       busSchedule: cell.busSchedule || null,
                                     })
                                   }
-                                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300 hover:border-emerald-500 hover:bg-emerald-500/20 cursor-pointer"
+                                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-extrabold cursor-pointer ${
+                                    cell.status === 'departure'
+                                      ? 'border-sky-500/35 bg-sky-500/12 text-sky-800 dark:text-sky-300 hover:border-sky-500'
+                                      : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 hover:border-emerald-500 hover:bg-emerald-500/20'
+                                  }`}
                                 >
-                                  <span>{formatHourCompact(cell.hour)}</span>
-                                  {cell.rateInr && cell.rateInr > 0 ? (
+                                  <span>
+                                    {cell.busSchedule
+                                      ? formatClockTime12h(cell.busSchedule.departure_time)
+                                      : formatHourCompact(cell.hour)}
+                                  </span>
+                                  {cell.busSchedule && cell.remainingUnits !== null ? (
+                                    <span className="opacity-85">
+                                      · {cell.remainingUnits}st
+                                    </span>
+                                  ) : cell.rateInr && cell.rateInr > 0 ? (
                                     <span className="opacity-80">
-                                      ₹{Math.round(cell.rateInr)}
+                                      ₹{Math.round(cell.rateInr).toLocaleString('en-IN')}
                                     </span>
                                   ) : null}
                                 </button>
