@@ -491,10 +491,14 @@ function detectFloatingCartOpen(): boolean {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     return false;
   }
-  return (
+  const cartBarOpen =
     window.innerWidth < 1024 &&
-    document.documentElement.getAttribute('data-floating-cart-open') === 'true'
-  );
+    document.documentElement.getAttribute('data-floating-cart-open') === 'true';
+  const bookingsMobileHidden =
+    window.innerWidth < 768 &&
+    (document.documentElement.getAttribute('data-bookings-fab-hidden') === 'true' ||
+      window.location.pathname.startsWith('/bookings'));
+  return cartBarOpen || bookingsMobileHidden;
 }
 
 /**
@@ -1111,6 +1115,7 @@ export function AssistantWidget() {
         'data-modal-open',
         'data-pnd-drawer-open',
         'data-explore-fab-hidden',
+        'data-bookings-fab-hidden',
         'data-floating-cart-open',
         'style',
       ],
@@ -1127,7 +1132,7 @@ export function AssistantWidget() {
       window.removeEventListener('resize', syncOverlay);
       observer.disconnect();
     };
-  }, [mounted]);
+  }, [mounted, pathname]);
 
   const handleOpenPanel = useCallback(() => {
     if (typeof window === 'undefined') {

@@ -413,7 +413,7 @@ export function BookingsMonthCalendar({
 
                   <div className="flex items-center gap-1.5">
                     {!item.entitled &&
-                    (item.kind === 'turf' || item.kind === 'venue') ? (
+                    (item.kind === 'turf' || item.kind === 'hall') ? (
                       <button
                         type="button"
                         onClick={() =>

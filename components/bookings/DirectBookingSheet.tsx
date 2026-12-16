@@ -44,6 +44,7 @@ import { buildWhatsAppUrl } from '@/lib/utils/whatsapp';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import {
   TIMELINE_HOURS,
+  formatHour12Full,
   formatHour12Short,
   type DirectBookingRequest,
 } from '@/components/bookings/bookings-schedule-types';
@@ -63,7 +64,20 @@ interface ConfirmationPayload {
   crossVerticalLabel?: string;
 }
 
-const TABLE_HOURS = [11, 12, 13, 14, 15, 18, 19, 20, 21, 22];
+const TABLE_SLOTS: ReadonlyArray<{ hour: number; minute: number }> = [
+  { hour: 12, minute: 0 },
+  { hour: 12, minute: 30 },
+  { hour: 13, minute: 0 },
+  { hour: 13, minute: 30 },
+  { hour: 14, minute: 0 },
+  { hour: 18, minute: 30 },
+  { hour: 19, minute: 0 },
+  { hour: 19, minute: 30 },
+  { hour: 20, minute: 0 },
+  { hour: 20, minute: 30 },
+  { hour: 21, minute: 0 },
+  { hour: 21, minute: 30 },
+];
 
 const SEATING_PREFERENCE_CHIPS = [
   'Indoor',
@@ -79,9 +93,10 @@ const EVENT_TICKET_TIERS = [
   { id: 'group', label: 'Group Pass', subtitle: 'Best for friends' },
 ] as const;
 
-function buildIsoForYmdHour(ymd: string, hour: number): string {
+function buildIsoForYmdHour(ymd: string, hour: number, minute = 0): string {
   const safeH = Math.max(0, Math.min(23, Math.floor(hour)));
-  return `${ymd}T${String(safeH).padStart(2, '0')}:00:00+05:30`;
+  const safeM = Math.max(0, Math.min(59, Math.floor(minute)));
+  return `${ymd}T${String(safeH).padStart(2, '0')}:${String(safeM).padStart(2, '0')}:00+05:30`;
 }
 
 export function DirectBookingSheet({
@@ -96,7 +111,7 @@ export function DirectBookingSheet({
   const isUnifiedNativeModal = Boolean(
     item &&
       item.entitled &&
-      (item.kind === 'turf' || item.kind === 'venue' || item.kind === 'stay')
+      (item.kind === 'turf' || item.kind === 'hall' || item.kind === 'stay')
   );
   const isBusSeatModal = Boolean(
     item && item.kind === 'bus' && (request?.busSchedule || item.busSchedule)
@@ -109,7 +124,8 @@ export function DirectBookingSheet({
 
   // Shared sheet form state
   const [selectedHour, setSelectedHour] = useState<number>(request?.hour ?? 19);
-  const [partyOrSeatCount, setPartyOrSeatCount] = useState<number>(2);
+  const [selectedMinute, setSelectedMinute] = useState<number>(request?.minute ?? 0);
+  const [partyOrSeatCount, setPartyOrSeatCount] = useState<number>(request?.guests ?? 2);
   const [guestName, setGuestName] = useState<string>('');
   const [guestPhone, setGuestPhone] = useState<string>('');
   const [pickupLoc, setPickupLoc] = useState<string>('');
@@ -137,15 +153,19 @@ export function DirectBookingSheet({
     setPickupLoc(request.item.locality || '');
     setDropoffLoc('');
     if (request.item.kind === 'table') {
-      setSelectedHour(
-        request.hour && TABLE_HOURS.includes(request.hour) ? request.hour : 19
-      );
-      setPartyOrSeatCount(2);
+      const h = request.hour ?? 19;
+      const m = request.minute ?? 0;
+      const hasSlot = TABLE_SLOTS.some((s) => s.hour === h && s.minute === m);
+      setSelectedHour(hasSlot ? h : 19);
+      setSelectedMinute(hasSlot ? m : 0);
+      setPartyOrSeatCount(Math.max(1, Math.min(16, request.guests ?? 2)));
     } else if (request.item.kind === 'vehicle') {
       setSelectedHour(request.hour ?? 8);
+      setSelectedMinute(0);
       setPartyOrSeatCount(1);
     } else if (request.item.kind === 'event') {
-      setSelectedHour(request.hour ?? request.item.eventHour ?? 17);
+      setSelectedHour(request.hour ?? request.item.eventHour ?? 18);
+      setSelectedMinute(0);
       setPartyOrSeatCount(1);
     }
   }, [request, fullName, authPhone]);
@@ -231,7 +251,11 @@ export function DirectBookingSheet({
     setIsSubmitting(true);
     setFormError(null);
     try {
-      const reservedFor = buildIsoForYmdHour(request.dateYmd, selectedHour);
+      const reservedFor = buildIsoForYmdHour(
+        request.dateYmd,
+        selectedHour,
+        selectedMinute
+      );
       const combinedRequest = [
         seatingPref ? `Seating: ${seatingPref}` : '',
         notes.trim(),
@@ -261,7 +285,7 @@ export function DirectBookingSheet({
       setConfirmation({
         code: json.reservation?.reservation_code || 'CONFIRMED',
         title: item.title,
-        whenLabel: `${formatShortIstDate(request.dateYmd)} · ${formatHour12Short(selectedHour)}`,
+        whenLabel: `${formatShortIstDate(request.dateYmd)} · ${formatHour12Full(selectedHour, selectedMinute)}`,
         detailLine: `Table hold for ${partyOrSeatCount} guest${partyOrSeatCount === 1 ? '' : 's'}`,
         crossVerticalHref: item.pickNDropHref || '/explore?mode=pick_n_drop',
         crossVerticalLabel: 'Book Pick N Drop Ride to Venue',
@@ -290,9 +314,18 @@ export function DirectBookingSheet({
     setFormError(null);
     try {
       const raw = item.vehicleRaw || {};
-      const bookingMode = String(raw.booking_mode || 'full_vehicle');
+      const bookingMode =
+        request.period === 'hourly'
+          ? 'hourly'
+          : request.period === 'full_day'
+          ? 'full_vehicle'
+          : String(raw.booking_mode || 'full_vehicle');
       const unitFare =
-        item.numericPrice < 999999 && item.numericPrice > 0
+        request.period === 'hourly' && item.charterHourlyRate
+          ? item.charterHourlyRate
+          : request.period === 'full_day' && item.charterDailyRate
+          ? item.charterDailyRate
+          : item.numericPrice < 999999 && item.numericPrice > 0
           ? item.numericPrice
           : 500;
       const totalFare =
@@ -394,8 +427,8 @@ export function DirectBookingSheet({
   };
 
   const isCallEnquiryFallback =
-    (!item.entitled && (item.kind === 'turf' || item.kind === 'venue')) ||
-    item.kind === 'visit';
+    !item.entitled &&
+    (item.kind === 'turf' || item.kind === 'hall' || item.kind === 'stay');
 
   return createPortal(
     <>
@@ -514,9 +547,7 @@ export function DirectBookingSheet({
                       Direct Partner Enquiry
                     </p>
                     <p>
-                      {item.kind === 'visit'
-                        ? 'Coordinate your guided property visit directly with the verified listing owner or agent.'
-                        : 'Online instant slot checkout is not enabled for this venue yet. Call or message the partner directly to confirm your slot.'}
+                      Online instant slot checkout is not enabled for this venue yet. Call or message the partner directly to confirm your slot.
                     </p>
                   </div>
 
@@ -596,26 +627,30 @@ export function DirectBookingSheet({
                     </div>
                   </div>
 
-                  {/* Time Slot Pills */}
+                  {/* Time Slot Pills (30-min intervals) */}
                   <div className="space-y-1.5">
                     <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
                       Select Dining Time
                     </label>
-                    <div className="grid grid-cols-5 gap-1.5">
-                      {TABLE_HOURS.map((h) => {
-                        const active = selectedHour === h;
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {TABLE_SLOTS.map((slot) => {
+                        const active =
+                          selectedHour === slot.hour && selectedMinute === slot.minute;
                         return (
                           <button
-                            key={h}
+                            key={`${slot.hour}:${slot.minute}`}
                             type="button"
-                            onClick={() => setSelectedHour(h)}
+                            onClick={() => {
+                              setSelectedHour(slot.hour);
+                              setSelectedMinute(slot.minute);
+                            }}
                             className={`min-h-[44px] rounded-xl border text-xs font-extrabold transition-colors cursor-pointer ${
                               active
                                 ? 'border-[var(--ps-accent)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
                                 : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
                             }`}
                           >
-                            {formatHour12Short(h)}
+                            {formatHour12Full(slot.hour, slot.minute)}
                           </button>
                         );
                       })}
@@ -696,7 +731,7 @@ export function DirectBookingSheet({
                     )}
                     {isSubmitting
                       ? 'Confirming Table...'
-                      : `Confirm Table for ${partyOrSeatCount} · ${formatHour12Short(selectedHour)}`}
+                      : `Confirm Table for ${partyOrSeatCount} · ${formatHour12Full(selectedHour, selectedMinute)}`}
                   </button>
                 </div>
               ) : item.kind === 'vehicle' ? (

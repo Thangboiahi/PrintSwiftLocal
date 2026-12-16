@@ -351,7 +351,7 @@ export function BookingsHourlyTimeline({
                           </span>
                         </button>
                       ) : !item.entitled &&
-                        (item.kind === 'turf' || item.kind === 'venue') ? (
+                        (item.kind === 'turf' || item.kind === 'hall') ? (
                         <button
                           type="button"
                           onClick={() =>
@@ -495,7 +495,7 @@ export function BookingsHourlyTimeline({
                   </span>
                 </button>
               ) : !item.entitled &&
-                (item.kind === 'turf' || item.kind === 'venue') ? (
+                (item.kind === 'turf' || item.kind === 'hall') ? (
                 <button
                   type="button"
                   onClick={() => onSelectSlot({ item, dateYmd: selectedDate })}

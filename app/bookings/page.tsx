@@ -50,26 +50,25 @@ export default async function BookingsPage({ searchParams }: BookingsPageProps) 
   const params = await searchParams;
   const rawTab = readSingleParam(params?.tab)?.trim().toLowerCase();
   const initialTab: BookingsHubTab =
-    rawTab === 'turfs_venues' ||
-    rawTab === 'turfs' ||
-    rawTab === 'venues' ||
-    rawTab === 'sports' ||
-    rawTab === 'turf'
-      ? 'turfs_venues'
-      : rawTab === 'bus_vehicles' ||
-          rawTab === 'buses' ||
-          rawTab === 'bus' ||
-          rawTab === 'intercity'
-        ? 'bus_vehicles'
-        : rawTab === 'vehicles'
-          ? 'vehicles'
-          : rawTab === 'my_tickets' ||
-              rawTab === 'passes' ||
-              rawTab === 'tickets'
-            ? 'my_tickets'
-            : rawTab === 'stays' || rawTab === 'events' || rawTab === 'tables'
-              ? rawTab
-              : 'all';
+    rawTab === 'turfs' || rawTab === 'turf' || rawTab === 'sports' || rawTab === 'turfs_venues'
+      ? 'turfs'
+      : rawTab === 'halls' || rawTab === 'hall' || rawTab === 'venues' || rawTab === 'venue'
+        ? 'halls'
+        : rawTab === 'travel' ||
+            rawTab === 'bus_vehicles' ||
+            rawTab === 'buses' ||
+            rawTab === 'bus' ||
+            rawTab === 'intercity'
+          ? 'travel'
+          : rawTab === 'vehicles'
+            ? 'vehicles'
+            : rawTab === 'my_tickets' ||
+                rawTab === 'passes' ||
+                rawTab === 'tickets'
+              ? 'my_tickets'
+              : rawTab === 'stays' || rawTab === 'events' || rawTab === 'tables'
+                ? rawTab
+                : 'all';
 
   const rawView = readSingleParam(params?.view)?.trim().toLowerCase();
   const initialView: BookingsViewMode =
@@ -78,7 +77,7 @@ export default async function BookingsPage({ searchParams }: BookingsPageProps) 
     rawView === 'month' ||
     rawView === 'list'
       ? rawView
-      : 'hourly';
+      : 'list';
 
   const initialQuery = readSingleParam(params?.q)?.trim() || '';
   const initialType = readSingleParam(params?.type)?.trim().toLowerCase() || 'all';

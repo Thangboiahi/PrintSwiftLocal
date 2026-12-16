@@ -1,0 +1,986 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  ArrowRight,
+  BedDouble,
+  Bookmark,
+  Building2,
+  Bus,
+  CalendarDays,
+  Car,
+  CheckCircle2,
+  Clock,
+  Compass,
+  ExternalLink,
+  Flame,
+  MapPin,
+  Navigation,
+  Phone,
+  Star,
+  Ticket,
+  Trophy,
+  UtensilsCrossed,
+  View,
+} from 'lucide-react';
+import { ShareButton } from '@/components/ui/ShareButton';
+import {
+  addDaysToYmd,
+  diffYmdDays,
+  formatShortIstDate,
+} from '@/lib/bookings/client-helpers';
+import { formatClockTime12h } from '@/lib/bookings/bus-types';
+import {
+  computeHallPeriodSlots,
+  computeItemHourlyCells,
+  computeStayNightlyAvailability,
+  computeTableHalfHourSlots,
+  findNextOpenOpportunity,
+  formatCompactInr,
+  formatHourCompact,
+  formatShortRangeDates,
+  type BookingCapabilityUnit,
+  type DirectBookingRequest,
+  type HallDurationFilter,
+  type ResourceOccupancySlice,
+  type TableMealBand,
+  type TimeWindowFilter,
+  type UnifiedScheduleItem,
+} from '@/components/bookings/bookings-schedule-types';
+
+export interface BookingListingCardProps {
+  item: UnifiedScheduleItem;
+  selectedDate: string;
+  stayCheckOut: string;
+  guestsCount: number;
+  timeWindow: TimeWindowFilter;
+  hallDuration: HallDurationFilter;
+  tableMealBand: TableMealBand;
+  tableCustomHour: number | null;
+  occupancyByResource: Map<string, ResourceOccupancySlice[]>;
+  nowIst: { ymd: string; hour: number; minute: number };
+  isSaved: boolean;
+  onToggleSave: (item: UnifiedScheduleItem) => void;
+  onDirectBook: (req: DirectBookingRequest) => void;
+  onJumpToDate: (ymd: string) => void;
+  onOpenVenueCalendar: (item: UnifiedScheduleItem, resourceId?: string | null) => void;
+}
+
+const UNIT_PILL_LABELS: Record<BookingCapabilityUnit, string> = {
+  hourly: 'Hourly',
+  half_day: 'Half-Day',
+  full_day: 'Full Day',
+  nightly: 'Nightly',
+  monthly: 'Monthly',
+  seat: 'Seat',
+  table_slot: 'Table',
+  ticket: 'Ticket',
+};
+
+function getVerticalIcon(kind: UnifiedScheduleItem['kind']) {
+  switch (kind) {
+    case 'turf':
+      return <Trophy className="h-4 w-4" aria-hidden="true" />;
+    case 'stay':
+      return <BedDouble className="h-4 w-4" aria-hidden="true" />;
+    case 'bus':
+      return <Bus className="h-4 w-4" aria-hidden="true" />;
+    case 'vehicle':
+      return <Car className="h-4 w-4" aria-hidden="true" />;
+    case 'hall':
+      return <Building2 className="h-4 w-4" aria-hidden="true" />;
+    case 'table':
+      return <UtensilsCrossed className="h-4 w-4" aria-hidden="true" />;
+    case 'event':
+      return <Ticket className="h-4 w-4" aria-hidden="true" />;
+  }
+}
+
+export function BookingListingCard({
+  item,
+  selectedDate,
+  stayCheckOut,
+  guestsCount,
+  timeWindow,
+  hallDuration,
+  tableMealBand,
+  tableCustomHour,
+  occupancyByResource,
+  nowIst,
+  isSaved,
+  onToggleSave,
+  onDirectBook,
+  onJumpToDate,
+  onOpenVenueCalendar,
+}: BookingListingCardProps) {
+  const activeResources = useMemo(
+    () => item.resources.filter((r) => r.is_active !== false),
+    [item.resources]
+  );
+
+  const [selectedResourceId, setSelectedResourceId] = useState<string | null>(
+    activeResources.length >= 2 ? activeResources[0].id : null
+  );
+
+  // Determine switchable period units for hybrid listings
+  const switchableUnits = useMemo(() => {
+    const uniq = Array.from(new Set(item.bookingUnits));
+    return uniq.length >= 2 ? uniq : [];
+  }, [item.bookingUnits]);
+
+  const [selectedUnit, setSelectedUnit] = useState<BookingCapabilityUnit>(
+    item.bookingUnits[0] || 'hourly'
+  );
+
+  const activeResource = useMemo(() => {
+    if (!selectedResourceId) return activeResources[0] || null;
+    return activeResources.find((r) => r.id === selectedResourceId) || activeResources[0] || null;
+  }, [activeResources, selectedResourceId]);
+
+  // If the user switched to a specific resource, infer its unit when applicable
+  const effectiveUnit: BookingCapabilityUnit = useMemo(() => {
+    if (switchableUnits.length >= 2) {
+      return selectedUnit;
+    }
+    if (activeResource) {
+      const u = activeResource.booking_unit;
+      if (u === 'nightly') return 'nightly';
+      if (u === 'half_day') return 'half_day';
+      if (u === 'full_day') return 'full_day';
+      if (u === 'hourly' || u === 'slot') return 'hourly';
+    }
+    return item.bookingUnits[0] || 'hourly';
+  }, [switchableUnits.length, selectedUnit, activeResource, item.bookingUnits]);
+
+  const showVenueCalendarIcon =
+    item.kind === 'turf' ||
+    item.kind === 'hall' ||
+    item.kind === 'stay' ||
+    (item.kind === 'vehicle' && item.travelMode === 'charter');
+
+  const safeCheckOut =
+    stayCheckOut > selectedDate ? stayCheckOut : addDaysToYmd(selectedDate, 1);
+  const nights = diffYmdDays(selectedDate, safeCheckOut);
+
+  // Live computations per widget kind
+  const hourlyCells = useMemo(() => {
+    if (
+      item.kind !== 'turf' &&
+      !(item.kind === 'hall' && effectiveUnit === 'hourly')
+    ) {
+      return [];
+    }
+    return computeItemHourlyCells(
+      item,
+      selectedDate,
+      occupancyByResource,
+      nowIst,
+      activeResources.length >= 2 ? selectedResourceId : null
+    );
+  }, [
+    item,
+    effectiveUnit,
+    selectedDate,
+    occupancyByResource,
+    nowIst,
+    activeResources.length,
+    selectedResourceId,
+  ]);
+
+  const visibleHourlyPills = useMemo(() => {
+    if (hourlyCells.length === 0) return [];
+    return hourlyCells.filter((c) => {
+      if (c.status !== 'available' && c.status !== 'limited') return false;
+      if (timeWindow.band !== 'all') {
+        if (c.hour < timeWindow.startHour || c.hour > timeWindow.endHour) return false;
+      }
+      return true;
+    });
+  }, [hourlyCells, timeWindow]);
+
+  const nextOpenOpportunity = useMemo(() => {
+    if (item.kind === 'turf' && item.entitled && visibleHourlyPills.length === 0) {
+      return findNextOpenOpportunity(
+        item,
+        selectedDate,
+        occupancyByResource,
+        nowIst,
+        activeResources.length >= 2 ? selectedResourceId : null
+      );
+    }
+    if (item.kind === 'bus') {
+      const dayTrips = (item.busSchedules || (item.busSchedule ? [item.busSchedule] : [])).filter(
+        (s) => s.travel_date === selectedDate && Number(s.available_seats_count ?? s.total_seats ?? 0) > 0
+      );
+      if (dayTrips.length === 0) {
+        return findNextOpenOpportunity(item, selectedDate, occupancyByResource, nowIst);
+      }
+    }
+    return null;
+  }, [
+    item,
+    visibleHourlyPills.length,
+    selectedDate,
+    occupancyByResource,
+    nowIst,
+    activeResources.length,
+    selectedResourceId,
+  ]);
+
+  const stayAvail = useMemo(() => {
+    if (item.kind !== 'stay') return null;
+    return computeStayNightlyAvailability(
+      item,
+      selectedDate,
+      safeCheckOut,
+      occupancyByResource,
+      activeResources.length >= 2 ? selectedResourceId : null
+    );
+  }, [
+    item,
+    selectedDate,
+    safeCheckOut,
+    occupancyByResource,
+    activeResources.length,
+    selectedResourceId,
+  ]);
+
+  const hallPeriods = useMemo(() => {
+    if (item.kind !== 'hall') return [];
+    const all = computeHallPeriodSlots(
+      item,
+      selectedDate,
+      occupancyByResource,
+      nowIst,
+      activeResources.length >= 2 ? selectedResourceId : null
+    );
+    if (hallDuration === 'half_day') {
+      return all.filter((p) => p.id !== 'full_day');
+    }
+    if (hallDuration === 'full_day') {
+      return all.filter((p) => p.id === 'full_day');
+    }
+    return all;
+  }, [
+    item,
+    selectedDate,
+    occupancyByResource,
+    nowIst,
+    activeResources.length,
+    selectedResourceId,
+    hallDuration,
+  ]);
+
+  const tableSlots = useMemo(() => {
+    if (item.kind !== 'table') return [];
+    return computeTableHalfHourSlots(
+      selectedDate,
+      nowIst,
+      tableMealBand,
+      tableCustomHour
+    ).filter((s) => s.status === 'available');
+  }, [item.kind, selectedDate, nowIst, tableMealBand, tableCustomHour]);
+
+  const dayBusDepartures = useMemo(() => {
+    if (item.kind !== 'bus') return [];
+    const list = item.busSchedules || (item.busSchedule ? [item.busSchedule] : []);
+    return list
+      .filter((s) => s.travel_date === selectedDate)
+      .sort((a, b) => (a.departure_time || '').localeCompare(b.departure_time || ''));
+  }, [item.kind, item.busSchedules, item.busSchedule, selectedDate]);
+
+  const vehicleFixedRoutes = useMemo(() => {
+    if (item.kind !== 'vehicle' || item.travelMode !== 'scheduled') return [];
+    const raw = item.vehicleRaw || {};
+    if (!Array.isArray(raw.fixed_routes)) return [];
+    return raw.fixed_routes as Array<{
+      origin?: string;
+      destination?: string;
+      departure_time?: string;
+      fare_inr?: number;
+    }>;
+  }, [item.kind, item.travelMode, item.vehicleRaw]);
+
+  const isClosedToday = useMemo(() => {
+    if (hourlyCells.length === 0) return false;
+    return hourlyCells.every((c) => c.status === 'closed' || c.status === 'past');
+  }, [hourlyCells]);
+
+  const renderAvailabilityWidget = () => {
+    // 0. Unentitled fallback for resource-based verticals (Turf, Stay, Hall)
+    const requiresResourceEntitlement =
+      item.kind === 'turf' || item.kind === 'stay' || item.kind === 'hall';
+    if (requiresResourceEntitlement && !item.entitled) {
+      return (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/70 px-3 py-2">
+          <div className="min-w-0">
+            <span className="block truncate text-xs font-bold text-[var(--ps-text)]">
+              Direct enquiry &amp; offline booking
+            </span>
+            {item.priceLabel && (
+              <span className="block truncate text-[11px] font-medium text-[var(--ps-text-muted)]">
+                {item.priceLabel}
+              </span>
+            )}
+          </div>
+          {item.phone ? (
+            <a
+              href={`tel:${item.phone}`}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] transition hover:opacity-90"
+            >
+              <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+              Call / Enquire
+            </a>
+          ) : (
+            <Link
+              href={item.primaryHref}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] transition hover:opacity-90"
+            >
+              Enquire
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          )}
+        </div>
+      );
+    }
+
+    // 1. TURFS (Hourly horizontal slot pills or smart Next Open jump)
+    if (item.kind === 'turf' || (item.kind === 'hall' && effectiveUnit === 'hourly')) {
+      if (visibleHourlyPills.length === 0) {
+        const dayWord = selectedDate === nowIst.ymd ? 'today' : formatShortIstDate(selectedDate);
+        const prefix = isClosedToday
+          ? `Closed ${dayWord}`
+          : timeWindow.band !== 'all'
+          ? `No slots in window`
+          : `Fully booked ${dayWord}`;
+        if (nextOpenOpportunity) {
+          return (
+            <button
+              type="button"
+              onClick={() => onJumpToDate(nextOpenOpportunity.dateYmd)}
+              className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 text-left text-xs font-bold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+            >
+              <span className="truncate">
+                {prefix} ·{' '}
+                <span className="text-[var(--ps-accent)]">
+                  Next open {nextOpenOpportunity.shortLabel}
+                </span>
+              </span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+            </button>
+          );
+        }
+        return (
+          <button
+            type="button"
+            onClick={() => onOpenVenueCalendar(item, activeResource?.id ?? null)}
+            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 text-left text-xs font-bold text-[var(--ps-text-muted)] transition hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)]"
+          >
+            <span className="truncate">{prefix} · Check calendar</span>
+            <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+          </button>
+        );
+      }
+
+      return (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {visibleHourlyPills.map((cell) => (
+            <button
+              key={cell.hour}
+              type="button"
+              onClick={() =>
+                onDirectBook({
+                  item,
+                  dateYmd: selectedDate,
+                  hour: cell.hour,
+                  period: 'hourly',
+                  resourceId: cell.resourceId ?? activeResource?.id ?? null,
+                })
+              }
+              className={`group inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition active:scale-[0.98] ${
+                cell.status === 'limited'
+                  ? 'border-amber-500/45 bg-amber-500/10 text-[var(--ps-text)] hover:border-amber-500 hover:bg-amber-500/20'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]'
+              }`}
+            >
+              <span>{formatHourCompact(cell.hour)}</span>
+              {cell.rateInr ? (
+                <span className="font-bold opacity-80">
+                  {formatCompactInr(cell.rateInr)}
+                </span>
+              ) : (
+                <span className="font-semibold opacity-75">Open</span>
+              )}
+              {cell.isPeak && (
+                <Flame
+                  className="h-3 w-3 shrink-0 text-amber-500 group-hover:text-current"
+                  aria-label="Peak hour"
+                />
+              )}
+            </button>
+          ))}
+        </div>
+      );
+    }
+
+    // 2. STAYS (Nightly / Monthly inventory bar + Select Room CTA)
+    if (item.kind === 'stay') {
+      const isMonthlyMode = effectiveUnit === 'monthly';
+      const displayRate = isMonthlyMode
+        ? item.monthlyRateInr ??
+          (stayAvail?.ratePerNight ? Math.round(stayAvail.ratePerNight * 24) : null)
+        : stayAvail?.ratePerNight ?? item.nightlyRateInr ?? null;
+
+      if (!isMonthlyMode && stayAvail && (!stayAvail.isAvailable || stayAvail.isClosed)) {
+        return (
+          <button
+            type="button"
+            onClick={() => onOpenVenueCalendar(item, activeResource?.id ?? null)}
+            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 text-left text-xs font-bold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+          >
+            <span className="truncate">
+              {stayAvail.isClosed ? 'Closed' : 'Sold out'} for{' '}
+              {formatShortRangeDates(selectedDate, safeCheckOut)} · Check open dates
+            </span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+          </button>
+        );
+      }
+
+      const roomsLeft = stayAvail?.remainingRooms ?? 1;
+      return (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/75 px-3 py-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <span className="text-sm font-black text-[var(--ps-text)]">
+                {displayRate
+                  ? `₹${Math.round(displayRate).toLocaleString('en-IN')}`
+                  : item.priceLabel}
+              </span>
+              {displayRate && (
+                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  {isMonthlyMode ? '/mo' : '/nt'}
+                </span>
+              )}
+              {!isMonthlyMode && nights > 1 && displayRate && (
+                <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
+                  · ₹{Math.round(displayRate * nights).toLocaleString('en-IN')} total
+                </span>
+              )}
+            </div>
+            <div className="truncate text-[11px] font-semibold text-[var(--ps-text-muted)]">
+              {isMonthlyMode
+                ? `${roomsLeft} unit${roomsLeft === 1 ? '' : 's'} available · Monthly stay`
+                : `${roomsLeft} room${roomsLeft === 1 ? '' : 's'} left · ${formatShortRangeDates(selectedDate, safeCheckOut)}`}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onDirectBook({
+                item,
+                dateYmd: selectedDate,
+                checkOutYmd: isMonthlyMode ? addDaysToYmd(selectedDate, 30) : safeCheckOut,
+                guests: guestsCount,
+                period: isMonthlyMode ? 'monthly' : 'nightly',
+                resourceId: activeResource?.id ?? null,
+              })
+            }
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] shadow-sm transition hover:opacity-90 active:scale-[0.98]"
+          >
+            Select Room
+          </button>
+        </div>
+      );
+    }
+
+    // 3. TRAVEL — SCHEDULED BUSES
+    if (item.kind === 'bus') {
+      const activeDeps = dayBusDepartures.filter(
+        (s) => Number(s.available_seats_count ?? s.total_seats ?? 0) > 0
+      );
+
+      if (activeDeps.length === 0) {
+        return nextOpenOpportunity ? (
+          <button
+            type="button"
+            onClick={() => onJumpToDate(nextOpenOpportunity.dateYmd)}
+            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 text-left text-xs font-bold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+          >
+            <span className="truncate">
+              No departures on {formatShortIstDate(selectedDate)} ·{' '}
+              <span className="text-[var(--ps-accent)]">
+                Next trip {nextOpenOpportunity.shortLabel}
+              </span>
+            </span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+          </button>
+        ) : (
+          <div className="flex min-h-[40px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/70 px-3 py-2 text-xs font-semibold text-[var(--ps-text-muted)]">
+            <span>No seats open on {formatShortIstDate(selectedDate)}</span>
+            <button
+              type="button"
+              onClick={() => onJumpToDate(addDaysToYmd(selectedDate, 1))}
+              className="font-extrabold text-[var(--ps-text)] underline underline-offset-2"
+            >
+              Try tomorrow
+            </button>
+          </div>
+        );
+      }
+
+      return (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {activeDeps.map((dep) => {
+            const seatsLeft = Number(dep.available_seats_count ?? dep.total_seats ?? 0);
+            const depLabel = formatClockTime12h(dep.departure_time);
+            return (
+              <button
+                key={dep.id}
+                type="button"
+                onClick={() =>
+                  onDirectBook({
+                    item,
+                    dateYmd: dep.travel_date,
+                    period: 'seat',
+                    busSchedule: dep,
+                  })
+                }
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-1.5 text-xs font-extrabold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] active:scale-[0.98]"
+              >
+                <span>{depLabel}</span>
+                <span className="opacity-50">·</span>
+                <span className="font-bold opacity-85">{seatsLeft} seats</span>
+                {dep.fare_inr > 0 && (
+                  <>
+                    <span className="opacity-50">·</span>
+                    <span>₹{Math.round(dep.fare_inr).toLocaleString('en-IN')}</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    // 4. TRAVEL — SCHEDULED FIXED-ROUTE VEHICLES OR CHARTERS
+    if (item.kind === 'vehicle') {
+      if (item.travelMode === 'scheduled' && vehicleFixedRoutes.length > 0) {
+        return (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {vehicleFixedRoutes.slice(0, 6).map((fr, idx) => {
+              const depStr = fr.departure_time
+                ? formatClockTime12h(fr.departure_time)
+                : 'Daily';
+              const fare = Number(fr.fare_inr || item.numericPrice || 0);
+              return (
+                <button
+                  key={`${depStr}-${idx}`}
+                  type="button"
+                  onClick={() =>
+                    onDirectBook({
+                      item,
+                      dateYmd: selectedDate,
+                      period: 'seat',
+                    })
+                  }
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-1.5 text-xs font-extrabold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]"
+                >
+                  <span>{depStr}</span>
+                  {fare > 0 && fare < 999999 && (
+                    <>
+                      <span className="opacity-50">·</span>
+                      <span>₹{Math.round(fare).toLocaleString('en-IN')}</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        );
+      }
+
+      const isHourlyCharter = effectiveUnit === 'hourly';
+      const charterRate = isHourlyCharter
+        ? item.charterHourlyRate ?? (item.numericPrice < 999999 ? item.numericPrice : null)
+        : item.charterDailyRate ?? (item.numericPrice < 999999 ? item.numericPrice : null);
+      const unitSuffix = isHourlyCharter ? '/hr' : '/day';
+
+      return (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/75 px-3 py-2">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1">
+              <span className="text-sm font-black text-[var(--ps-text)]">
+                {charterRate
+                  ? `₹${Math.round(charterRate).toLocaleString('en-IN')}`
+                  : item.priceLabel}
+              </span>
+              {charterRate && (
+                <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  {unitSuffix}
+                </span>
+              )}
+            </div>
+            <div className="truncate text-[11px] font-semibold text-[var(--ps-text-muted)]">
+              Private charter · {formatShortIstDate(selectedDate)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onDirectBook({
+                item,
+                dateYmd: selectedDate,
+                period: isHourlyCharter ? 'hourly' : 'full_day',
+              })
+            }
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] shadow-sm transition hover:opacity-90 active:scale-[0.98]"
+          >
+            Book Charter
+          </button>
+        </div>
+      );
+    }
+
+    // 5. HALLS (3 crisp period pills: Morning / Evening / Full Day + Check Month)
+    if (item.kind === 'hall') {
+      return (
+        <div className="flex items-center gap-1.5">
+          <div className="grid flex-1 grid-cols-3 gap-1.5">
+            {hallPeriods.map((slot) => {
+              const isOpen = slot.status === 'available';
+              return (
+                <button
+                  key={slot.id}
+                  type="button"
+                  disabled={!isOpen}
+                  onClick={() =>
+                    onDirectBook({
+                      item,
+                      dateYmd: selectedDate,
+                      hour: slot.startHour,
+                      period: slot.id,
+                      resourceId: slot.resourceId ?? activeResource?.id ?? null,
+                    })
+                  }
+                  className={`flex min-h-[44px] flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition ${
+                    isOpen
+                      ? 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] active:scale-[0.98]'
+                      : 'cursor-not-allowed border-transparent bg-[var(--ps-surface-alt)]/45 text-[var(--ps-text-muted)]/60'
+                  }`}
+                >
+                  <span className="text-[11px] font-extrabold leading-tight">
+                    {slot.label}
+                  </span>
+                  <span className="mt-0.5 text-[10px] font-bold opacity-80">
+                    {isOpen
+                      ? slot.rateInr
+                        ? formatCompactInr(slot.rateInr)
+                        : 'Open'
+                      : slot.status === 'booked'
+                      ? 'Booked'
+                      : slot.status === 'closed'
+                      ? 'Off'
+                      : 'Past'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenVenueCalendar(item, activeResource?.id ?? null)}
+            title="Check Month Availability"
+            aria-label={`Check month calendar for ${item.title}`}
+            className="flex h-[44px] w-[44px] shrink-0 flex-col items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+          >
+            <CalendarDays className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      );
+    }
+
+    // 6. TABLES (Horizontal tappable 30-min dining pills)
+    if (item.kind === 'table') {
+      if (tableSlots.length === 0) {
+        const tomorrow = addDaysToYmd(selectedDate, 1);
+        return (
+          <button
+            type="button"
+            onClick={() => onJumpToDate(tomorrow)}
+            className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 text-left text-xs font-bold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+          >
+            <span className="truncate">
+              No dining times left ·{' '}
+              <span className="text-[var(--ps-accent)]">
+                Book {formatShortIstDate(tomorrow)} 12:00 PM
+              </span>
+            </span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+          </button>
+        );
+      }
+
+      return (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {tableSlots.map((slot) => (
+            <button
+              key={`${slot.hour}:${slot.minute}`}
+              type="button"
+              onClick={() =>
+                onDirectBook({
+                  item,
+                  dateYmd: selectedDate,
+                  hour: slot.hour,
+                  minute: slot.minute,
+                  guests: guestsCount,
+                  period: 'table_slot',
+                })
+              }
+              className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-1.5 text-xs font-extrabold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] active:scale-[0.98]"
+            >
+              <Clock className="h-3 w-3 opacity-65" aria-hidden="true" />
+              <span>{slot.label}</span>
+            </button>
+          ))}
+        </div>
+      );
+    }
+
+    // 7. EVENTS (Event date/time badge + ticket price + Get Tickets CTA — never hourly!)
+    const eventDateBadge = item.eventDateYmd
+      ? `${formatShortIstDate(item.eventDateYmd)}${
+          item.eventTimeLabel ? ` · ${item.eventTimeLabel}` : ''
+        }`
+      : item.scheduleLine || 'Upcoming Event';
+    const ticketPriceLabel =
+      item.eventEntryLabel ||
+      (item.numericPrice > 0 && item.numericPrice < 999999
+        ? `From ₹${Math.round(item.numericPrice).toLocaleString('en-IN')}`
+        : 'Open Entry');
+
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/75 px-3 py-2">
+        <div className="min-w-0">
+          <div className="inline-flex max-w-full items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
+            <CalendarDays className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
+            <span className="truncate">{eventDateBadge}</span>
+          </div>
+          <div className="mt-0.5 truncate text-[11px] font-bold text-[var(--ps-text-muted)]">
+            {ticketPriceLabel}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            onDirectBook({
+              item,
+              dateYmd: item.eventDateYmd || selectedDate,
+              hour: item.eventHour ?? 18,
+              period: 'ticket',
+            })
+          }
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] shadow-sm transition hover:opacity-90 active:scale-[0.98]"
+        >
+          <Ticket className="h-3.5 w-3.5" aria-hidden="true" />
+          Get Tickets
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <article className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 text-[var(--ps-text)] shadow-sm transition hover:border-[var(--ps-text)]/25">
+      {/* Top Row: Thumbnail + Core Identity + Quick Actions */}
+      <div className="flex items-start gap-3">
+        <Link
+          href={item.primaryHref}
+          className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]"
+        >
+          {item.thumbnailUrl ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={item.thumbnailUrl}
+                alt={item.title}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            </>
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-[var(--ps-text-muted)]">
+              {getVerticalIcon(item.kind)}
+            </div>
+          )}
+        </Link>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[var(--ps-text-muted)]">
+              {item.categoryPill}
+            </span>
+            {item.verified && (
+              <CheckCircle2
+                className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]"
+                aria-label="Verified"
+              />
+            )}
+            {item.rating > 0 && (
+              <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-[11px] font-bold text-[var(--ps-text)]">
+                <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                {item.rating.toFixed(1)}
+              </span>
+            )}
+          </div>
+
+          <Link
+            href={item.primaryHref}
+            className="mt-1 block truncate text-sm font-black tracking-tight text-[var(--ps-text)] hover:underline"
+          >
+            {item.title}
+          </Link>
+
+          <div className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[var(--ps-text-muted)]">
+            <MapPin className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+            <span className="truncate">{item.routeLine || item.locality}</span>
+          </div>
+        </div>
+
+        {/* Right Quick Controls: Per-venue Calendar (when applicable) + Bookmark */}
+        <div className="flex shrink-0 items-center gap-1">
+          {showVenueCalendarIcon && item.kind !== 'hall' && (
+            <button
+              type="button"
+              onClick={() => onOpenVenueCalendar(item, activeResource?.id ?? null)}
+              aria-label={`View month availability for ${item.title}`}
+              title="Inspect Month Availability"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+            >
+              <CalendarDays className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onToggleSave(item)}
+            aria-label={isSaved ? 'Remove from saved' : 'Save listing'}
+            className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
+              isSaved
+                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+            }`}
+          >
+            <Bookmark
+              className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Hybrid Multi-Resource / Multi-Period Switcher */}
+      {(activeResources.length >= 2 || switchableUnits.length >= 2) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {activeResources.length >= 2 && (
+            <div className="flex max-w-full items-center gap-1 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {activeResources.map((res) => {
+                const isActive = (selectedResourceId ?? activeResources[0]?.id) === res.id;
+                return (
+                  <button
+                    key={res.id}
+                    type="button"
+                    onClick={() => setSelectedResourceId(res.id)}
+                    className={`min-h-[32px] shrink-0 rounded-lg border px-2.5 text-[11px] font-bold transition ${
+                      isActive
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {res.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {switchableUnits.length >= 2 && (
+            <div className="inline-flex items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5">
+              {switchableUnits.map((unit) => {
+                const isActive = effectiveUnit === unit;
+                return (
+                  <button
+                    key={unit}
+                    type="button"
+                    onClick={() => setSelectedUnit(unit)}
+                    className={`min-h-[28px] rounded-md px-2 text-[11px] font-extrabold transition ${
+                      isActive
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {UNIT_PILL_LABELS[unit]}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Native Per-Vertical Interactive Availability Widget */}
+      <div>{renderAvailabilityWidget()}</div>
+
+      {/* Compact Action Footer: Map, 360° (if present), Ride, Share, Details */}
+      <div className="flex items-center justify-between gap-1.5 border-t border-[var(--ps-border)]/75 pt-2.5">
+        <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {item.mapFocusHref && (
+            <Link
+              href={item.mapFocusHref}
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] transition hover:border-[var(--ps-text)]/35"
+            >
+              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+              Map
+            </Link>
+          )}
+          {item.hasVirtualTour && item.virtualTourHref && (
+            <Link
+              href={item.virtualTourHref}
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] transition hover:border-[var(--ps-text)]/35"
+            >
+              <View className="h-3.5 w-3.5" aria-hidden="true" />
+              360°
+            </Link>
+          )}
+          {item.pickNDropHref && (
+            <Link
+              href={item.pickNDropHref}
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] transition hover:border-[var(--ps-text)]/35"
+            >
+              <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
+              Ride
+            </Link>
+          )}
+          <ShareButton
+            title={item.title}
+            url={item.shareUrl}
+            locality={item.locality}
+            priceLabel={item.priceLabel}
+            compact
+            className="min-h-[36px]"
+          />
+        </div>
+
+        <Link
+          href={item.primaryHref}
+          className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-extrabold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)]"
+        >
+          Details
+          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+        </Link>
+      </div>
+    </article>
+  );
+}

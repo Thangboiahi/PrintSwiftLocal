@@ -8,12 +8,33 @@ import type { BusScheduleRecord } from '@/lib/bookings/bus-types';
 
 export type BookingsHubVertical =
   | 'all'
-  | 'turfs_venues'
+  | 'turfs'
   | 'stays'
-  | 'bus_vehicles'
+  | 'travel'
+  | 'halls'
   | 'tables'
   | 'events';
 
+export type BookingCapabilityUnit =
+  | 'hourly'
+  | 'half_day'
+  | 'full_day'
+  | 'nightly'
+  | 'monthly'
+  | 'seat'
+  | 'table_slot'
+  | 'ticket';
+
+export type ScheduleItemKind =
+  | 'turf'
+  | 'stay'
+  | 'bus'
+  | 'vehicle'
+  | 'hall'
+  | 'table'
+  | 'event';
+
+/** Preserved for backward compatibility with auxiliary calendar/timeline modules */
 export type BookingsViewMode = 'hourly' | 'week' | 'month' | 'list';
 
 export type ClockTimeBand =
@@ -36,6 +57,11 @@ export type VehicleSubTypeFilter =
   | 'cab_sedan'
   | 'mini_van'
   | 'two_wheeler';
+
+export type TravelModeFilter = 'all' | 'scheduled' | 'charter';
+export type HallDurationFilter = 'any' | 'half_day' | 'full_day';
+export type EventsHorizonFilter = 'upcoming' | 'this_week' | 'this_month';
+export type TableMealBand = 'any' | 'lunch' | 'dinner' | 'custom';
 
 export interface ListingResourceSummary {
   id: string;
@@ -66,8 +92,9 @@ export interface ResourceOccupancySlice {
 export interface UnifiedScheduleItem {
   id: string;
   entityId: string;
-  kind: 'turf' | 'venue' | 'stay' | 'bus' | 'vehicle' | 'table' | 'event' | 'visit';
+  kind: ScheduleItemKind;
   verticalGroup: Exclude<BookingsHubVertical, 'all'>;
+  bookingUnits: BookingCapabilityUnit[];
   title: string;
   isSample: boolean;
   categoryPill: string;
@@ -89,6 +116,11 @@ export interface UnifiedScheduleItem {
   busSchedules?: BusScheduleRecord[];
   vehicleRaw?: Record<string, unknown> | null;
   vehicleSubType?: VehicleSubTypeFilter;
+  travelMode?: 'scheduled' | 'charter';
+  charterHourlyRate?: number | null;
+  charterDailyRate?: number | null;
+  nightlyRateInr?: number | null;
+  monthlyRateInr?: number | null;
   hasVirtualTour?: boolean;
   virtualTourHref?: string | null;
   primaryCtaLabel: string;
@@ -98,6 +130,8 @@ export interface UnifiedScheduleItem {
   shareUrl: string;
   eventDateYmd?: string | null;
   eventHour?: number | null;
+  eventTimeLabel?: string | null;
+  eventEntryLabel?: string | null;
   dateTimestamp?: number | null;
   sortRank: number;
 }
@@ -120,6 +154,30 @@ export interface HourlySlotCell {
   isPeak: boolean;
   busSchedule?: BusScheduleRecord | null;
   resourceId?: string | null;
+}
+
+export interface HallPeriodSlot {
+  id: 'morning_half' | 'evening_half' | 'full_day';
+  label: string;
+  timeRange: string;
+  status: 'available' | 'booked' | 'closed' | 'past';
+  rateInr: number | null;
+  resourceId: string | null;
+  startHour: number;
+}
+
+export interface TableTimeSlot {
+  hour: number;
+  minute: number;
+  label: string;
+  isPrime: boolean;
+  status: 'available' | 'past';
+}
+
+export interface NextOpenOpportunity {
+  dateYmd: string;
+  hour: number | null;
+  shortLabel: string;
 }
 
 export interface DayAvailabilitySummary {
@@ -155,8 +213,20 @@ export interface DirectBookingRequest {
   dateYmd: string;
   checkOutYmd?: string | null;
   hour?: number | null;
+  minute?: number | null;
+  guests?: number | null;
+  period?: BookingCapabilityUnit | 'morning_half' | 'evening_half' | null;
   resourceId?: string | null;
   busSchedule?: BusScheduleRecord | null;
+}
+
+export interface RollingDateChip {
+  ymd: string;
+  weekdayShort: string;
+  dayNum: string;
+  topLabel: string;
+  isToday: boolean;
+  isTomorrow: boolean;
 }
 
 export const TIMELINE_HOURS: readonly number[] = [
@@ -170,11 +240,11 @@ export const CLOCK_BAND_PRESETS: ReadonlyArray<{
   startHour: number;
   endHour: number;
 }> = [
-  { band: 'all', label: 'Any Time (6 AM–11 PM)', shortLabel: 'Any Time', startHour: 6, endHour: 23 },
+  { band: 'all', label: 'Any Time (6 AM–11 PM)', shortLabel: 'Any', startHour: 6, endHour: 23 },
   { band: 'morning', label: 'Morning (6 AM–12 PM)', shortLabel: 'Morning', startHour: 6, endHour: 11 },
   { band: 'afternoon', label: 'Afternoon (12–5 PM)', shortLabel: 'Afternoon', startHour: 12, endHour: 16 },
   { band: 'evening', label: 'Evening (5–9 PM)', shortLabel: 'Evening', startHour: 17, endHour: 20 },
-  { band: 'night', label: 'Late (9–11 PM)', shortLabel: 'Late', startHour: 21, endHour: 23 },
+  { band: 'night', label: 'Night (9–11 PM)', shortLabel: 'Night', startHour: 21, endHour: 23 },
 ];
 
 export function getCurrentIstNow(): {
@@ -205,6 +275,14 @@ export function formatHour12Short(hour: number): string {
   return `${h - 12} PM`;
 }
 
+export function formatHour12Full(hour: number, minute = 0): string {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  const m = String(Math.max(0, Math.min(59, Math.floor(minute)))).padStart(2, '0');
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${m} ${period}`;
+}
+
 export function formatHourCompact(hour: number): string {
   const h = ((Math.floor(hour) % 24) + 24) % 24;
   if (h === 0) return '12a';
@@ -213,14 +291,41 @@ export function formatHourCompact(hour: number): string {
   return `${h - 12}p`;
 }
 
+export function formatCompactInr(amount: number | null | undefined): string {
+  if (amount == null || !Number.isFinite(amount) || amount <= 0) return '';
+  const rounded = Math.round(amount);
+  if (rounded >= 1000) {
+    const k = rounded / 1000;
+    const formatted = Number.isInteger(k) ? String(k) : k.toFixed(1).replace(/\.0$/, '');
+    return `₹${formatted}k`;
+  }
+  return `₹${rounded.toLocaleString('en-IN')}`;
+}
+
+export function formatShortRangeDates(checkInYmd: string, checkOutYmd: string): string {
+  const d1 = new Date(`${checkInYmd}T06:00:00+05:30`);
+  const d2 = new Date(`${checkOutYmd}T06:00:00+05:30`);
+  if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) {
+    return `${checkInYmd} – ${checkOutYmd}`;
+  }
+  const day1 = d1.toLocaleDateString('en-IN', { day: 'numeric', timeZone: 'Asia/Kolkata' });
+  const mon1 = d1.toLocaleDateString('en-IN', { month: 'short', timeZone: 'Asia/Kolkata' });
+  const day2 = d2.toLocaleDateString('en-IN', { day: 'numeric', timeZone: 'Asia/Kolkata' });
+  const mon2 = d2.toLocaleDateString('en-IN', { month: 'short', timeZone: 'Asia/Kolkata' });
+  if (mon1 === mon2) {
+    return `${day1}–${day2} ${mon1}`;
+  }
+  return `${day1} ${mon1}–${day2} ${mon2}`;
+}
+
 export function formatTimeWindowChip(filter: TimeWindowFilter): string {
-  if (filter.band === 'all') return 'Any Time';
-  if (filter.band === 'morning') return 'Morning · 6a–12p';
-  if (filter.band === 'afternoon') return 'Afternoon · 12p–5p';
-  if (filter.band === 'evening') return 'Evening · 5p–9p';
-  if (filter.band === 'night') return 'Late · 9p–11p';
+  if (filter.band === 'all') return 'Any';
+  if (filter.band === 'morning') return 'Morning';
+  if (filter.band === 'afternoon') return 'Afternoon';
+  if (filter.band === 'evening') return 'Evening';
+  if (filter.band === 'night') return 'Night';
   if (filter.startHour === filter.endHour) {
-    return `${formatHour12Short(filter.startHour)} slot`;
+    return formatHour12Short(filter.startHour);
   }
   return `${formatHourCompact(filter.startHour)}–${formatHourCompact(filter.endHour)}`;
 }
@@ -232,7 +337,7 @@ export function getIstDayOfWeek(ymd: string): number {
 }
 
 export function getMondayOfWeekYmd(ymd: string): string {
-  const dow = getIstDayOfWeek(ymd); // 0=Sun..6=Sat
+  const dow = getIstDayOfWeek(ymd);
   const offsetToMon = dow === 0 ? -6 : 1 - dow;
   return addDaysToYmd(ymd, offsetToMon);
 }
@@ -240,6 +345,41 @@ export function getMondayOfWeekYmd(ymd: string): string {
 export function buildWeekYmds(anchorYmd: string): string[] {
   const mon = getMondayOfWeekYmd(anchorYmd);
   return Array.from({ length: 7 }, (_, i) => addDaysToYmd(mon, i));
+}
+
+export function buildRollingDateStrip(
+  todayYmd: string,
+  selectedYmd: string,
+  daysCount = 7
+): RollingDateChip[] {
+  const tomorrowYmd = addDaysToYmd(todayYmd, 1);
+  // If user jumped to a future date beyond the rolling 7 days, anchor strip around it
+  const maxDefaultYmd = addDaysToYmd(todayYmd, daysCount - 1);
+  const startYmd =
+    selectedYmd > maxDefaultYmd
+      ? addDaysToYmd(selectedYmd, -1)
+      : selectedYmd < todayYmd
+      ? todayYmd
+      : todayYmd;
+
+  return Array.from({ length: daysCount }, (_, i) => {
+    const ymd = addDaysToYmd(startYmd, i);
+    const dt = new Date(`${ymd}T06:00:00+05:30`);
+    const weekdayShort = Number.isNaN(dt.getTime())
+      ? ''
+      : dt.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'Asia/Kolkata' });
+    const dayNum = String(Number(ymd.slice(8, 10)) || '');
+    const isToday = ymd === todayYmd;
+    const isTomorrow = ymd === tomorrowYmd;
+    return {
+      ymd,
+      weekdayShort,
+      dayNum,
+      topLabel: isToday ? 'Today' : `${weekdayShort} ${dayNum}`,
+      isToday,
+      isTomorrow,
+    };
+  });
 }
 
 export function formatNavigatorDate(ymd: string): string {
@@ -274,8 +414,8 @@ export interface MonthCalendarCell {
 export function buildMonthGrid(year: number, monthIndex0: number): MonthCalendarCell[] {
   const todayYmd = getTodayIstYmd();
   const firstOfMonth = new Date(Date.UTC(year, monthIndex0, 1));
-  const firstDow = firstOfMonth.getUTCDay(); // 0=Sun..6=Sat
-  const leadingOffset = firstDow === 0 ? 6 : firstDow - 1; // Mon-first grid
+  const firstDow = firstOfMonth.getUTCDay();
+  const leadingOffset = firstDow === 0 ? 6 : firstDow - 1;
   const firstYmd = `${year}-${String(monthIndex0 + 1).padStart(2, '0')}-01`;
   const gridStartYmd = addDaysToYmd(firstYmd, -leadingOffset);
 
@@ -310,10 +450,14 @@ export function parseClockTimeHour(raw: string | null | undefined): number | nul
   return h;
 }
 
-function getSlotIstIntervalMs(ymd: string, hour: number): { startMs: number; endMs: number } {
-  const pad = String(Math.max(0, Math.min(23, Math.floor(hour)))).padStart(2, '0');
+function getSlotIstIntervalMs(
+  ymd: string,
+  startHour: number,
+  durationHours = 1
+): { startMs: number; endMs: number } {
+  const pad = String(Math.max(0, Math.min(23, Math.floor(startHour)))).padStart(2, '0');
   const startMs = Date.parse(`${ymd}T${pad}:00:00+05:30`);
-  return { startMs, endMs: startMs + 3_600_000 };
+  return { startMs, endMs: startMs + durationHours * 3_600_000 };
 }
 
 function countBookedUnitsInInterval(
@@ -333,7 +477,7 @@ function countBookedUnitsInInterval(
   return total;
 }
 
-function isResourceClosedOnDate(res: ListingResourceSummary, ymd: string): boolean {
+export function isResourceClosedOnDate(res: ListingResourceSummary, ymd: string): boolean {
   const dow = getIstDayOfWeek(ymd);
   if (Array.isArray(res.weekly_off_days) && res.weekly_off_days.includes(dow)) {
     return true;
@@ -344,18 +488,34 @@ function isResourceClosedOnDate(res: ListingResourceSummary, ymd: string): boole
   return false;
 }
 
+function filterActiveResources(
+  item: UnifiedScheduleItem,
+  resourceId?: string | null
+): ListingResourceSummary[] {
+  const active = item.resources.filter((r) => r.is_active !== false);
+  if (resourceId) {
+    const found = active.filter((r) => r.id === resourceId);
+    if (found.length > 0) return found;
+  }
+  return active;
+}
+
 export function computeStayNightlyAvailability(
   item: UnifiedScheduleItem,
   checkInYmd: string,
   checkOutYmd: string,
-  occupancyByResource: Map<string, ResourceOccupancySlice[]>
+  occupancyByResource: Map<string, ResourceOccupancySlice[]>,
+  resourceId?: string | null
 ): StayNightlyAvailability {
-  const activeResources = item.resources.filter((r) => r.is_active !== false);
+  const activeResources = filterActiveResources(item, resourceId);
   if (activeResources.length === 0) {
+    const rate =
+      item.nightlyRateInr ??
+      (item.numericPrice < 999999 ? item.numericPrice : null);
     return {
       remainingRooms: item.entitled ? 1 : 0,
       totalRooms: 1,
-      ratePerNight: item.numericPrice < 999999 ? item.numericPrice : null,
+      ratePerNight: rate,
       isAvailable: item.entitled,
       isClosed: false,
     };
@@ -402,11 +562,199 @@ export function computeStayNightlyAvailability(
   };
 }
 
+export function computeHallPeriodSlots(
+  item: UnifiedScheduleItem,
+  dateYmd: string,
+  occupancyByResource: Map<string, ResourceOccupancySlice[]>,
+  nowIst: { ymd: string; hour: number },
+  resourceId?: string | null
+): HallPeriodSlot[] {
+  const isPastDay = dateYmd < nowIst.ymd;
+  const isToday = dateYmd === nowIst.ymd;
+  const activeResources = filterActiveResources(item, resourceId);
+
+  const halfDayRes =
+    activeResources.find((r) => r.booking_unit === 'half_day') || activeResources[0] || null;
+  const fullDayRes =
+    activeResources.find((r) => r.booking_unit === 'full_day') || activeResources[0] || null;
+
+  const fallbackRate = item.numericPrice < 999999 ? item.numericPrice : null;
+
+  const periods: Array<{
+    id: 'morning_half' | 'evening_half' | 'full_day';
+    label: string;
+    timeRange: string;
+    startHour: number;
+    durationHours: number;
+    targetRes: ListingResourceSummary | null;
+    rateMultiplier: number;
+  }> = [
+    {
+      id: 'morning_half',
+      label: 'Morning',
+      timeRange: '8 AM–1 PM',
+      startHour: 8,
+      durationHours: 5,
+      targetRes: halfDayRes,
+      rateMultiplier: halfDayRes?.booking_unit === 'full_day' ? 0.6 : 1,
+    },
+    {
+      id: 'evening_half',
+      label: 'Evening',
+      timeRange: '3 PM–9 PM',
+      startHour: 15,
+      durationHours: 6,
+      targetRes: halfDayRes,
+      rateMultiplier: halfDayRes?.booking_unit === 'full_day' ? 0.65 : 1,
+    },
+    {
+      id: 'full_day',
+      label: 'Full Day',
+      timeRange: '8 AM–9 PM',
+      startHour: 8,
+      durationHours: 13,
+      targetRes: fullDayRes,
+      rateMultiplier: fullDayRes?.booking_unit === 'half_day' ? 1.75 : 1,
+    },
+  ];
+
+  return periods.map((p) => {
+    const isPastPeriod = isPastDay || (isToday && nowIst.hour >= p.startHour + 2);
+    if (isPastPeriod) {
+      return {
+        id: p.id,
+        label: p.label,
+        timeRange: p.timeRange,
+        status: 'past',
+        rateInr: null,
+        resourceId: p.targetRes?.id ?? null,
+        startHour: p.startHour,
+      };
+    }
+
+    if (activeResources.length === 0) {
+      return {
+        id: p.id,
+        label: p.label,
+        timeRange: p.timeRange,
+        status: 'available',
+        rateInr:
+          fallbackRate !== null ? Math.round(fallbackRate * p.rateMultiplier) : null,
+        resourceId: null,
+        startHour: p.startHour,
+      };
+    }
+
+    const res = p.targetRes || activeResources[0];
+    if (isResourceClosedOnDate(res, dateYmd)) {
+      return {
+        id: p.id,
+        label: p.label,
+        timeRange: p.timeRange,
+        status: 'closed',
+        rateInr: null,
+        resourceId: res.id,
+        startHour: p.startHour,
+      };
+    }
+
+    const { startMs, endMs } = getSlotIstIntervalMs(dateYmd, p.startHour, p.durationHours);
+    const units = Math.max(1, Number(res.total_units || 1));
+    const slices = occupancyByResource.get(res.id) || [];
+    const booked = countBookedUnitsInInterval(slices, startMs, endMs);
+
+    if (booked >= units) {
+      return {
+        id: p.id,
+        label: p.label,
+        timeRange: p.timeRange,
+        status: 'booked',
+        rateInr: null,
+        resourceId: res.id,
+        startHour: p.startHour,
+      };
+    }
+
+    const baseRate = res.base_rate_inr > 0 ? res.base_rate_inr : fallbackRate;
+    return {
+      id: p.id,
+      label: p.label,
+      timeRange: p.timeRange,
+      status: 'available',
+      rateInr: baseRate ? Math.round(baseRate * p.rateMultiplier) : null,
+      resourceId: res.id,
+      startHour: p.startHour,
+    };
+  });
+}
+
+export function computeTableHalfHourSlots(
+  dateYmd: string,
+  nowIst: { ymd: string; hour: number; minute?: number },
+  mealBand: TableMealBand = 'any',
+  customHour?: number | null
+): TableTimeSlot[] {
+  const isPastDay = dateYmd < nowIst.ymd;
+  const isToday = dateYmd === nowIst.ymd;
+  const nowMinutes = nowIst.hour * 60 + (nowIst.minute ?? 0);
+
+  const lunchSlots: Array<[number, number]> = [
+    [12, 0],
+    [12, 30],
+    [13, 0],
+    [13, 30],
+    [14, 0],
+    [14, 30],
+  ];
+  const dinnerSlots: Array<[number, number]> = [
+    [18, 30],
+    [19, 0],
+    [19, 30],
+    [20, 0],
+    [20, 30],
+    [21, 0],
+    [21, 30],
+  ];
+
+  let pairs: Array<[number, number]>;
+  if (mealBand === 'lunch') {
+    pairs = lunchSlots;
+  } else if (mealBand === 'dinner') {
+    pairs = dinnerSlots;
+  } else if (mealBand === 'custom' && typeof customHour === 'number') {
+    const h = Math.max(11, Math.min(22, Math.floor(customHour)));
+    pairs = [
+      [h, 0],
+      [h, 30],
+      ...(h < 22 ? ([[h + 1, 0], [h + 1, 30]] as Array<[number, number]>) : []),
+    ];
+  } else {
+    pairs = [...lunchSlots, ...dinnerSlots];
+  }
+
+  return pairs.map(([hour, minute]) => {
+    const slotMin = hour * 60 + minute;
+    const isPast = isPastDay || (isToday && slotMin <= nowMinutes + 15);
+    const isPrime =
+      (hour === 13 && minute === 0) ||
+      (hour === 19 && minute === 30) ||
+      (hour === 20 && minute === 0);
+    return {
+      hour,
+      minute,
+      label: formatHour12Full(hour, minute),
+      isPrime,
+      status: isPast ? 'past' : 'available',
+    };
+  });
+}
+
 export function computeItemHourlyCells(
   item: UnifiedScheduleItem,
   dateYmd: string,
   occupancyByResource: Map<string, ResourceOccupancySlice[]>,
-  nowIst: { ymd: string; hour: number }
+  nowIst: { ymd: string; hour: number },
+  resourceId?: string | null
 ): HourlySlotCell[] {
   const isPastDay = dateYmd < nowIst.ymd;
   const isToday = dateYmd === nowIst.ymd;
@@ -466,7 +814,7 @@ export function computeItemHourlyCells(
         remainingUnits: seatsLeft,
         label:
           sch.fare_inr > 0
-            ? `${seatsLeft}st · ₹${Math.round(sch.fare_inr).toLocaleString('en-IN')}`
+            ? `${seatsLeft} seats · ₹${Math.round(sch.fare_inr).toLocaleString('en-IN')}`
             : `${seatsLeft} seats`,
         isPeak: false,
         busSchedule: sch,
@@ -474,7 +822,7 @@ export function computeItemHourlyCells(
     });
   }
 
-  // 2. Scheduled Vehicles (fixed routes or charter hours 6 AM–9 PM)
+  // 2. Scheduled Vehicles & Charters
   if (item.kind === 'vehicle') {
     const raw = item.vehicleRaw || {};
     const fixedRoutes = Array.isArray(raw.fixed_routes)
@@ -531,11 +879,11 @@ export function computeItemHourlyCells(
     });
   }
 
-  // 3. Restaurant Table Reservations (Lunch 11–15, Dinner 18–22)
+  // 3. Restaurant Table Reservations
   if (item.kind === 'table') {
     return TIMELINE_HOURS.map((hour) => {
       const isPastHour = isPastDay || (isToday && hour <= nowIst.hour);
-      const isOpen = (hour >= 11 && hour <= 15) || (hour >= 18 && hour <= 22);
+      const isOpen = (hour >= 12 && hour <= 14) || (hour >= 18 && hour <= 21);
       if (!isOpen) {
         return {
           hour,
@@ -571,9 +919,9 @@ export function computeItemHourlyCells(
   // 4. Community Events
   if (item.kind === 'event') {
     const matchDay = !item.eventDateYmd || item.eventDateYmd === dateYmd;
-    const evtHour = item.eventHour ?? 17;
+    const evtHour = item.eventHour ?? 18;
     return TIMELINE_HOURS.map((hour) => {
-      if (!matchDay || hour < evtHour || hour > Math.min(22, evtHour + 2)) {
+      if (!matchDay || hour !== evtHour) {
         return {
           hour,
           status: 'closed',
@@ -587,44 +935,17 @@ export function computeItemHourlyCells(
       return {
         hour,
         status: isPastHour ? 'past' : 'event',
-        rateInr: 0,
+        rateInr: item.numericPrice < 999999 ? item.numericPrice : 0,
         remainingUnits: null,
-        label: hour === evtHour ? 'RSVP' : 'Live',
+        label: 'Ticket',
         isPeak: false,
       };
     });
   }
 
-  // 5. Property Site Visits
-  if (item.kind === 'visit') {
-    return TIMELINE_HOURS.map((hour) => {
-      const isPastHour = isPastDay || (isToday && hour <= nowIst.hour);
-      const open = hour >= 9 && hour <= 17;
-      if (!open) {
-        return {
-          hour,
-          status: 'closed',
-          rateInr: null,
-          remainingUnits: null,
-          label: 'Closed',
-          isPeak: false,
-        };
-      }
-      return {
-        hour,
-        status: isPastHour ? 'past' : 'available',
-        rateInr: 0,
-        remainingUnits: 1,
-        label: isPastHour ? 'Past' : 'Visit',
-        isPeak: false,
-      };
-    });
-  }
-
-  // 6. Turfs, Venues & Resources (live resource hours + real occupancy slices)
-  const activeResources = item.resources.filter((r) => r.is_active !== false);
+  // 5. Turfs & Halls (live resource hours + real occupancy slices)
+  const activeResources = filterActiveResources(item, resourceId);
   if (activeResources.length === 0) {
-    // Fallback open hours (6 AM – 10 PM) for un-resourced enquiry venues
     const fallbackRate = item.numericPrice < 999999 ? item.numericPrice : null;
     return TIMELINE_HOURS.map((hour) => {
       const isPastHour = isPastDay || (isToday && hour <= nowIst.hour);
@@ -644,7 +965,7 @@ export function computeItemHourlyCells(
         status: isPastHour ? 'past' : 'available',
         rateInr: fallbackRate,
         remainingUnits: 1,
-        label: fallbackRate ? `₹${Math.round(fallbackRate)}` : 'Enquire',
+        label: fallbackRate ? formatCompactInr(fallbackRate) : 'Open',
         isPeak: hour >= 18 && hour <= 21,
       };
     });
@@ -652,7 +973,7 @@ export function computeItemHourlyCells(
 
   return TIMELINE_HOURS.map((hour) => {
     const isPastHour = isPastDay || (isToday && hour <= nowIst.hour);
-    const { startMs, endMs } = getSlotIstIntervalMs(dateYmd, hour);
+    const { startMs, endMs } = getSlotIstIntervalMs(dateYmd, hour, 1);
 
     let totalUnitsForHour = 0;
     let remainingForHour = 0;
@@ -731,20 +1052,52 @@ export function computeItemHourlyCells(
       rateInr: bestRate,
       remainingUnits: remainingForHour,
       label:
-        bestRate && bestRate > 0
-          ? `₹${Math.round(bestRate).toLocaleString('en-IN')}`
-          : 'Open',
+        bestRate && bestRate > 0 ? formatCompactInr(bestRate) : 'Open',
       isPeak,
       resourceId: bestResourceId,
     };
   });
 }
 
+export function findNextOpenOpportunity(
+  item: UnifiedScheduleItem,
+  fromDateYmd: string,
+  occupancyByResource: Map<string, ResourceOccupancySlice[]>,
+  nowIst: { ymd: string; hour: number },
+  resourceId?: string | null
+): NextOpenOpportunity | null {
+  for (let offset = 1; offset <= 14; offset += 1) {
+    const candidateYmd = addDaysToYmd(fromDateYmd, offset);
+    const summary = computeItemDaySummary(
+      item,
+      candidateYmd,
+      occupancyByResource,
+      nowIst,
+      resourceId
+    );
+    if (summary.status === 'open' || summary.status === 'limited') {
+      const dt = new Date(`${candidateYmd}T06:00:00+05:30`);
+      const dayLabel = Number.isNaN(dt.getTime())
+        ? candidateYmd
+        : dt.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'Asia/Kolkata' });
+      const timePart =
+        summary.firstOpenHour !== null ? ` ${formatHour12Full(summary.firstOpenHour, 0)}` : '';
+      return {
+        dateYmd: candidateYmd,
+        hour: summary.firstOpenHour,
+        shortLabel: `${dayLabel}${timePart}`,
+      };
+    }
+  }
+  return null;
+}
+
 export function computeItemDaySummary(
   item: UnifiedScheduleItem,
   dateYmd: string,
   occupancyByResource: Map<string, ResourceOccupancySlice[]>,
-  nowIst: { ymd: string; hour: number }
+  nowIst: { ymd: string; hour: number },
+  resourceId?: string | null
 ): DayAvailabilitySummary {
   if (dateYmd < nowIst.ymd) {
     return {
@@ -762,7 +1115,8 @@ export function computeItemDaySummary(
       item,
       dateYmd,
       addDaysToYmd(dateYmd, 1),
-      occupancyByResource
+      occupancyByResource,
+      resourceId
     );
     if (stayAvail.isClosed) {
       return {
@@ -790,12 +1144,46 @@ export function computeItemDaySummary(
       status: isLimited ? 'limited' : 'open',
       openCount: stayAvail.remainingRooms,
       totalCount: stayAvail.totalRooms,
-      badgeText: `${stayAvail.remainingRooms} rm${stayAvail.remainingRooms === 1 ? '' : 's'}`,
+      badgeText: `${stayAvail.remainingRooms} left`,
       firstOpenHour: 14,
     };
   }
 
-  const cells = computeItemHourlyCells(item, dateYmd, occupancyByResource, nowIst);
+  if (item.kind === 'hall') {
+    const periods = computeHallPeriodSlots(item, dateYmd, occupancyByResource, nowIst, resourceId);
+    const openPeriods = periods.filter((p) => p.status === 'available');
+    const nonClosed = periods.filter((p) => p.status !== 'closed' && p.status !== 'past');
+    if (nonClosed.length === 0) {
+      return {
+        ymd: dateYmd,
+        status: 'closed',
+        openCount: 0,
+        totalCount: 0,
+        badgeText: 'Closed',
+        firstOpenHour: null,
+      };
+    }
+    if (openPeriods.length === 0) {
+      return {
+        ymd: dateYmd,
+        status: 'full',
+        openCount: 0,
+        totalCount: nonClosed.length,
+        badgeText: 'Booked',
+        firstOpenHour: null,
+      };
+    }
+    return {
+      ymd: dateYmd,
+      status: openPeriods.length === 1 ? 'limited' : 'open',
+      openCount: openPeriods.length,
+      totalCount: nonClosed.length,
+      badgeText: openPeriods.length === 3 ? 'All day' : `${openPeriods.length} open`,
+      firstOpenHour: openPeriods[0]?.startHour ?? 8,
+    };
+  }
+
+  const cells = computeItemHourlyCells(item, dateYmd, occupancyByResource, nowIst, resourceId);
   const openCells = cells.filter(
     (c) =>
       c.status === 'available' ||
@@ -813,7 +1201,7 @@ export function computeItemDaySummary(
       status: 'closed',
       openCount: 0,
       totalCount: 0,
-      badgeText: item.kind === 'bus' ? 'No trip' : 'Off',
+      badgeText: item.kind === 'bus' ? 'No trip' : 'Closed',
       firstOpenHour: null,
     };
   }
@@ -847,8 +1235,8 @@ export function computeItemDaySummary(
       status: 'open',
       openCount: 1,
       totalCount: 1,
-      badgeText: 'RSVP',
-      firstOpenHour: openCells[0]?.hour ?? 17,
+      badgeText: 'Tickets',
+      firstOpenHour: openCells[0]?.hour ?? 18,
     };
   }
 
@@ -861,4 +1249,18 @@ export function computeItemDaySummary(
     badgeText: `${openCells.length} open`,
     firstOpenHour: openCells[0]?.hour ?? null,
   };
+}
+
+export function isDateWithinEventsHorizon(
+  eventDateYmd: string | null | undefined,
+  horizon: EventsHorizonFilter,
+  todayYmd: string
+): boolean {
+  if (!eventDateYmd) return true;
+  if (eventDateYmd < todayYmd) return false;
+  if (horizon === 'upcoming') return true;
+  if (horizon === 'this_week') {
+    return eventDateYmd <= addDaysToYmd(todayYmd, 7);
+  }
+  return eventDateYmd <= addDaysToYmd(todayYmd, 31);
 }

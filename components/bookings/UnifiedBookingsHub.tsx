@@ -2,34 +2,23 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   BedDouble,
-  Bookmark,
+  Building2,
   Bus,
-  Calendar,
   CalendarDays,
-  Car,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Compass,
-  ExternalLink,
-  LayoutGrid,
-  List,
-  Navigation,
-  Phone,
+  Minus,
+  Plus,
   QrCode,
   RefreshCw,
   Search,
-  Sparkles,
-  Star,
+  SlidersHorizontal,
   Ticket,
   Trophy,
+  Users,
   UtensilsCrossed,
-  View,
   X,
 } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
@@ -38,32 +27,40 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
-import { ShareButton } from '@/components/ui/ShareButton';
 import { BookingsGridSkeleton } from '@/components/shared/Skeletons';
 import { BookingsClockFilterPopover } from '@/components/bookings/BookingsClockFilterPopover';
-import { BookingsHourlyTimeline } from '@/components/bookings/BookingsHourlyTimeline';
-import { BookingsWeekPlanner } from '@/components/bookings/BookingsWeekPlanner';
-import { BookingsMonthCalendar } from '@/components/bookings/BookingsMonthCalendar';
+import {
+  BookingsDatePickerModal,
+  type BookingsDatePickerMode,
+} from '@/components/bookings/BookingsDatePickerModal';
+import { BookingListingCard } from '@/components/bookings/BookingListingCard';
 import { DirectBookingSheet } from '@/components/bookings/DirectBookingSheet';
 import {
   TIMELINE_HOURS,
+  buildRollingDateStrip,
   computeItemHourlyCells,
-  computeStayNightlyAvailability,
-  formatHourCompact,
   formatNavigatorDate,
+  formatShortRangeDates,
   getCurrentIstNow,
+  isDateWithinEventsHorizon,
+  type BookingCapabilityUnit,
   type BookingsHubVertical,
   type BookingsViewMode,
   type DirectBookingRequest,
+  type EventsHorizonFilter,
+  type HallDurationFilter,
   type ListingResourceSummary,
   type MyScheduleStripItem,
   type ResourceOccupancySlice,
+  type TableMealBand,
   type TimeWindowFilter,
+  type TravelModeFilter,
   type UnifiedScheduleItem,
   type VehicleSubTypeFilter,
 } from '@/components/bookings/bookings-schedule-types';
 import {
   addDaysToYmd,
+  diffYmdDays,
   formatIstDateTime,
   getTodayIstYmd,
 } from '@/lib/bookings/client-helpers';
@@ -96,10 +93,12 @@ import type { Listing } from '@/lib/types';
 
 export type BookingsHubTab =
   | 'all'
-  | 'turfs_venues'
   | 'turfs'
+  | 'turfs_venues'
+  | 'halls'
   | 'venues'
   | 'stays'
+  | 'travel'
   | 'bus_vehicles'
   | 'buses'
   | 'vehicles'
@@ -116,27 +115,17 @@ export interface UnifiedBookingsHubProps {
   initialType?: string;
 }
 
-const VERTICAL_PILLS: ReadonlyArray<{
+const VERTICAL_TABS: ReadonlyArray<{
   id: BookingsHubVertical;
   label: string;
-  shortLabel: string;
 }> = [
-  { id: 'all', label: 'All', shortLabel: 'All' },
-  { id: 'turfs_venues', label: 'Turfs & Venues', shortLabel: 'Turfs' },
-  { id: 'stays', label: 'Hotels & Stays', shortLabel: 'Stays' },
-  { id: 'bus_vehicles', label: 'Bus & Vehicles', shortLabel: 'Transport' },
-  { id: 'tables', label: 'Tables', shortLabel: 'Tables' },
-  { id: 'events', label: 'Events', shortLabel: 'Events' },
-];
-
-const VIEW_MODES: ReadonlyArray<{
-  id: BookingsViewMode;
-  label: string;
-}> = [
-  { id: 'hourly', label: 'Hourly' },
-  { id: 'week', label: 'Week' },
-  { id: 'month', label: 'Month' },
-  { id: 'list', label: 'List' },
+  { id: 'all', label: 'All' },
+  { id: 'turfs', label: 'Turfs' },
+  { id: 'stays', label: 'Stays' },
+  { id: 'travel', label: 'Travel' },
+  { id: 'halls', label: 'Halls' },
+  { id: 'tables', label: 'Tables' },
+  { id: 'events', label: 'Events' },
 ];
 
 const SORT_OPTIONS: CustomSelectOption[] = [
@@ -148,18 +137,30 @@ const SORT_OPTIONS: CustomSelectOption[] = [
 const TURF_SPORTS_PATTERN =
   /\b(turf|futsal|football|cricket|badminton|pickleball|tennis|court|arena|sports|stadium|ground|pitch)\b/i;
 
+const TICKETED_EVENT_PATTERN =
+  /\b(concert|music\s+fest|festival|live\s+show|charity\s+match|night\s+show|ticketed|comedy\s+night|expo|cultural\s+night|gala|summit|conference|tournament|workshop|event\s+pass)\b/i;
+
+const REAL_ESTATE_LEAKAGE_PATTERN =
+  /\b(patta|plot\s+for\s+sale|land\s+for\s+sale|house\s+for\s+sale|flat\s+for\s+sale|for\s+sale|1\s*bhk|2\s*bhk|3\s*bhk|4\s*bhk|duplex\s+house|apartment\s+for\s+rent|house\s+for\s+rent|flat\s+for\s+rent|residential\s+plot|commercial\s+plot|real\s+estate)\b/i;
+
+const STAY_MONTHLY_PATTERN =
+  /\b(pg|hostel|paying\s+guest|monthly|dorm|coliving|co-living|boarding)\b/i;
+
 function normalizeInitialVertical(tab: BookingsHubTab): BookingsHubVertical {
   switch (tab) {
-    case 'turfs_venues':
     case 'turfs':
+    case 'turfs_venues':
+      return 'turfs';
+    case 'halls':
     case 'venues':
-      return 'turfs_venues';
+      return 'halls';
     case 'stays':
       return 'stays';
+    case 'travel':
     case 'bus_vehicles':
     case 'buses':
     case 'vehicles':
-      return 'bus_vehicles';
+      return 'travel';
     case 'tables':
       return 'tables';
     case 'events':
@@ -186,6 +187,38 @@ function isHubSwitchActive(
   return true;
 }
 
+function isRealEstateLeakage(
+  listing: Listing,
+  raw: Record<string, unknown>
+): boolean {
+  const rawVertical = String(raw.listing_vertical || listing.listing_vertical || '')
+    .trim()
+    .toLowerCase();
+  const rawCategory = String(raw.category || listing.category || '')
+    .trim()
+    .toLowerCase();
+  if (rawVertical === 'real_estate' || rawCategory === 'real_estate') {
+    return true;
+  }
+  // Explicitly verified hospitality/dining/sports/venue verticals remain allowed unless property sale/rent leaked
+  const hay = `${listing.title || ''} ${listing.subcategory || ''} ${raw.short_description || ''}`;
+  const isHospitalityOrVenue =
+    rawVertical === 'hotel_stay' ||
+    rawVertical === 'restaurant_food' ||
+    rawVertical === 'sports' ||
+    rawVertical === 'booking_venue';
+  if (!isHospitalityOrVenue && REAL_ESTATE_LEAKAGE_PATTERN.test(hay)) {
+    return true;
+  }
+  if (
+    rawVertical === 'booking_venue' &&
+    REAL_ESTATE_LEAKAGE_PATTERN.test(`${listing.title || ''} ${listing.subcategory || ''}`)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function isTurfOrSportsListing(
   listing: Listing,
   raw: Record<string, unknown>
@@ -201,6 +234,35 @@ function isTurfOrSportsListing(
     : '';
   const hay = `${listing.title || ''} ${listing.subcategory || ''} ${raw.short_description || ''} ${tags}`;
   return TURF_SPORTS_PATTERN.test(hay);
+}
+
+function isTicketedEventListing(
+  listing: Listing,
+  raw: Record<string, unknown>,
+  resources: ListingResourceSummary[]
+): boolean {
+  const rawCategory = String(raw.category || listing.category || '')
+    .trim()
+    .toLowerCase();
+  const rawSub = String(listing.subcategory || '').trim().toLowerCase();
+  if (rawCategory === 'event' || rawCategory === 'events' || rawSub === 'event' || rawSub === 'events') {
+    return true;
+  }
+  const tags = Array.isArray(raw.custom_tags)
+    ? (raw.custom_tags as unknown[]).map((t) => String(t || '')).join(' ')
+    : '';
+  const titleAndSub = `${listing.title || ''} ${listing.subcategory || ''} ${tags}`;
+  // Do not misclassify an actual turf/hall with hourly/half_day/full_day rental resources as an event
+  const hasVenueRentalResources = resources.some(
+    (r) =>
+      r.booking_unit === 'hourly' ||
+      r.booking_unit === 'half_day' ||
+      r.booking_unit === 'full_day'
+  );
+  if (hasVenueRentalResources && /\b(hall|venue|turf|ground|court|studio|banquet)\b/i.test(titleAndSub)) {
+    return false;
+  }
+  return TICKETED_EVENT_PATTERN.test(titleAndSub);
 }
 
 function classifyVehicleSubType(
@@ -245,6 +307,8 @@ function classifyVehicleSubType(
 function computeVehiclePrice(row: Record<string, unknown>): {
   label: string;
   numeric: number;
+  hourlyRate: number | null;
+  dailyRate: number | null;
 } {
   const routes = Array.isArray(row.fixed_routes)
     ? (row.fixed_routes as Array<{
@@ -253,6 +317,11 @@ function computeVehiclePrice(row: Record<string, unknown>): {
       }>)
     : [];
   const bookingMode = String(row.booking_mode || 'full_vehicle');
+  const daily = Number(row.rate_daily_inr ?? 0);
+  const hourly = Number(row.rate_hourly_inr ?? 0);
+  const dailyRate = Number.isFinite(daily) && daily > 0 ? daily : null;
+  const hourlyRate = Number.isFinite(hourly) && hourly > 0 ? hourly : null;
+
   if (routes.length > 0) {
     const fares = routes
       .map((r) => Number(r.fare_inr || r.full_vehicle_fare_inr || 0))
@@ -262,21 +331,25 @@ function computeVehiclePrice(row: Record<string, unknown>): {
       return {
         label: `From ₹${minFare.toLocaleString('en-IN')}${bookingMode === 'per_seat' ? '/seat' : '/trip'}`,
         numeric: minFare,
+        hourlyRate,
+        dailyRate,
       };
     }
   }
-  const daily = Number(row.rate_daily_inr ?? 0);
-  if (Number.isFinite(daily) && daily > 0) {
+  if (dailyRate) {
     return {
-      label: `₹${Math.round(daily).toLocaleString('en-IN')}/day`,
-      numeric: daily,
+      label: `₹${Math.round(dailyRate).toLocaleString('en-IN')}/day`,
+      numeric: dailyRate,
+      hourlyRate,
+      dailyRate,
     };
   }
-  const hourly = Number(row.rate_hourly_inr ?? 0);
-  if (Number.isFinite(hourly) && hourly > 0) {
+  if (hourlyRate) {
     return {
-      label: `₹${Math.round(hourly).toLocaleString('en-IN')}/hr`,
-      numeric: hourly,
+      label: `₹${Math.round(hourlyRate).toLocaleString('en-IN')}/hr`,
+      numeric: hourlyRate,
+      hourlyRate,
+      dailyRate,
     };
   }
   const perKm = Number(row.rate_per_km_inr ?? 0);
@@ -284,9 +357,16 @@ function computeVehiclePrice(row: Record<string, unknown>): {
     return {
       label: `₹${Math.round(perKm).toLocaleString('en-IN')}/km`,
       numeric: perKm,
+      hourlyRate,
+      dailyRate,
     };
   }
-  return { label: 'Quote on Request', numeric: 999999 };
+  return {
+    label: 'Quote on Request',
+    numeric: 999999,
+    hourlyRate,
+    dailyRate,
+  };
 }
 
 function buildListingFromRow(raw: Record<string, unknown>): Listing {
@@ -359,61 +439,27 @@ function buildListingFromRow(raw: Record<string, unknown>): Listing {
   };
 }
 
-function getKindIcon(kind: UnifiedScheduleItem['kind']) {
-  switch (kind) {
-    case 'turf':
-      return <Trophy className="h-4 w-4" aria-hidden="true" />;
-    case 'stay':
-      return <BedDouble className="h-4 w-4" aria-hidden="true" />;
-    case 'bus':
-      return <Bus className="h-4 w-4" aria-hidden="true" />;
-    case 'vehicle':
-      return <Car className="h-4 w-4" aria-hidden="true" />;
-    case 'table':
-      return <UtensilsCrossed className="h-4 w-4" aria-hidden="true" />;
-    case 'event':
-      return <Ticket className="h-4 w-4" aria-hidden="true" />;
+function getTabIcon(tab: BookingsHubVertical) {
+  switch (tab) {
+    case 'turfs':
+      return <Trophy className="h-3.5 w-3.5" aria-hidden="true" />;
+    case 'stays':
+      return <BedDouble className="h-3.5 w-3.5" aria-hidden="true" />;
+    case 'travel':
+      return <Bus className="h-3.5 w-3.5" aria-hidden="true" />;
+    case 'halls':
+      return <Building2 className="h-3.5 w-3.5" aria-hidden="true" />;
+    case 'tables':
+      return <UtensilsCrossed className="h-3.5 w-3.5" aria-hidden="true" />;
+    case 'events':
+      return <Ticket className="h-3.5 w-3.5" aria-hidden="true" />;
     default:
-      return <CalendarDays className="h-4 w-4" aria-hidden="true" />;
+      return null;
   }
-}
-
-function ListCardThumb({
-  src,
-  alt,
-  fallback,
-}: {
-  src?: string | null;
-  alt: string;
-  fallback: React.ReactNode;
-}) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const trimmed = src?.trim() || '';
-  if (!trimmed || failedSrc === trimmed) {
-    return (
-      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
-        {fallback}
-      </div>
-    );
-  }
-  return (
-    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={trimmed}
-        alt={alt}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setFailedSrc(trimmed)}
-        className="h-full w-full object-cover"
-      />
-    </div>
-  );
 }
 
 export function UnifiedBookingsHub({
   initialTab = 'all',
-  initialView = 'hourly',
   initialQuery = '',
   initialType = 'all',
 }: UnifiedBookingsHubProps) {
@@ -425,34 +471,29 @@ export function UnifiedBookingsHub({
     | undefined;
 
   const { user } = useAuth();
-  const prefersReducedMotion = useReducedMotion();
   const { isSaved, toggleSave } = useSavedInterests();
   const liveBadges = useLiveNavBadges({ userId: user?.id || null });
 
   const todayYmd = useMemo(() => getTodayIstYmd(), []);
+  const tomorrowYmd = useMemo(() => addDaysToYmd(todayYmd, 1), [todayYmd]);
   const [nowIst, setNowIst] = useState(() => getCurrentIstNow());
 
-  // Navigation & filter state
+  // Navigation & context-adaptive filter state
   const [activeVertical, setActiveVertical] = useState<BookingsHubVertical>(() =>
     normalizeInitialVertical(initialTab)
   );
-  const [viewMode, setViewMode] = useState<BookingsViewMode>(initialView);
   const [selectedDate, setSelectedDate] = useState<string>(todayYmd);
   const [stayCheckOut, setStayCheckOut] = useState<string>(() =>
-    addDaysToYmd(todayYmd, 1)
+    addDaysToYmd(todayYmd, 2)
   );
+  const [guestsCount, setGuestsCount] = useState<number>(2);
   const [timeWindow, setTimeWindow] = useState<TimeWindowFilter>({
     band: 'all',
     startHour: 6,
     endHour: 23,
   });
-  const [searchInput, setSearchInput] = useState<string>(initialQuery);
-  const [debouncedQuery, setDebouncedQuery] = useState<string>(initialQuery);
-  const [localityFilter, setLocalityFilter] = useState<string>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('featured');
-  const [transportFilter, setTransportFilter] = useState<
-    'all' | 'bus' | VehicleSubTypeFilter
-  >(() => {
+  const [travelModeFilter, setTravelModeFilter] = useState<TravelModeFilter>('all');
+  const [routeOrTypeFilter, setRouteOrTypeFilter] = useState<string>(() => {
     const clean = (initialType || '').toLowerCase();
     if (
       clean === 'cruiser_sumo' ||
@@ -460,16 +501,39 @@ export function UnifiedBookingsHub({
       clean === 'mini_van' ||
       clean === 'two_wheeler'
     ) {
-      return clean;
+      return `type:${clean}`;
     }
     return 'all';
   });
+  const [hallDuration, setHallDuration] = useState<HallDurationFilter>('any');
+  const [tableMealBand, setTableMealBand] = useState<TableMealBand>('any');
+  const [tableCustomHour] = useState<number | null>(null);
+  const [eventsHorizon, setEventsHorizon] =
+    useState<EventsHorizonFilter>('upcoming');
 
-  const [showMySchedule, setShowMySchedule] = useState<boolean>(
+  // Inline expandable search/filter bar
+  const [showSearchBar, setShowSearchBar] = useState<boolean>(
+    Boolean(initialQuery.trim())
+  );
+  const [searchInput, setSearchInput] = useState<string>(initialQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState<string>(initialQuery);
+  const [localityFilter, setLocalityFilter] = useState<string>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('featured');
+
+  // My Passes slim slide-down drawer (signed-in users ONLY)
+  const [showMyPasses, setShowMyPasses] = useState<boolean>(
     initialTab === 'my_tickets'
   );
   const [myScheduleItems, setMyScheduleItems] = useState<MyScheduleStripItem[]>([]);
   const [isLoadingMySchedule, setIsLoadingMySchedule] = useState<boolean>(false);
+
+  // Custom Date / Range / Per-Venue Calendar Modal
+  const [calendarModal, setCalendarModal] = useState<{
+    open: boolean;
+    mode: BookingsDatePickerMode;
+    venueItem?: UnifiedScheduleItem | null;
+    venueResourceId?: string | null;
+  }>({ open: false, mode: 'single' });
 
   // Live datasets
   const [items, setItems] = useState<UnifiedScheduleItem[]>([]);
@@ -481,7 +545,16 @@ export function UnifiedBookingsHub({
   const [bookingRequest, setBookingRequest] =
     useState<DirectBookingRequest | null>(null);
 
-  // Keep live "Now" indicator accurate every minute
+  // Hide mobile Assistant FAB cleanly on /bookings (< 768px) to prevent overlapping bottom-right Details buttons
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.setAttribute('data-bookings-fab-hidden', 'true');
+    return () => {
+      document.documentElement.removeAttribute('data-bookings-fab-hidden');
+    };
+  }, []);
+
+  // Keep IST clock fresh every minute
   useEffect(() => {
     const id = window.setInterval(() => {
       setNowIst(getCurrentIstNow());
@@ -492,7 +565,7 @@ export function UnifiedBookingsHub({
   // Sync URL query params if initial props change
   useEffect(() => {
     setActiveVertical(normalizeInitialVertical(initialTab));
-    if (initialTab === 'my_tickets') setShowMySchedule(true);
+    if (initialTab === 'my_tickets') setShowMyPasses(true);
   }, [initialTab]);
 
   // 160ms search debounce
@@ -511,7 +584,7 @@ export function UnifiedBookingsHub({
     return map;
   }, [hubs]);
 
-  // Load user's active upcoming bookings for "My Schedule (N)" slide-down strip
+  // Load user's active upcoming passes for signed-in users
   const loadMySchedule = useCallback(async () => {
     if (!user?.id || !isSupabaseConfigured()) {
       setMyScheduleItems([]);
@@ -660,6 +733,7 @@ export function UnifiedBookingsHub({
         .order('created_at', { ascending: false })
         .limit(60);
 
+      // Strictly excludes real_estate at the query layer!
       let bookableListingsQ = supabase
         .from('listings')
         .select(
@@ -667,8 +741,9 @@ export function UnifiedBookingsHub({
         )
         .eq('status', 'published')
         .eq('lifecycle_status', 'active')
+        .neq('listing_vertical', 'real_estate')
         .or(
-          'listing_vertical.in.(booking_venue,hotel_stay,restaurant_food,real_estate,sports),root_key.eq.booking_venue,category.eq.sports,subcategory.ilike.%turf%,subcategory.ilike.%futsal%,subcategory.ilike.%football%,subcategory.ilike.%badminton%,subcategory.ilike.%sports%,title.ilike.%turf%,title.ilike.%futsal%,title.ilike.%arena%'
+          'listing_vertical.in.(booking_venue,hotel_stay,restaurant_food,sports),root_key.eq.booking_venue,category.eq.sports,subcategory.ilike.%turf%,subcategory.ilike.%futsal%,subcategory.ilike.%football%,subcategory.ilike.%badminton%,subcategory.ilike.%sports%,title.ilike.%turf%,title.ilike.%futsal%,title.ilike.%arena%'
         )
         .order('rating', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
@@ -726,7 +801,7 @@ export function UnifiedBookingsHub({
       const nextItems: UnifiedScheduleItem[] = [];
       const nextOccupancy = new Map<string, ResourceOccupancySlice[]>();
 
-      // 1. Inter-City Bus Schedules (with ONE batched get_bus_schedules_seat_counts call)
+      // 1. Travel — Scheduled Inter-City Buses (batched get_bus_schedules_seat_counts)
       if (
         busRes.status === 'fulfilled' &&
         !busRes.value.error &&
@@ -763,7 +838,6 @@ export function UnifiedBookingsHub({
           }
         }
 
-        // Group hydrated BusScheduleRecord by route_id
         const groupedByRoute = new Map<
           string,
           { route: BusRouteRecord; schedules: BusScheduleRecord[] }
@@ -790,15 +864,15 @@ export function UnifiedBookingsHub({
             destination_city: String(rawRoute.destination_city || 'Imphal'),
             boarding_points: normalizeBusRoutePoints(rawRoute.boarding_points),
             dropping_points: normalizeBusRoutePoints(rawRoute.dropping_points),
-            vehicle_category: (String(
+            vehicle_category: String(
               rawRoute.vehicle_category || 'ac_bus'
-            ) as BusRouteRecord['vehicle_category']),
-            seat_layout: (String(
+            ) as BusRouteRecord['vehicle_category'],
+            seat_layout: String(
               rawRoute.seat_layout || '2x2_32'
-            ) as BusRouteRecord['seat_layout']),
-            seat_pricing_mode: (String(
+            ) as BusRouteRecord['seat_layout'],
+            seat_pricing_mode: String(
               rawRoute.seat_pricing_mode || 'per_seat'
-            ) as SeatPricingMode),
+            ) as SeatPricingMode,
             seat_matrix_rows: Number(rawRoute.seat_matrix_rows || 0) || undefined,
             seat_matrix_cols: Number(rawRoute.seat_matrix_cols || 0) || undefined,
             seat_matrix_json: normalizeSeatMatrix(
@@ -899,10 +973,12 @@ export function UnifiedBookingsHub({
             id: `bus-${route.id}`,
             entityId: route.listing_id || route.id,
             kind: 'bus',
-            verticalGroup: 'bus_vehicles',
+            verticalGroup: 'travel',
+            bookingUnits: ['seat'],
+            travelMode: 'scheduled',
             title,
             isSample,
-            categoryPill: 'Inter-City Bus',
+            categoryPill: 'Scheduled Bus',
             locality: route.listing_locality || route.origin_city,
             routeLine: `${route.origin_city} → ${route.destination_city}`,
             priceLabel:
@@ -922,23 +998,23 @@ export function UnifiedBookingsHub({
             resources: [],
             busSchedule: first,
             busSchedules: schedules,
-            primaryCtaLabel: 'Select Seat →',
+            primaryCtaLabel: 'Select Seat',
             primaryHref: route.listing_id
               ? `/listing/${encodeURIComponent(route.listing_id)}?book=1`
-              : '/bookings?tab=bus_vehicles',
+              : '/bookings?tab=travel',
             mapFocusHref: route.listing_id
               ? `/explore?focusListing=${encodeURIComponent(route.listing_id)}`
               : null,
             pickNDropHref: route.listing_id
               ? `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(route.listing_id)}`
               : null,
-            shareUrl: '/bookings?tab=bus_vehicles',
+            shareUrl: '/bookings?tab=travel',
             sortRank: 8,
           });
         }
       }
 
-      // 2. Scheduled Vehicles
+      // 2. Travel — Scheduled Sumos/Cruisers & Private Vehicle Charters
       if (
         vehRes.status === 'fulfilled' &&
         !vehRes.value.error &&
@@ -982,13 +1058,24 @@ export function UnifiedBookingsHub({
           const fixedRoutes = Array.isArray(raw.fixed_routes)
             ? (raw.fixed_routes as Array<{ departure_time?: string }>)
             : [];
+          const isScheduledVehicle =
+            fixedRoutes.length > 0 || bookingMode === 'per_seat';
+
+          const bookingUnits: BookingCapabilityUnit[] = isScheduledVehicle
+            ? ['seat']
+            : price.hourlyRate && price.dailyRate
+            ? ['full_day', 'hourly']
+            : price.hourlyRate
+            ? ['hourly']
+            : ['full_day'];
+
           const firstDep =
             typeof fixedRoutes[0]?.departure_time === 'string' &&
             fixedRoutes[0].departure_time.trim()
               ? `Departs ${fixedRoutes[0].departure_time.trim()}`
-              : bookingMode === 'per_seat'
-                ? `${seats} seats · Daily schedule`
-                : `${seats} seats · Full vehicle charter`;
+              : isScheduledVehicle
+              ? `${seats} seats · Daily schedule`
+              : `${seats} seats · Private charter`;
 
           const lat = Number(raw.lat ?? NaN);
           const lng = Number(raw.lng ?? NaN);
@@ -999,7 +1086,11 @@ export function UnifiedBookingsHub({
             id: `veh-${id}`,
             entityId: id,
             kind: 'vehicle',
-            verticalGroup: 'bus_vehicles',
+            verticalGroup: 'travel',
+            bookingUnits,
+            travelMode: isScheduledVehicle ? 'scheduled' : 'charter',
+            charterHourlyRate: price.hourlyRate,
+            charterDailyRate: price.dailyRate,
             title,
             isSample,
             categoryPill: typeName,
@@ -1034,8 +1125,7 @@ export function UnifiedBookingsHub({
                 : [],
               seats
             ),
-            primaryCtaLabel:
-              bookingMode === 'per_seat' ? 'Book Seat →' : 'Book Vehicle →',
+            primaryCtaLabel: isScheduledVehicle ? 'Book Seat' : 'Book Charter',
             primaryHref: `/vehicles/${encodeURIComponent(id)}`,
             mapFocusHref: hasCoords
               ? `/explore?focusLat=${encodeURIComponent(String(lat))}&focusLng=${encodeURIComponent(String(lng))}`
@@ -1049,7 +1139,7 @@ export function UnifiedBookingsHub({
         }
       }
 
-      // 3. Bookable Listings (Turfs, Venues, Stays, Restaurant Tables, Property Visits)
+      // 3. Bookable Listings (Strictly Turfs, Stays, Halls, Tables, Event Listings — ZERO Real Estate!)
       if (
         listRes.status === 'fulfilled' &&
         !listRes.value.error &&
@@ -1064,10 +1154,13 @@ export function UnifiedBookingsHub({
           }
           return true;
         });
-        const mappedListings = rawRows.map((row) => ({
-          raw: row,
-          listing: buildListingFromRow(row),
-        }));
+
+        const mappedListings = rawRows
+          .map((row) => ({
+            raw: row,
+            listing: buildListingFromRow(row),
+          }))
+          .filter(({ listing, raw }) => !isRealEstateLeakage(listing, raw));
 
         const bookingCandidates = mappedListings.filter(
           ({ listing, raw }) =>
@@ -1082,7 +1175,7 @@ export function UnifiedBookingsHub({
 
         if (bookingCandidates.length > 0) {
           const candidateIds = bookingCandidates.map((c) => c.listing.id);
-          // Preserved batched RPC: NEVER per-listing fan-out!
+          // Preserved batched RPC — NEVER per-listing fan-out
           const [resRows, entRes] = await Promise.all([
             supabase
               .from('listing_booking_resources')
@@ -1157,7 +1250,6 @@ export function UnifiedBookingsHub({
             }
           }
 
-          // One batched occupancy window query (today-1d .. today+35d) for timeline, week & month calendars
           if (allResourceIds.length > 0) {
             const occStartIso = `${addDaysToYmd(todayYmd, -1)}T00:00:00+05:30`;
             const occEndIso = `${addDaysToYmd(todayYmd, 35)}T23:59:59+05:30`;
@@ -1259,8 +1351,9 @@ export function UnifiedBookingsHub({
             ? resolveRemoteMediaUrl(listing.coverImage) || null
             : null;
           const vert = listing.listing_vertical;
-          const isTurf = isTurfOrSportsListing(listing, raw);
           const resources = resourcesByListing.get(listing.id) || [];
+          const isTicketEvent = isTicketedEventListing(listing, raw, resources);
+          const isTurf = !isTicketEvent && isTurfOrSportsListing(listing, raw);
           const hasVirtualTour = Boolean(
             summary.has_virtual_tour ||
               summary.virtual_tour_enabled ||
@@ -1270,6 +1363,59 @@ export function UnifiedBookingsHub({
             ? `/listing/${encodeURIComponent(listing.id)}#tour`
             : null;
 
+          // 3A. Ticketed Event listing -> ALWAYS routed to Events (never Turfs / never hourly!)
+          if (isTicketEvent) {
+            const ticketPrice = Number(
+              summary.starting_rate_inr ?? raw.price ?? 0
+            );
+            const eventDateRaw =
+              typeof summary.event_date === 'string' ? summary.event_date : null;
+            nextItems.push({
+              id: `evt-lst-${listing.id}`,
+              entityId: listing.id,
+              kind: 'event',
+              verticalGroup: 'events',
+              bookingUnits: ['ticket'],
+              title,
+              isSample,
+              categoryPill: listing.subcategory || 'Event',
+              locality: listing.locality,
+              routeLine: listing.address || listing.locality,
+              priceLabel:
+                ticketPrice > 0
+                  ? `From ₹${Math.round(ticketPrice).toLocaleString('en-IN')}`
+                  : 'Open Entry',
+              eventEntryLabel:
+                ticketPrice > 0
+                  ? `From ₹${Math.round(ticketPrice).toLocaleString('en-IN')}`
+                  : 'Open Entry',
+              numericPrice: ticketPrice > 0 ? ticketPrice : 0,
+              scheduleLine: eventDateRaw || 'Upcoming Event',
+              eventDateYmd: eventDateRaw,
+              eventHour: 18,
+              eventTimeLabel: '6:00 PM',
+              rating: listing.rating || 4.7,
+              reviewCount: listing.reviewCount || 0,
+              verified: Boolean(summary.is_verified),
+              thumbnailUrl: img,
+              phone: listing.contactPhone || null,
+              hubId: listing.hub_id || null,
+              entitled: true,
+              hasResources: true,
+              resources: [],
+              hasVirtualTour,
+              virtualTourHref,
+              primaryCtaLabel: 'Get Tickets',
+              primaryHref: `/listing/${encodeURIComponent(listing.id)}`,
+              mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
+              pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
+              shareUrl: `/listing/${encodeURIComponent(listing.id)}`,
+              sortRank: 15,
+            });
+            continue;
+          }
+
+          // 3B. Turfs & Sports Courts vs Halls & Venues
           if (
             (isTurf || vert === 'booking_venue') &&
             isHubSwitchActive(moduleSwitches, 'booking_venues')
@@ -1287,28 +1433,63 @@ export function UnifiedBookingsHub({
             );
             const rate =
               rateMeta?.rate ?? (fallbackRate > 0 ? fallbackRate : 0);
-            const unitLabel = rateMeta?.unit === 'full_day' ? '/day' : '/hr';
+
+            // Classify strictly as Turf vs Hall based on sports/hourly vs half_day/full_day
+            const hasOnlyDayResources =
+              resources.length > 0 &&
+              resources.every(
+                (r) =>
+                  r.booking_unit === 'half_day' ||
+                  r.booking_unit === 'full_day'
+              );
+            const resolvedAsTurf = isTurf && !hasOnlyDayResources;
+
+            const derivedUnits = new Set<BookingCapabilityUnit>();
+            for (const r of resources) {
+              if (r.booking_unit === 'hourly' || r.booking_unit === 'slot') {
+                derivedUnits.add('hourly');
+              } else if (r.booking_unit === 'half_day') {
+                derivedUnits.add('half_day');
+              } else if (r.booking_unit === 'full_day') {
+                derivedUnits.add('full_day');
+              }
+            }
+            if (derivedUnits.size === 0) {
+              if (resolvedAsTurf) {
+                derivedUnits.add('hourly');
+              } else {
+                derivedUnits.add('half_day');
+                derivedUnits.add('full_day');
+              }
+            }
+
+            const unitLabel = resolvedAsTurf ? '/hr' : '/day';
 
             nextItems.push({
-              id: `${isTurf ? 'turf' : 'ven'}-${listing.id}`,
+              id: `${resolvedAsTurf ? 'turf' : 'hall'}-${listing.id}`,
               entityId: listing.id,
-              kind: isTurf ? 'turf' : 'venue',
-              verticalGroup: 'turfs_venues',
+              kind: resolvedAsTurf ? 'turf' : 'hall',
+              verticalGroup: resolvedAsTurf ? 'turfs' : 'halls',
+              bookingUnits: Array.from(derivedUnits),
               title,
               isSample,
               categoryPill:
                 listing.subcategory ||
-                (isTurf ? 'Turf & Sports' : 'Hall & Venue'),
+                (resolvedAsTurf ? 'Turf & Sports' : 'Hall & Venue'),
               locality: listing.locality,
               routeLine: listing.address || listing.locality,
               priceLabel:
                 rate > 0
                   ? `From ₹${Math.round(rate).toLocaleString('en-IN')}${unitLabel}`
-                  : 'Hourly / Slot Booking',
+                  : resolvedAsTurf
+                  ? 'Hourly Slot Booking'
+                  : 'Half & Full-Day Venue',
               numericPrice: rate > 0 ? rate : 999999,
               scheduleLine: liveSlotReady
-                ? 'Live hourly slot calendar'
-                : 'Direct call & slot enquiry',
+                ? resolvedAsTurf
+                  ? 'Live hourly availability'
+                  : 'Morning · Evening · Full Day'
+                : 'Direct call & enquiry',
               rating: listing.rating || 4.6,
               reviewCount: listing.reviewCount || 0,
               verified: Boolean(liveSlotReady || summary.is_verified),
@@ -1320,9 +1501,7 @@ export function UnifiedBookingsHub({
               resources,
               hasVirtualTour,
               virtualTourHref,
-              primaryCtaLabel: liveSlotReady
-                ? 'Book Slot →'
-                : 'Call / Enquire →',
+              primaryCtaLabel: liveSlotReady ? 'Book Slot' : 'Call / Enquire',
               primaryHref: liveSlotReady
                 ? `/listing/${encodeURIComponent(listing.id)}?book=1`
                 : `/listing/${encodeURIComponent(listing.id)}#enquire`,
@@ -1331,12 +1510,13 @@ export function UnifiedBookingsHub({
               shareUrl: liveSlotReady
                 ? `/listing/${encodeURIComponent(listing.id)}?book=1`
                 : `/listing/${encodeURIComponent(listing.id)}`,
-              sortRank: isTurf ? 11 : 12,
+              sortRank: resolvedAsTurf ? 11 : 13,
             });
           } else if (
             vert === 'hotel_stay' &&
             isHubSwitchActive(moduleSwitches, 'hotel_stays')
           ) {
+            if (summary.is_accepting_bookings === false) continue;
             const hasRooms =
               resources.length > 0 ||
               Number(
@@ -1344,51 +1524,69 @@ export function UnifiedBookingsHub({
               ) > 0;
             const entitled =
               bookingEntitledSet.has(listing.id) || caps.canBookVenueOrStay;
-            if (
-              !entitled ||
-              !hasRooms ||
-              summary.is_accepting_bookings === false
-            ) {
-              continue;
-            }
+            const liveStayReady = entitled && hasRooms;
+
             const rateMeta = minRatesMap.get(listing.id);
-            const fallbackRate = Number(summary.starting_rate_inr ?? 0);
-            const rate =
-              rateMeta?.rate ?? (fallbackRate > 0 ? fallbackRate : 0);
+            const fallbackRate = Number(
+              summary.starting_rate_inr ?? raw.price ?? 0
+            );
+            const nightlyRate =
+              rateMeta?.rate ?? (fallbackRate > 0 ? fallbackRate : null);
+            const monthlyExplicit = Number(summary.monthly_rate_inr ?? 0);
+            const isPgOrMonthly = STAY_MONTHLY_PATTERN.test(
+              `${title} ${listing.subcategory || ''} ${raw.short_description || ''}`
+            );
+            const monthlyRate =
+              monthlyExplicit > 0
+                ? monthlyExplicit
+                : isPgOrMonthly && nightlyRate
+                ? Math.round(nightlyRate * 25)
+                : null;
+
+            const stayUnits: BookingCapabilityUnit[] = [];
+            if (nightlyRate || !isPgOrMonthly) stayUnits.push('nightly');
+            if (monthlyRate || isPgOrMonthly) stayUnits.push('monthly');
+            if (stayUnits.length === 0) stayUnits.push('nightly');
 
             nextItems.push({
               id: `stay-${listing.id}`,
               entityId: listing.id,
               kind: 'stay',
               verticalGroup: 'stays',
+              bookingUnits: stayUnits,
+              nightlyRateInr: nightlyRate,
+              monthlyRateInr: monthlyRate,
               title,
               isSample,
-              categoryPill: listing.subcategory || 'Hotel & Stay',
+              categoryPill: listing.subcategory || 'Stay',
               locality: listing.locality,
               routeLine: listing.address || listing.locality,
-              priceLabel:
-                rate > 0
-                  ? `From ₹${Math.round(rate).toLocaleString('en-IN')}/night`
-                  : 'Check room rates',
-              numericPrice: rate > 0 ? rate : 999999,
-              scheduleLine: 'Instant nightly check-in calendar',
+              priceLabel: nightlyRate
+                ? `₹${Math.round(nightlyRate).toLocaleString('en-IN')}/night`
+                : monthlyRate
+                ? `₹${Math.round(monthlyRate).toLocaleString('en-IN')}/mo`
+                : 'Check room rates',
+              numericPrice: nightlyRate || monthlyRate || 999999,
+              scheduleLine: liveStayReady
+                ? 'Live room inventory'
+                : 'Direct call & enquiry',
               rating: listing.rating || 4.6,
               reviewCount: listing.reviewCount || 0,
-              verified: true,
+              verified: Boolean(liveStayReady || summary.is_verified),
               thumbnailUrl: img,
               phone: listing.contactPhone || null,
               hubId: listing.hub_id || null,
-              entitled: true,
-              hasResources: true,
+              entitled: liveStayReady,
+              hasResources: hasRooms,
               resources,
               hasVirtualTour,
               virtualTourHref,
-              primaryCtaLabel: 'Book Room →',
+              primaryCtaLabel: liveStayReady ? 'Select Room' : 'Call / Enquire',
               primaryHref: `/listing/${encodeURIComponent(listing.id)}?book=1`,
               mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
               shareUrl: `/listing/${encodeURIComponent(listing.id)}?book=1`,
-              sortRank: 14,
+              sortRank: 12,
             });
           } else if (
             vert === 'restaurant_food' &&
@@ -1408,14 +1606,15 @@ export function UnifiedBookingsHub({
               entityId: listing.id,
               kind: 'table',
               verticalGroup: 'tables',
+              bookingUnits: ['table_slot'],
               title,
               isSample,
-              categoryPill: 'Table Reservation',
+              categoryPill: 'Dining Table',
               locality: listing.locality,
               routeLine: listing.address || listing.locality,
               priceLabel: 'Free Table Hold',
               numericPrice: 0,
-              scheduleLine: 'Lunch 11a–3p · Dinner 6p–10p',
+              scheduleLine: 'Lunch 12p–2:30p · Dinner 6:30p–9:30p',
               rating: listing.rating || 4.5,
               reviewCount: listing.reviewCount || 0,
               verified: true,
@@ -1427,59 +1626,18 @@ export function UnifiedBookingsHub({
               resources: [],
               hasVirtualTour,
               virtualTourHref,
-              primaryCtaLabel: 'Reserve Table →',
+              primaryCtaLabel: 'Reserve Table',
               primaryHref: `/listing/${encodeURIComponent(listing.id)}`,
               mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
               shareUrl: `/listing/${encodeURIComponent(listing.id)}`,
               sortRank: 16,
             });
-          } else if (
-            vert === 'real_estate' &&
-            isHubSwitchActive(moduleSwitches, 'real_estate')
-          ) {
-            const acceptsVisits = summary.accepts_site_visits !== false;
-            if (!acceptsVisits) continue;
-            const rawPrice = Number(summary.price_inr ?? 0);
-            nextItems.push({
-              id: `vis-${listing.id}`,
-              entityId: listing.id,
-              kind: 'visit',
-              verticalGroup: 'tables',
-              title,
-              isSample,
-              categoryPill: 'Property Visit',
-              locality: listing.locality,
-              routeLine: listing.address || listing.locality,
-              priceLabel:
-                rawPrice > 0
-                  ? `₹${Math.round(rawPrice).toLocaleString('en-IN')}`
-                  : 'Verified Property',
-              numericPrice: rawPrice > 0 ? rawPrice : 999999,
-              scheduleLine: 'Guided site viewing slot',
-              rating: listing.rating || 4.5,
-              reviewCount: listing.reviewCount || 0,
-              verified: Boolean(summary.patta_verified || summary.site_verified),
-              thumbnailUrl: img,
-              phone: listing.contactPhone || null,
-              hubId: listing.hub_id || null,
-              entitled: false,
-              hasResources: false,
-              resources: [],
-              hasVirtualTour,
-              virtualTourHref,
-              primaryCtaLabel: 'Schedule Visit →',
-              primaryHref: `/listing/${encodeURIComponent(listing.id)}`,
-              mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
-              pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
-              shareUrl: `/listing/${encodeURIComponent(listing.id)}`,
-              sortRank: 24,
-            });
           }
         }
       }
 
-      // 4. Upcoming Events
+      // 4. Community Events (Bulletins category='event')
       if (
         evtRes.status === 'fulfilled' &&
         !evtRes.value.error &&
@@ -1509,6 +1667,7 @@ export function UnifiedBookingsHub({
           const formattedDate = new Date(eventDateMs).toLocaleDateString(
             'en-IN',
             {
+              weekday: 'short',
               day: 'numeric',
               month: 'short',
               timeZone: 'Asia/Kolkata',
@@ -1524,14 +1683,19 @@ export function UnifiedBookingsHub({
             entityId: id,
             kind: 'event',
             verticalGroup: 'events',
+            bookingUnits: ['ticket'],
             title,
             isSample,
-            categoryPill: 'Event & RSVP',
+            categoryPill: 'Community Event',
             locality: activeHubName,
             routeLine: String(raw.excerpt || `Hosted in ${activeHubName}`),
-            priceLabel: 'Open Entry / RSVP',
+            priceLabel: 'Open Entry',
+            eventEntryLabel: 'Open Entry',
             numericPrice: 0,
-            scheduleLine: `Scheduled · ${formattedDate}`,
+            scheduleLine: `${formattedDate} · 6:00 PM`,
+            eventDateYmd,
+            eventHour: 18,
+            eventTimeLabel: '6:00 PM',
             rating: 4.8,
             reviewCount: 0,
             verified: true,
@@ -1541,9 +1705,7 @@ export function UnifiedBookingsHub({
             entitled: true,
             hasResources: true,
             resources: [],
-            eventDateYmd,
-            eventHour: 17,
-            primaryCtaLabel: 'RSVP Pass →',
+            primaryCtaLabel: 'Get Tickets',
             primaryHref: '/bulletin',
             mapFocusHref: linkedListing
               ? `/explore?focusListing=${encodeURIComponent(linkedListing)}`
@@ -1579,13 +1741,14 @@ export function UnifiedBookingsHub({
     void loadMySchedule();
   }, [loadMySchedule]);
 
-  // Vertical counts for pills
+  // Live counts per vertical tab
   const verticalCounts = useMemo(() => {
     const counts: Record<BookingsHubVertical, number> = {
       all: items.length,
-      turfs_venues: 0,
+      turfs: 0,
       stays: 0,
-      bus_vehicles: 0,
+      travel: 0,
+      halls: 0,
       tables: 0,
       events: 0,
     };
@@ -1595,22 +1758,72 @@ export function UnifiedBookingsHub({
     return counts;
   }, [items]);
 
-  // Filter items by vertical, transport subtype, locality, and query
-  const baseFilteredItems = useMemo(() => {
+  // Travel route/vehicle filter options (supports /vehicles?type=... AND live routes)
+  const travelFilterOptions = useMemo<CustomSelectOption[]>(() => {
+    const opts: CustomSelectOption[] = [
+      { value: 'all', label: 'All Routes & Vehicles', triggerLabel: 'All Routes' },
+      { value: 'type:bus', label: 'Inter-City Buses', triggerLabel: 'Buses' },
+      { value: 'type:cruiser_sumo', label: 'Sumo & Cruisers', triggerLabel: 'Sumo/Cruiser' },
+      { value: 'type:cab_sedan', label: 'Cabs & Sedans', triggerLabel: 'Cabs' },
+      { value: 'type:mini_van', label: 'Mini Vans & Pickups', triggerLabel: 'Vans' },
+      { value: 'type:two_wheeler', label: 'Two Wheelers', triggerLabel: '2-Wheelers' },
+    ];
+    const seenRoutes = new Set<string>();
+    for (const item of items) {
+      if (item.verticalGroup !== 'travel' || !item.routeLine) continue;
+      const route = item.routeLine.trim();
+      if (!route || seenRoutes.has(route)) continue;
+      seenRoutes.add(route);
+      if (seenRoutes.size <= 10) {
+        opts.push({
+          value: `route:${route}`,
+          label: route,
+          triggerLabel: route,
+        });
+      }
+    }
+    return opts;
+  }, [items]);
+
+  // Filtered & sorted items
+  const visibleItems = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
-    return items.filter((item) => {
+    const filtered = items.filter((item) => {
       if (activeVertical !== 'all' && item.verticalGroup !== activeVertical) {
         return false;
       }
-      if (activeVertical === 'bus_vehicles' && transportFilter !== 'all') {
-        if (transportFilter === 'bus' && item.kind !== 'bus') return false;
+
+      if (activeVertical === 'travel') {
         if (
-          transportFilter !== 'bus' &&
-          (item.kind !== 'vehicle' || item.vehicleSubType !== transportFilter)
+          travelModeFilter !== 'all' &&
+          item.travelMode &&
+          item.travelMode !== travelModeFilter
         ) {
           return false;
         }
+        if (routeOrTypeFilter !== 'all') {
+          if (routeOrTypeFilter === 'type:bus' && item.kind !== 'bus') {
+            return false;
+          } else if (routeOrTypeFilter.startsWith('type:')) {
+            const sub = routeOrTypeFilter.slice(5);
+            if (item.kind !== 'vehicle' || item.vehicleSubType !== sub) {
+              return false;
+            }
+          } else if (routeOrTypeFilter.startsWith('route:')) {
+            const targetRoute = routeOrTypeFilter.slice(6);
+            if ((item.routeLine || '').trim() !== targetRoute) {
+              return false;
+            }
+          }
+        }
       }
+
+      if (activeVertical === 'events') {
+        if (!isDateWithinEventsHorizon(item.eventDateYmd, eventsHorizon, todayYmd)) {
+          return false;
+        }
+      }
+
       if (localityFilter && localityFilter !== 'all') {
         const locRecord = {
           locality: item.locality,
@@ -1621,27 +1834,46 @@ export function UnifiedBookingsHub({
           matchesLocalityKeyword(locRecord, localityFilter, hubLocalities);
         if (!locOk) return false;
       }
+
       if (q) {
         const hay = `${item.title} ${item.categoryPill} ${item.locality} ${item.routeLine || ''} ${item.scheduleLine}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+
+    const sorted = [...filtered];
+    if (sortMode === 'lowest_price') {
+      sorted.sort((a, b) => a.numericPrice - b.numericPrice);
+    } else if (sortMode === 'top_rated') {
+      sorted.sort((a, b) => b.rating - a.rating);
+    } else {
+      sorted.sort((a, b) => {
+        if (a.entitled !== b.entitled) return a.entitled ? -1 : 1;
+        if (a.sortRank !== b.sortRank) return a.sortRank - b.sortRank;
+        return b.rating - a.rating;
+      });
+    }
+    return sorted;
   }, [
     items,
     activeVertical,
-    transportFilter,
+    travelModeFilter,
+    routeOrTypeFilter,
+    eventsHorizon,
+    todayYmd,
     localityFilter,
     hubLocalities,
     debouncedQuery,
+    sortMode,
   ]);
 
-  // Compute live open-slot counts by hour for Clock Filter Popover
+  // Open counts per hour for Turfs Clock Filter Popover
   const openCountsByHour = useMemo(() => {
     const counts = new Map<number, number>();
     for (const h of TIMELINE_HOURS) counts.set(h, 0);
-    for (const item of baseFilteredItems) {
-      if (item.kind === 'stay') continue;
+    for (const item of visibleItems) {
+      if (item.kind !== 'turf' || !item.entitled) continue;
       const cells = computeItemHourlyCells(
         item,
         selectedDate,
@@ -1649,240 +1881,585 @@ export function UnifiedBookingsHub({
         nowIst
       );
       for (const c of cells) {
-        if (
-          c.status === 'available' ||
-          c.status === 'limited' ||
-          c.status === 'departure' ||
-          c.status === 'event'
-        ) {
+        if (c.status === 'available' || c.status === 'limited') {
           counts.set(c.hour, (counts.get(c.hour) || 0) + 1);
         }
       }
     }
     return counts;
-  }, [baseFilteredItems, selectedDate, occupancyByResource, nowIst]);
+  }, [visibleItems, selectedDate, occupancyByResource, nowIst]);
 
-  // Apply time-window filter + sort mode
-  const filteredItems = useMemo(() => {
-    const afterTime =
-      timeWindow.band === 'all'
-        ? baseFilteredItems
-        : baseFilteredItems.filter((item) => {
-            if (item.kind === 'stay') return true;
-            const cells = computeItemHourlyCells(
-              item,
-              selectedDate,
-              occupancyByResource,
-              nowIst
-            );
-            return cells.some(
-              (c) =>
-                c.hour >= timeWindow.startHour &&
-                c.hour <= timeWindow.endHour &&
-                (c.status === 'available' ||
-                  c.status === 'limited' ||
-                  c.status === 'departure' ||
-                  c.status === 'event')
-            );
-          });
-
-    const sorted = [...afterTime];
-    if (sortMode === 'lowest_price') {
-      sorted.sort((a, b) => a.numericPrice - b.numericPrice);
-    } else if (sortMode === 'top_rated') {
-      sorted.sort((a, b) => b.rating - a.rating);
-    } else {
-      sorted.sort((a, b) => {
-        if (a.sortRank !== b.sortRank) return a.sortRank - b.sortRank;
-        return b.rating - a.rating;
-      });
-    }
-    return sorted;
-  }, [
-    baseFilteredItems,
-    timeWindow,
-    selectedDate,
-    occupancyByResource,
-    nowIst,
-    sortMode,
-  ]);
-
-  const myScheduleCount = Math.max(
-    myScheduleItems.length,
-    (liveBadges?.bookingsActive ?? 0) + (liveBadges?.vehiclesActive ?? 0)
+  const rollingDateStrip = useMemo(
+    () => buildRollingDateStrip(todayYmd, selectedDate, 7),
+    [todayYmd, selectedDate]
   );
 
-  const handleDateChange = (nextYmd: string) => {
-    setSelectedDate(nextYmd);
-    if (stayCheckOut <= nextYmd) {
-      setStayCheckOut(addDaysToYmd(nextYmd, 1));
+  const safeCheckOut =
+    stayCheckOut > selectedDate ? stayCheckOut : addDaysToYmd(selectedDate, 1);
+  const nightsCount = diffYmdDays(selectedDate, safeCheckOut);
+
+  const myPassesCount = Math.max(
+    myScheduleItems.length,
+    (liveBadges.bookingsActive || 0) + (liveBadges.vehiclesActive || 0)
+  );
+
+  const hasActiveSearchFilters = Boolean(
+    debouncedQuery.trim() || localityFilter !== 'all' || sortMode !== 'featured'
+  );
+
+  const getSavedItemType = (item: UnifiedScheduleItem): SavedItemType => {
+    if (item.kind === 'vehicle') return 'vehicle';
+    if (item.kind === 'event') return 'bulletin';
+    return 'listing';
+  };
+
+  const handleToggleSave = (item: UnifiedScheduleItem) => {
+    void toggleSave(getSavedItemType(item), item.entityId);
+  };
+
+  const handleSelectSingleDate = (ymd: string) => {
+    setSelectedDate(ymd);
+    if (stayCheckOut <= ymd) {
+      setStayCheckOut(addDaysToYmd(ymd, 1));
     }
   };
 
+  const handleSelectStayRange = (checkInYmd: string, checkOutYmd: string) => {
+    setSelectedDate(checkInYmd);
+    setStayCheckOut(
+      checkOutYmd > checkInYmd ? checkOutYmd : addDaysToYmd(checkInYmd, 1)
+    );
+  };
+
   return (
-    <div className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] pb-24">
-      {/* COMPACT STICKY SCHEDULING COMMAND BAR */}
-      <div className="sticky top-0 z-30 border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md">
-        <div className="mx-auto max-w-7xl px-3 sm:px-5 py-2.5 space-y-2">
-          {/* Row 1: Vertical Switcher Pills (Framer Motion layoutId) + Right-Side My Schedule (N) */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-contain no-scrollbar py-0.5">
-              {VERTICAL_PILLS.map((pill) => {
-                const active = activeVertical === pill.id;
-                const count = verticalCounts[pill.id];
+    <div className="min-h-dvh w-full overflow-x-clip bg-[var(--ps-bg)] text-[var(--ps-text)]">
+      {/* SLEEK 2-ROW STICKY COMMAND HEADER */}
+      <div className="sticky top-[var(--app-header-height,56px)] z-30 border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md">
+        <div className="mx-auto max-w-6xl px-3 sm:px-5">
+          {/* ROW 1: 6-Vertical Tabs + Separated Right Utility Cluster (My Passes + Search) */}
+          <div className="flex items-center gap-2 py-2">
+            <div
+              role="tablist"
+              aria-label="Booking categories"
+              className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {VERTICAL_TABS.map((tab) => {
+                const count = verticalCounts[tab.id];
+                const isActive = activeVertical === tab.id;
+                const isEmpty = !isLoading && tab.id !== 'all' && count === 0;
                 return (
                   <button
-                    key={pill.id}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setActiveVertical(pill.id)}
-                    className={`relative shrink-0 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-extrabold transition-colors cursor-pointer ${
-                      active
-                        ? 'text-[var(--btn-primary-fg)]'
-                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveVertical(tab.id)}
+                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition ${
+                      isActive
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                        : isEmpty
+                        ? 'border-transparent bg-transparent text-[var(--ps-text-muted)] opacity-50 hover:opacity-80'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
                     }`}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId={
-                          prefersReducedMotion
-                            ? undefined
-                            : 'bookings-vertical-pill'
-                        }
-                        transition={{
-                          type: 'spring',
-                          stiffness: 420,
-                          damping: 32,
-                        }}
-                        className="absolute inset-0 rounded-xl bg-[var(--btn-primary-bg)]"
-                      />
+                    {getTabIcon(tab.id)}
+                    <span>{tab.label}</span>
+                    {count > 0 && (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-black leading-none ${
+                          isActive
+                            ? 'bg-black/15 text-[var(--ps-accent-fg)] dark:bg-white/15'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                        }`}
+                      >
+                        {count}
+                      </span>
                     )}
-                    <span className="relative z-10 hidden sm:inline">
-                      {pill.label}
-                    </span>
-                    <span className="relative z-10 sm:hidden">
-                      {pill.shortLabel}
-                    </span>
-                    <span
-                      className={`relative z-10 rounded-md px-1.5 py-0.5 text-[10px] font-black ${
-                        active
-                          ? 'bg-white/20 text-[var(--btn-primary-fg)]'
-                          : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
-                      }`}
-                    >
-                      {count}
-                    </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShowMySchedule((v) => !v)}
-                aria-expanded={showMySchedule}
-                data-testid="my-schedule-toggle"
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
-                  showMySchedule
-                    ? 'border-[var(--ps-accent)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
-                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
-                }`}
-              >
-                <QrCode className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden xs:inline">My Schedule</span>
-                <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-black text-[var(--ps-text)]">
-                  {myScheduleCount}
-                </span>
-              </button>
+            {/* Separated Right Utility Cluster */}
+            <div className="flex shrink-0 items-center gap-1.5 border-l border-[var(--ps-border)] pl-2">
+              {user?.id && (
+                <button
+                  type="button"
+                  onClick={() => setShowMyPasses((prev) => !prev)}
+                  aria-expanded={showMyPasses}
+                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-extrabold transition ${
+                    showMyPasses
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
+                  }`}
+                >
+                  <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">My Passes</span>
+                  <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-black/10 px-1 text-[10px] font-black dark:bg-white/15">
+                    {myPassesCount}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
-                onClick={() => {
-                  void loadBookingsData();
-                  void loadMySchedule();
-                }}
-                aria-label="Refresh live schedules"
-                className="inline-flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)] cursor-pointer"
+                onClick={() => setShowSearchBar((prev) => !prev)}
+                aria-label="Toggle search and filters"
+                aria-expanded={showSearchBar}
+                className={`relative flex h-10 w-10 min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl border transition ${
+                  showSearchBar || hasActiveSearchFilters
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
+                }`}
               >
-                <RefreshCw
-                  className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
+                {showSearchBar ? (
+                  <X className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Search className="h-4 w-4" aria-hidden="true" />
+                )}
+                {!showSearchBar && hasActiveSearchFilters && (
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-500" />
+                )}
               </button>
             </div>
           </div>
 
-          {/* Slim Slide-Down "My Schedule" Strip */}
+          {/* ROW 2: CONTEXT-ADAPTIVE TIME BAR (Strictly Changes Per Active Tab) */}
+          <div className="flex items-center gap-2 border-t border-[var(--ps-border)]/70 py-2">
+            {/* ALL: 7-day rolling strip + Calendar button */}
+            {activeVertical === 'all' && (
+              <>
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {rollingDateStrip.map((day) => {
+                    const isActive = day.ymd === selectedDate;
+                    return (
+                      <button
+                        key={day.ymd}
+                        type="button"
+                        onClick={() => handleSelectSingleDate(day.ymd)}
+                        className={`inline-flex min-h-[38px] shrink-0 items-center rounded-xl border px-3 text-xs font-extrabold transition ${
+                          isActive
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
+                        }`}
+                      >
+                        {day.topLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCalendarModal({ open: true, mode: 'single' })}
+                  aria-label="Open calendar to jump to any date"
+                  className="flex h-10 w-10 min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+                >
+                  <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </>
+            )}
+
+            {/* TURFS: 7-day strip + single Time-of-Day clock chip + Calendar icon */}
+            {activeVertical === 'turfs' && (
+              <>
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {rollingDateStrip.map((day) => {
+                    const isActive = day.ymd === selectedDate;
+                    return (
+                      <button
+                        key={day.ymd}
+                        type="button"
+                        onClick={() => handleSelectSingleDate(day.ymd)}
+                        className={`inline-flex min-h-[38px] shrink-0 items-center rounded-xl border px-2.5 text-xs font-extrabold transition ${
+                          isActive
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
+                        }`}
+                      >
+                        {day.topLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <BookingsClockFilterPopover
+                    value={timeWindow}
+                    onChange={setTimeWindow}
+                    openCountsByHour={openCountsByHour}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCalendarModal({ open: true, mode: 'single' })}
+                    aria-label="Pick another turf date"
+                    className="flex h-10 w-10 min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+                  >
+                    <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* STAYS: Check-in → Check-out Range Pill + Compact Guests Stepper */}
+            {activeVertical === 'stays' && (
+              <div className="flex w-full items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCalendarModal({ open: true, mode: 'range' })}
+                  className="inline-flex min-h-[40px] min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-left text-xs font-extrabold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] sm:max-w-xs"
+                >
+                  <CalendarDays className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
+                  <span className="truncate">
+                    {formatShortRangeDates(selectedDate, safeCheckOut)}
+                  </span>
+                  <span className="ml-auto shrink-0 rounded-md bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-black text-[var(--ps-text-muted)]">
+                    {nightsCount}n
+                  </span>
+                </button>
+
+                <div className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setGuestsCount((g) => Math.max(1, g - 1))}
+                    aria-label="Decrease guests"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface)]"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="inline-flex items-center gap-1 px-1 text-xs font-extrabold text-[var(--ps-text)]">
+                    <Users className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+                    {guestsCount}
+                    <span className="hidden xs:inline">
+                      Guest{guestsCount === 1 ? '' : 's'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setGuestsCount((g) => Math.min(12, g + 1))}
+                    aria-label="Increase guests"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* TRAVEL: 7-day strip + Scheduled|Charter pill + Route/Vehicle filter */}
+            {activeVertical === 'travel' && (
+              <div className="flex w-full items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {rollingDateStrip.slice(0, 5).map((day) => {
+                  const isActive = day.ymd === selectedDate;
+                  return (
+                    <button
+                      key={day.ymd}
+                      type="button"
+                      onClick={() => handleSelectSingleDate(day.ymd)}
+                      className={`inline-flex min-h-[38px] shrink-0 items-center rounded-xl border px-2.5 text-xs font-extrabold transition ${
+                        isActive
+                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                          : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
+                      }`}
+                    >
+                      {day.topLabel}
+                    </button>
+                  );
+                })}
+
+                <div className="inline-flex shrink-0 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5">
+                  {(['all', 'scheduled', 'charter'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setTravelModeFilter(mode)}
+                      className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-extrabold capitalize transition ${
+                        travelModeFilter === mode
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="w-[140px] shrink-0">
+                  <CustomSelectModal
+                    label="Route or Vehicle"
+                    hideLabel
+                    value={routeOrTypeFilter}
+                    onChange={setRouteOrTypeFilter}
+                    options={travelFilterOptions}
+                    triggerClassName="!min-h-[38px] !h-[38px] !rounded-xl !px-2.5 !text-xs !font-bold"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* HALLS: Month Date Picker Pill + Any | Half-Day | Full-Day */}
+            {activeVertical === 'halls' && (
+              <div className="flex w-full items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCalendarModal({ open: true, mode: 'single' })}
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-extrabold text-[var(--ps-text)] transition hover:border-[var(--ps-accent)]"
+                >
+                  <CalendarDays className="h-4 w-4 opacity-75" aria-hidden="true" />
+                  <span>{formatNavigatorDate(selectedDate)}</span>
+                </button>
+
+                <div className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5">
+                  {(
+                    [
+                      { id: 'any', label: 'Any' },
+                      { id: 'half_day', label: 'Half-Day' },
+                      { id: 'full_day', label: 'Full-Day' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setHallDuration(opt.id)}
+                      className={`min-h-[34px] rounded-lg px-2.5 text-[11px] font-extrabold transition ${
+                        hallDuration === opt.id
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* TABLES: Today | Tomorrow | Date + Meal chip + Guests stepper */}
+            {activeVertical === 'tables' && (
+              <div className="flex w-full items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="inline-flex shrink-0 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSingleDate(todayYmd)}
+                    className={`min-h-[34px] rounded-lg px-2.5 text-[11px] font-extrabold transition ${
+                      selectedDate === todayYmd
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSingleDate(tomorrowYmd)}
+                    className={`min-h-[34px] rounded-lg px-2.5 text-[11px] font-extrabold transition ${
+                      selectedDate === tomorrowYmd
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    Tomorrow
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalendarModal({ open: true, mode: 'single' })}
+                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold transition ${
+                      selectedDate !== todayYmd && selectedDate !== tomorrowYmd
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    <CalendarDays className="h-3 w-3" aria-hidden="true" />
+                    {selectedDate !== todayYmd && selectedDate !== tomorrowYmd
+                      ? formatNavigatorDate(selectedDate)
+                      : 'Date'}
+                  </button>
+                </div>
+
+                <div className="inline-flex shrink-0 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5">
+                  {(
+                    [
+                      { id: 'any', label: 'All' },
+                      { id: 'lunch', label: 'Lunch' },
+                      { id: 'dinner', label: 'Dinner' },
+                    ] as const
+                  ).map((meal) => (
+                    <button
+                      key={meal.id}
+                      type="button"
+                      onClick={() => setTableMealBand(meal.id)}
+                      className={`min-h-[34px] rounded-lg px-2.5 text-[11px] font-extrabold transition ${
+                        tableMealBand === meal.id
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {meal.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="ml-auto inline-flex min-h-[38px] shrink-0 items-center gap-0.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1">
+                  <button
+                    type="button"
+                    onClick={() => setGuestsCount((g) => Math.max(1, g - 1))}
+                    aria-label="Decrease dining guests"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface)]"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="inline-flex items-center gap-1 px-1 text-xs font-extrabold text-[var(--ps-text)]">
+                    <Users className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+                    {guestsCount}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setGuestsCount((g) => Math.min(16, g + 1))}
+                    aria-label="Increase dining guests"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* EVENTS: Upcoming | This Week | This Month (Zero hourly/clock controls) */}
+            {activeVertical === 'events' && (
+              <div className="flex w-full items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {(
+                  [
+                    { id: 'upcoming', label: 'Upcoming' },
+                    { id: 'this_week', label: 'This Week' },
+                    { id: 'this_month', label: 'This Month' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setEventsHorizon(opt.id)}
+                    className={`inline-flex min-h-[38px] shrink-0 items-center rounded-xl border px-3.5 text-xs font-extrabold transition ${
+                      eventsHorizon === opt.id
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* EXPANDABLE INLINE SEARCH + LOCALITY + SORT BAR (Revealed on Search Tap) */}
           <AnimatePresence initial={false}>
-            {showMySchedule && (
+            {showSearchBar && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="overflow-hidden border-t border-[var(--ps-border)]/70"
+              >
+                <div className="grid grid-cols-1 gap-2 py-2.5 sm:grid-cols-[1fr_180px_140px]">
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ps-text-muted)]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={searchInput}
+                      onChange={(e) => setSearchInput(e.target.value)}
+                      placeholder="Search turfs, stays, buses, halls, tables..."
+                      className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] pl-9 pr-9 text-xs font-semibold text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
+                    />
+                    {searchInput && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchInput('')}
+                        aria-label="Clear search"
+                        className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <LocalityTreeSelect
+                    value={localityFilter}
+                    onChange={setLocalityFilter}
+                    includeAllOption
+                    allOptionValue="all"
+                    allOptionLabel="All Localities"
+                    compact
+                    hideLabel
+                    label="Locality"
+                  />
+
+                  <CustomSelectModal
+                    label="Sort"
+                    hideLabel
+                    value={sortMode}
+                    onChange={(v) => setSortMode((v as SortMode) || 'featured')}
+                    options={SORT_OPTIONS}
+                    triggerClassName="!min-h-[44px] !h-11 !rounded-xl !text-xs !font-bold"
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* SLIM SLIDE-DOWN MY PASSES DRAWER (Signed-in Users Only) */}
+          <AnimatePresence initial={false}>
+            {user?.id && showMyPasses && (
               <motion.div
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: 'auto', opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="overflow-hidden"
+                className="overflow-hidden border-t border-[var(--ps-border)]/70"
               >
-                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="py-2.5">
+                  <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      Active Bookings &amp; Passes
+                      Active Passes &amp; Upcoming Bookings
                     </span>
-                    <div className="flex items-center gap-2">
-                      <Link
-                        href="/activity"
-                        className="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--ps-accent)] hover:underline"
-                      >
-                        Open All in Activity
-                        <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => setShowMySchedule(false)}
-                        aria-label="Hide my schedule strip"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--ps-border)] text-[var(--ps-text-muted)] cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
+                    <Link
+                      href="/activity"
+                      className="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--ps-accent)] hover:underline"
+                    >
+                      All QR Passes
+                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                    </Link>
                   </div>
 
-                  {!user ? (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs">
-                      <span className="text-[var(--ps-text-muted)]">
-                        Sign in to see your active QR passes, bus seats &amp; turf slots.
-                      </span>
-                      <Link
-                        href="/login?next=/bookings"
-                        className="shrink-0 rounded-lg bg-[var(--btn-primary-bg)] px-3 py-1.5 text-[11px] font-extrabold text-[var(--btn-primary-fg)]"
-                      >
-                        Sign In
-                      </Link>
+                  {isLoadingMySchedule ? (
+                    <div className="flex gap-2 overflow-hidden">
+                      <div className="dd-shimmer h-14 w-56 rounded-xl" />
+                      <div className="dd-shimmer h-14 w-56 rounded-xl" />
                     </div>
-                  ) : isLoadingMySchedule ? (
-                    <div className="h-12 rounded-xl dd-shimmer" />
                   ) : myScheduleItems.length === 0 ? (
-                    <p className="px-1 py-1 text-xs text-[var(--ps-text-muted)]">
-                      No upcoming active bookings yet — tap any open green slot below to book instantly.
+                    <p className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-3 py-2.5 text-xs font-medium text-[var(--ps-text-muted)]">
+                      No upcoming confirmed passes yet. Tap any slot or departure below to book instantly.
                     </p>
                   ) : (
-                    <div className="flex gap-2 overflow-x-auto overscroll-contain pb-0.5 no-scrollbar">
-                      {myScheduleItems.map((entry) => (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-0.5 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      {myScheduleItems.map((pass) => (
                         <Link
-                          key={entry.id}
-                          href={entry.href}
-                          className="flex min-w-[230px] max-w-[260px] shrink-0 items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 hover:border-[var(--ps-accent)] transition-colors"
+                          key={pass.id}
+                          href={pass.href}
+                          className="flex min-w-[220px] max-w-[260px] shrink-0 items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2 transition hover:border-[var(--ps-accent)]"
                         >
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-black text-[var(--ps-text)]">
-                              {entry.title}
+                            <p className="truncate text-xs font-extrabold text-[var(--ps-text)]">
+                              {pass.title}
                             </p>
-                            <p className="truncate text-[10px] text-[var(--ps-text-muted)]">
-                              {entry.whenLabel} · {entry.subtitle}
+                            <p className="truncate text-[11px] font-medium text-[var(--ps-text-muted)]">
+                              {pass.whenLabel} · {pass.subtitle}
                             </p>
                           </div>
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--btn-primary-bg)] px-2 py-1 text-[10px] font-extrabold text-[var(--btn-primary-fg)]">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2 py-1 text-[10px] font-black text-[var(--ps-accent-fg)]">
                             <QrCode className="h-3 w-3" aria-hidden="true" />
-                            Pass
+                            QR
                           </span>
                         </Link>
                       ))}
@@ -1892,182 +2469,20 @@ export function UnifiedBookingsHub({
               </motion.div>
             )}
           </AnimatePresence>
-
-          {/* Row 2: View Switcher + Compact Date Navigator + Clock Filter + Search / Locality / Sort */}
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Segmented View Switcher: Hourly | Week | Month | List */}
-            <div className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5">
-              {VIEW_MODES.map((m) => {
-                const active = viewMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setViewMode(m.id)}
-                    className={`inline-flex min-h-[40px] items-center gap-1 rounded-lg px-2.5 sm:px-3 text-xs font-extrabold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
-                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                    }`}
-                  >
-                    {m.id === 'hourly' && (
-                      <Clock className="h-3.5 w-3.5 hidden sm:block" aria-hidden="true" />
-                    )}
-                    {m.id === 'week' && (
-                      <LayoutGrid className="h-3.5 w-3.5 hidden sm:block" aria-hidden="true" />
-                    )}
-                    {m.id === 'month' && (
-                      <Calendar className="h-3.5 w-3.5 hidden sm:block" aria-hidden="true" />
-                    )}
-                    {m.id === 'list' && (
-                      <List className="h-3.5 w-3.5 hidden sm:block" aria-hidden="true" />
-                    )}
-                    <span>{m.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Compact Date Navigator: < · Wed, 16 Dec · > + Today */}
-            <div className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5">
-              <button
-                type="button"
-                onClick={() => handleDateChange(addDaysToYmd(selectedDate, -1))}
-                aria-label="Previous day"
-                className="inline-flex h-10 w-9 items-center justify-center rounded-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('month')}
-                title="Open month calendar"
-                className="inline-flex min-h-[40px] items-center gap-1 px-2 text-xs font-black text-[var(--ps-text)] hover:text-[var(--ps-accent)] whitespace-nowrap cursor-pointer"
-              >
-                <CalendarDays className="h-3.5 w-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
-                <span>{formatNavigatorDate(selectedDate)}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDateChange(addDaysToYmd(selectedDate, 1))}
-                aria-label="Next day"
-                className="inline-flex h-10 w-9 items-center justify-center rounded-lg text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-              {selectedDate !== todayYmd && (
-                <button
-                  type="button"
-                  onClick={() => handleDateChange(todayYmd)}
-                  className="mr-0.5 rounded-lg bg-[var(--ps-surface-alt)] px-2 py-1.5 text-[11px] font-extrabold text-[var(--ps-text)] hover:bg-[var(--btn-primary-bg)] hover:text-[var(--btn-primary-fg)] cursor-pointer"
-                >
-                  Today
-                </button>
-              )}
-            </div>
-
-            {/* Interactive Clock / Time Window Popover Trigger */}
-            <BookingsClockFilterPopover
-              value={timeWindow}
-              onChange={setTimeWindow}
-              openCountsByHour={openCountsByHour}
-            />
-
-            {/* Compact Search + Locality + Sort */}
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <div className="relative min-w-[140px] flex-1">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="Search turf, hotel, bus, café..."
-                  className="h-11 min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-8 pr-8 text-xs font-medium text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-[var(--ps-accent)] focus:outline-none"
-                />
-                {searchInput && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchInput('')}
-                    aria-label="Clear search"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-
-              <div className="w-[136px] sm:w-[155px] shrink-0">
-                <LocalityTreeSelect
-                  value={localityFilter}
-                  onChange={(val) => setLocalityFilter(val || 'all')}
-                  includeAllOption
-                  allOptionValue="all"
-                  allOptionLabel="All Areas"
-                  compact
-                  hideLabel
-                  label="Filter Locality"
-                />
-              </div>
-
-              <div className="w-[104px] sm:w-[120px] shrink-0">
-                <CustomSelectModal
-                  label="Sort Listings"
-                  hideLabel
-                  value={sortMode}
-                  onChange={(v) => setSortMode(v as SortMode)}
-                  options={SORT_OPTIONS}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Bus & Vehicles Sub-Filter Chips (preserves /vehicles?type=... backward compatibility) */}
-          {activeVertical === 'bus_vehicles' && (
-            <div className="flex items-center gap-1.5 overflow-x-auto overscroll-contain no-scrollbar pt-0.5">
-              {(
-                [
-                  { id: 'all', label: 'All Transport' },
-                  { id: 'bus', label: 'Inter-City Buses' },
-                  { id: 'cruiser_sumo', label: 'Sumo / Cruiser' },
-                  { id: 'cab_sedan', label: 'Cab / Sedan' },
-                  { id: 'mini_van', label: 'Bolero / Van' },
-                  { id: 'two_wheeler', label: '2-Wheeler' },
-                ] as const
-              ).map((chip) => {
-                const active = transportFilter === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => setTransportFilter(chip.id)}
-                    className={`shrink-0 inline-flex min-h-[36px] items-center rounded-lg border px-2.5 text-[11px] font-extrabold transition-colors cursor-pointer ${
-                      active
-                        ? 'border-[var(--ps-accent)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
       </div>
 
-      {/* MAIN INTERACTIVE SCHEDULING STAGE */}
-      <main className="mx-auto max-w-7xl px-3 sm:px-5 pt-4 space-y-4">
+      {/* MAIN CONTENT GRID WITH GENEROUS BOTTOM CLEARANCE */}
+      <main className="mx-auto max-w-6xl px-3 pb-36 pt-4 sm:px-5 sm:pb-28">
         {errorMessage && (
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300">
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs font-bold text-rose-700 dark:text-rose-300">
             <span>{errorMessage}</span>
             <button
               type="button"
               onClick={() => void loadBookingsData()}
-              className="rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] font-extrabold cursor-pointer"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-rose-500/40 px-3 text-xs font-extrabold"
             >
+              <RefreshCw className="h-3.5 w-3.5" />
               Retry
             </button>
           </div>
@@ -2075,341 +2490,113 @@ export function UnifiedBookingsHub({
 
         {isLoading ? (
           <BookingsGridSkeleton />
-        ) : viewMode === 'hourly' ? (
-          <BookingsHourlyTimeline
-            items={filteredItems}
-            selectedDate={selectedDate}
-            stayCheckOut={stayCheckOut}
-            timeWindow={timeWindow}
-            occupancyByResource={occupancyByResource}
-            nowIst={nowIst}
-            onSelectSlot={(req) => setBookingRequest(req)}
-          />
-        ) : viewMode === 'week' ? (
-          <BookingsWeekPlanner
-            items={filteredItems}
-            selectedDate={selectedDate}
-            onChangeDate={handleDateChange}
-            onJumpToHourly={(ymd) => {
-              handleDateChange(ymd);
-              setViewMode('hourly');
-            }}
-            onDirectBook={(req) => setBookingRequest(req)}
-            occupancyByResource={occupancyByResource}
-            nowIst={nowIst}
-          />
-        ) : viewMode === 'month' ? (
-          <BookingsMonthCalendar
-            items={filteredItems}
-            activeVertical={activeVertical}
-            selectedDate={selectedDate}
-            stayCheckOut={stayCheckOut}
-            onSelectDate={handleDateChange}
-            onSelectStayRange={(ci, co) => {
-              setSelectedDate(ci);
-              setStayCheckOut(co);
-            }}
-            onJumpToHourly={(ymd) => {
-              handleDateChange(ymd);
-              setViewMode('hourly');
-            }}
-            onDirectBook={(req) => setBookingRequest(req)}
-            occupancyByResource={occupancyByResource}
-            nowIst={nowIst}
-          />
+        ) : visibleItems.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-6 py-12 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]">
+              <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <h2 className="mt-3 text-base font-black text-[var(--ps-text)]">
+              No matching bookings found
+            </h2>
+            <p className="mt-1 max-w-sm text-xs font-medium text-[var(--ps-text-muted)]">
+              Try switching to another category, picking a different date, or clearing active filters.
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {activeVertical !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveVertical('all')}
+                  className="inline-flex min-h-[42px] items-center rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-extrabold text-[var(--ps-accent-fg)]"
+                >
+                  View All Categories
+                </button>
+              )}
+              {(hasActiveSearchFilters ||
+                travelModeFilter !== 'all' ||
+                routeOrTypeFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setDebouncedQuery('');
+                    setLocalityFilter('all');
+                    setSortMode('featured');
+                    setTravelModeFilter('all');
+                    setRouteOrTypeFilter('all');
+                    setTimeWindow({ band: 'all', startHour: 6, endHour: 23 });
+                    setHallDuration('any');
+                    setTableMealBand('any');
+                    setEventsHorizon('upcoming');
+                  }}
+                  className="inline-flex min-h-[42px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-4 text-xs font-extrabold text-[var(--ps-text)]"
+                >
+                  Reset Filters
+                </button>
+              )}
+            </div>
+          </div>
         ) : (
-          /* UPGRADED COMPACT LIST VIEW WITH INLINE NEXT 3-4 AVAILABLE HOURS BAR */
-          <div className="space-y-3">
-            {filteredItems.length === 0 ? (
-              <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-2">
-                <p className="text-sm font-black text-[var(--ps-text)]">
-                  No bookable listings match your current filters
-                </p>
-                <p className="text-xs text-[var(--ps-text-muted)]">
-                  Clear your search, clock window, or locality filter to view all live schedules.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {filteredItems.map((item) => {
-                  const cells =
-                    item.kind === 'stay'
-                      ? []
-                      : computeItemHourlyCells(
-                          item,
-                          selectedDate,
-                          occupancyByResource,
-                          nowIst
-                        );
-                  const nextOpenCells = cells
-                    .filter(
-                      (c) =>
-                        c.status === 'available' ||
-                        c.status === 'limited' ||
-                        c.status === 'departure' ||
-                        c.status === 'event'
-                    )
-                    .slice(0, 4);
-                  const stayTonight =
-                    item.kind === 'stay'
-                      ? computeStayNightlyAvailability(
-                          item,
-                          selectedDate,
-                          stayCheckOut,
-                          occupancyByResource
-                        )
-                      : null;
-                  const savedType: SavedItemType =
-                    item.kind === 'vehicle'
-                      ? 'vehicle'
-                      : item.kind === 'event'
-                        ? 'bulletin'
-                        : 'listing';
-                  const saved = isSaved(savedType, item.entityId);
-
-                  return (
-                    <article
-                      key={item.id}
-                      className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 transition-colors hover:border-[var(--ps-accent)]/60"
-                    >
-                      {/* Top Header */}
-                      <div className="flex items-start gap-3">
-                        <ListCardThumb
-                          src={item.thumbnailUrl}
-                          alt={item.title}
-                          fallback={getKindIcon(item.kind)}
-                        />
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-text-muted)]">
-                              {item.categoryPill}
-                            </span>
-                            {item.rating > 0 && (
-                              <span className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-[var(--ps-text)]">
-                                <Star
-                                  className="h-3 w-3 fill-amber-400 text-amber-400"
-                                  aria-hidden="true"
-                                />
-                                {item.rating.toFixed(1)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1 min-w-0">
-                            <h3 className="truncate text-sm font-black text-[var(--ps-text)]">
-                              {item.title}
-                            </h3>
-                            {item.verified && (
-                              <CheckCircle2
-                                className="h-3.5 w-3.5 shrink-0 text-emerald-500"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </div>
-                          <p className="truncate text-xs text-[var(--ps-text-muted)]">
-                            {item.locality}
-                            {item.routeLine && item.routeLine !== item.locality
-                              ? ` · ${item.routeLine}`
-                              : ''}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Price & Inline Next 3-4 Available Hours Bar */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-black text-[var(--ps-text)]">
-                            {item.priceLabel}
-                          </span>
-                          <span className="truncate text-[11px] text-[var(--ps-text-muted)]">
-                            {item.scheduleLine}
-                          </span>
-                        </div>
-
-                        {item.kind === 'stay' && stayTonight && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBookingRequest({
-                                item,
-                                dateYmd: selectedDate,
-                                checkOutYmd: stayCheckOut,
-                              })
-                            }
-                            className="inline-flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-3 text-[11px] font-extrabold text-indigo-800 dark:text-indigo-200 hover:border-indigo-500 cursor-pointer"
-                          >
-                            <span>
-                              {stayTonight.isClosed
-                                ? 'Closed on selected date'
-                                : stayTonight.remainingRooms > 0
-                                  ? `${stayTonight.remainingRooms} room${stayTonight.remainingRooms === 1 ? '' : 's'} free tonight`
-                                  : 'Sold out tonight'}
-                            </span>
-                            {stayTonight.ratePerNight ? (
-                              <span>
-                                ₹{Math.round(stayTonight.ratePerNight).toLocaleString('en-IN')}/nt
-                              </span>
-                            ) : null}
-                          </button>
-                        )}
-
-                        {item.kind !== 'stay' &&
-                          item.entitled &&
-                          nextOpenCells.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {nextOpenCells.map((cell) => (
-                                <button
-                                  key={cell.hour}
-                                  type="button"
-                                  onClick={() =>
-                                    setBookingRequest({
-                                      item,
-                                      dateYmd: selectedDate,
-                                      hour: cell.hour,
-                                      resourceId: cell.resourceId || null,
-                                      busSchedule: cell.busSchedule || null,
-                                    })
-                                  }
-                                  className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-extrabold cursor-pointer ${
-                                    cell.status === 'departure'
-                                      ? 'border-sky-500/35 bg-sky-500/12 text-sky-800 dark:text-sky-300 hover:border-sky-500'
-                                      : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 hover:border-emerald-500 hover:bg-emerald-500/20'
-                                  }`}
-                                >
-                                  <span>
-                                    {cell.busSchedule
-                                      ? formatClockTime12h(cell.busSchedule.departure_time)
-                                      : formatHourCompact(cell.hour)}
-                                  </span>
-                                  {cell.busSchedule && cell.remainingUnits !== null ? (
-                                    <span className="opacity-85">
-                                      · {cell.remainingUnits}st
-                                    </span>
-                                  ) : cell.rateInr && cell.rateInr > 0 ? (
-                                    <span className="opacity-80">
-                                      ₹{Math.round(cell.rateInr).toLocaleString('en-IN')}
-                                    </span>
-                                  ) : null}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                      </div>
-
-                      {/* Footer Actions: Primary Direct Book + Map / 360° / Pick N Drop / Share / Save / Full Page */}
-                      <div className="space-y-2 border-t border-[var(--ps-border)]/70 pt-2.5">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBookingRequest({
-                                item,
-                                dateYmd: selectedDate,
-                                checkOutYmd:
-                                  item.kind === 'stay' ? stayCheckOut : null,
-                                hour: nextOpenCells[0]?.hour ?? null,
-                                resourceId: nextOpenCells[0]?.resourceId || null,
-                                busSchedule:
-                                  nextOpenCells[0]?.busSchedule ||
-                                  item.busSchedule ||
-                                  null,
-                              })
-                            }
-                            className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold transition-colors cursor-pointer ${
-                              !item.entitled &&
-                              (item.kind === 'turf' || item.kind === 'venue')
-                                ? 'border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
-                                : 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] hover:opacity-95'
-                            }`}
-                          >
-                            {!item.entitled &&
-                            (item.kind === 'turf' || item.kind === 'venue') ? (
-                              <>
-                                <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                                Call / Enquire
-                              </>
-                            ) : (
-                              <>
-                                {item.primaryCtaLabel.replace(/\s*→$/, '')}
-                                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void toggleSave(savedType, item.entityId)
-                            }
-                            aria-label={saved ? 'Remove saved' : 'Save listing'}
-                            className={`inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
-                              saved
-                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)]'
-                            }`}
-                          >
-                            <Bookmark
-                              className={`h-4 w-4 ${saved ? 'fill-current' : ''}`}
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {item.mapFocusHref && (
-                            <Link
-                              href={item.mapFocusHref}
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-bold text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)]"
-                            >
-                              <Compass className="h-3 w-3" aria-hidden="true" />
-                              Map
-                            </Link>
-                          )}
-                          {item.hasVirtualTour && item.virtualTourHref && (
-                            <Link
-                              href={item.virtualTourHref}
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-bold text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)]"
-                            >
-                              <View className="h-3 w-3" aria-hidden="true" />
-                              360°
-                            </Link>
-                          )}
-                          {item.pickNDropHref && (
-                            <Link
-                              href={item.pickNDropHref}
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-bold text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-text)]"
-                            >
-                              <Navigation className="h-3 w-3" aria-hidden="true" />
-                              Pick N Drop
-                            </Link>
-                          )}
-                          <ShareButton
-                            title={item.title}
-                            url={item.shareUrl}
-                            locality={item.locality}
-                            priceLabel={item.priceLabel}
-                            compact
-                            className="!min-h-[36px] !h-9"
-                          />
-                          <Link
-                            href={item.primaryHref}
-                            className="ml-auto inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-                          >
-                            <Sparkles className="h-3 w-3 text-[var(--ps-accent)]" aria-hidden="true" />
-                            Full Page
-                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                          </Link>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+            {visibleItems.map((item) => (
+              <BookingListingCard
+                key={item.id}
+                item={item}
+                selectedDate={selectedDate}
+                stayCheckOut={safeCheckOut}
+                guestsCount={guestsCount}
+                timeWindow={timeWindow}
+                hallDuration={hallDuration}
+                tableMealBand={tableMealBand}
+                tableCustomHour={tableCustomHour}
+                occupancyByResource={occupancyByResource}
+                nowIst={nowIst}
+                isSaved={isSaved(getSavedItemType(item), item.entityId)}
+                onToggleSave={handleToggleSave}
+                onDirectBook={(req) => setBookingRequest(req)}
+                onJumpToDate={handleSelectSingleDate}
+                onOpenVenueCalendar={(venueItem, resourceId) =>
+                  setCalendarModal({
+                    open: true,
+                    mode: 'venue_calendar',
+                    venueItem,
+                    venueResourceId: resourceId ?? null,
+                  })
+                }
+              />
+            ))}
           </div>
         )}
       </main>
 
-      {/* DIRECT IN-PAGE BOOKING SHEET CONTROLLER */}
+      {/* CUSTOM MONTH DATE / STAY RANGE / PER-VENUE AVAILABILITY CALENDAR MODAL */}
+      <BookingsDatePickerModal
+        open={calendarModal.open}
+        mode={calendarModal.mode}
+        selectedDate={selectedDate}
+        checkOutDate={safeCheckOut}
+        venueItem={calendarModal.venueItem ?? null}
+        venueResourceId={calendarModal.venueResourceId ?? null}
+        occupancyByResource={occupancyByResource}
+        nowIst={nowIst}
+        onClose={() => setCalendarModal((prev) => ({ ...prev, open: false }))}
+        onSelectDate={handleSelectSingleDate}
+        onSelectRange={handleSelectStayRange}
+        onPickVenueDate={(venueItem, ymd, resourceId) => {
+          handleSelectSingleDate(ymd);
+          if (venueItem.entitled) {
+            setBookingRequest({
+              item: venueItem,
+              dateYmd: ymd,
+              checkOutYmd:
+                venueItem.kind === 'stay' ? addDaysToYmd(ymd, 1) : null,
+              guests: guestsCount,
+              resourceId: resourceId ?? venueItem.resources[0]?.id ?? null,
+            });
+          }
+        }}
+      />
+
+      {/* DIRECT IN-PAGE BOOKING SHEET */}
       <DirectBookingSheet
         request={bookingRequest}
         onClose={() => setBookingRequest(null)}
