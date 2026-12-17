@@ -4,12 +4,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
-  ArrowUpDown,
+  ChevronDown,
   Grid2X2,
+  Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
-  ShoppingBag,
   Store,
   UtensilsCrossed,
   X,
@@ -32,6 +33,7 @@ import {
 import { PrintTabView } from '@/components/marketplace/PrintTabView';
 import { FloatingCommerceCartBar } from '@/components/marketplace/FloatingCommerceCartBar';
 import { CommerceCheckoutSheet } from '@/components/marketplace/CommerceCheckoutSheet';
+import { PayPerProductSlabDialog } from '@/components/marketplace/PayPerProductSlabDialog';
 import {
   MENU_CRAVING_CHIPS,
   PRINT_CAPABILITY_CHIPS,
@@ -99,7 +101,7 @@ const HUB_TABS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'marketplace', label: 'Marketplace', icon: Store },
+  { id: 'marketplace', label: 'Shop', icon: Store },
   { id: 'menus', label: 'Menus', icon: UtensilsCrossed },
   { id: 'print', label: 'Print', icon: Printer },
 ];
@@ -170,10 +172,13 @@ export function CommerceHubClient() {
   // Command header state
   const [activeTab, setActiveTab] = useState<CommerceHubTab>('marketplace');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [payPerDialogOpen, setPayPerDialogOpen] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [sortBy, setSortBy] = useState<MarketplaceSortOption>('newest');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const didAutoOpenPayPerRef = useRef(false);
 
   // User geolocation (passive best-effort for distance cues)
   const [userCoords, setUserCoords] = useState<UserGeoCoords | null>(null);
@@ -209,6 +214,7 @@ export function CommerceHubClient() {
     Record<
       string,
       {
+        logoUrl: string;
         coverImage: string;
         isTemporarilyClosed: boolean;
         closedLabel: string | null;
@@ -255,7 +261,7 @@ export function CommerceHubClient() {
     applyPending: () => void;
   } | null>(null);
 
-  // Read initial URL params (?tab=marketplace|menus|print, legacy shops|products|food, ?q=)
+  // Read initial URL params (?tab=shop|marketplace|menus|print, legacy shops|products|food, ?q=)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -268,6 +274,20 @@ export function CommerceHubClient() {
       setSearchOpen(true);
     }
   }, []);
+
+  // Auto-open Pay-Per Product Slab dialog when returning from sign-in via ?post=payper
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id || didAutoOpenPayPerRef.current) {
+      return;
+    }
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('post')?.toLowerCase() === 'payper') {
+      didAutoOpenPayPerRef.current = true;
+      setPayPerDialogOpen(true);
+      url.searchParams.delete('post');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [user?.id]);
 
   // Passive hub/browser coords for honest distance labels
   useEffect(() => {
@@ -331,7 +351,7 @@ export function CommerceHubClient() {
     setActiveTab(nextTab);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
-      url.searchParams.set('tab', nextTab);
+      url.searchParams.set('tab', nextTab === 'marketplace' ? 'shop' : nextTab);
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
     }
   }, []);
@@ -408,7 +428,7 @@ export function CommerceHubClient() {
           const phoneField = usePhoneCol ? 'phone' : 'contact_phone';
           const paidField = usePaidUntil ? ', paid_until' : '';
           const listingSelect = extended
-            ? `listings(id, title, locality, ${phoneField}, lat, lng, cover_image, status, lifecycle_status, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, payment_refund_policy${paidField})`
+            ? `listings(id, title, locality, ${phoneField}, lat, lng, logo_url, cover_image, status, lifecycle_status, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, payment_refund_policy${paidField})`
             : `listings(id, title, locality, ${phoneField}, lat, lng, cover_image, lifecycle_status${paidField})`;
 
           const selectStr = extended
@@ -437,7 +457,7 @@ export function CommerceHubClient() {
         let { data, error } = await runQuery(true, true, true);
         if (
           error &&
-          /(is_temporarily_closed|payment_refund_policy|paid_until|hub_id|status)/i.test(
+          /(logo_url|is_temporarily_closed|payment_refund_policy|paid_until|hub_id|status)/i.test(
             error.message || ''
           )
         ) {
@@ -473,6 +493,7 @@ export function CommerceHubClient() {
         const nextMeta: Record<
           string,
           {
+            logoUrl: string;
             coverImage: string;
             isTemporarilyClosed: boolean;
             closedLabel: string | null;
@@ -542,6 +563,10 @@ export function CommerceHubClient() {
               nowMs
             );
             nextMeta[listingId] = {
+              logoUrl:
+                typeof joinedRaw.logo_url === 'string' && joinedRaw.logo_url
+                  ? resolveRemoteMediaUrl(joinedRaw.logo_url)
+                  : '',
               coverImage:
                 typeof joinedRaw.cover_image === 'string' && joinedRaw.cover_image
                   ? resolveRemoteMediaUrl(joinedRaw.cover_image)
@@ -625,6 +650,10 @@ export function CommerceHubClient() {
             shopName: isIndividualSeller
               ? shopTitleStr || 'Individual Seller'
               : shopTitleStr || `Local Shop in ${activeHubName}`,
+            shopLogoUrl:
+              !isIndividualSeller && listingId
+                ? nextMeta[listingId]?.logoUrl || null
+                : null,
             shopLocality:
               (joinedRaw?.locality ? String(joinedRaw.locality) : '') ||
               activeHubName,
@@ -1415,6 +1444,7 @@ export function CommerceHubClient() {
         listingId: item.listingId,
         title: item.shopName,
         locality: item.shopLocality,
+        logoUrl: meta?.logoUrl || null,
         coverImage: meta?.coverImage || item.thumbnailUrl,
         phone: item.shopPhone,
         lat: item.shopLat,
@@ -1835,25 +1865,80 @@ export function CommerceHubClient() {
       ? cartSubtotalInr
       : 0;
 
+  const activeFilterCount = useMemo(() => {
+    let count = sortBy !== 'newest' ? 1 : 0;
+    if (activeTab === 'marketplace') {
+      if (sourceFilter !== 'all') count += 1;
+      if (browseMode === 'shops') count += 1;
+      if (selectedCategory !== 'All') count += 1;
+      if (inStockOnly) count += 1;
+      if (shopsOpenNowOnly) count += 1;
+    } else if (activeTab === 'menus') {
+      if (menuFulfillment !== 'all') count += 1;
+      if (vegOnly) count += 1;
+      if (kitchensOpenNow) count += 1;
+      if (selectedCraving !== 'all') count += 1;
+    } else if (activeTab === 'print') {
+      if (printFilter !== 'all') count += 1;
+    }
+    return count;
+  }, [
+    activeTab,
+    sortBy,
+    sourceFilter,
+    browseMode,
+    selectedCategory,
+    inStockOnly,
+    shopsOpenNowOnly,
+    menuFulfillment,
+    vegOnly,
+    kitchensOpenNow,
+    selectedCraving,
+    printFilter,
+  ]);
+
+  const hasActiveSearchOrFilter = Boolean(
+    activeFilterCount > 0 || debouncedSearch
+  );
+
+  const handleResetActiveTabFilters = useCallback(() => {
+    setSortBy('newest');
+    setSearchInput('');
+    if (activeTab === 'marketplace') {
+      setSourceFilter('all');
+      setBrowseMode('items');
+      setSelectedCategory('All');
+      setInStockOnly(false);
+      setShopsOpenNowOnly(false);
+    } else if (activeTab === 'menus') {
+      setMenuFulfillment('all');
+      setVegOnly(false);
+      setKitchensOpenNow(false);
+      setSelectedCraving('all');
+    } else if (activeTab === 'print') {
+      setPrintFilter('all');
+    }
+  }, [activeTab]);
+
   return (
     <div
       data-testid="commerce-hub-root"
       className="min-h-dvh w-full bg-[var(--ps-bg)] text-[var(--ps-text)]"
     >
       {/* =====================================================================
-          SLEEK 2-ROW STICKY COMMAND HEADER
+          SLEEK 1-ROW STICKY COMMAND HEADER + COLLAPSIBLE FILTER/SORT TRAY
          ===================================================================== */}
       <div
         data-testid="commerce-hub-sticky-header"
         className="sticky top-[var(--header-visible-height,56px)] z-[35] border-b border-[var(--ps-border)] bg-[var(--ps-bg)]/95 backdrop-blur-md transition-[top] duration-200"
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 space-y-2">
-          {/* ROW 1: 3-Way Segmented Switcher + Utility Actions */}
+          {/* SINGLE COMPACT TOP ROW: Shop | Menus | Print + [Search] [+] [ChevronDown] */}
           <div className="flex items-center justify-between gap-2 min-w-0">
             {/* 3-Way Fluid Segmented Pill Switcher */}
             <div
               role="tablist"
-              aria-label="Shop & Food sections"
+              aria-label="Marketplace sections"
               className="relative flex items-center p-1 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] min-w-0 flex-1 sm:flex-initial"
             >
               {HUB_TABS.map((tab) => {
@@ -1867,7 +1952,7 @@ export function CommerceHubClient() {
                     aria-selected={isActive}
                     data-testid={`commerce-tab-${tab.id}`}
                     onClick={() => handleSelectTab(tab.id)}
-                    className={`relative flex-1 sm:flex-initial min-h-[40px] px-2.5 sm:px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`relative flex-1 sm:flex-initial min-h-[40px] px-2 sm:px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                       isActive
                         ? 'text-[var(--ps-accent-fg)]'
                         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -1894,9 +1979,9 @@ export function CommerceHubClient() {
               })}
             </div>
 
-            {/* Right-Side Compact Utility Buttons */}
+            {/* Right Utility Trio: Search, (+) Post Product, Collapsible Filters/Sort Chevron */}
             <div className="flex items-center gap-1.5 shrink-0">
-              {/* Search Toggle */}
+              {/* 1. Search Toggle */}
               <button
                 type="button"
                 onClick={() => setSearchOpen((prev) => !prev)}
@@ -1916,34 +2001,46 @@ export function CommerceHubClient() {
                 )}
               </button>
 
-              {/* Sort Trigger (CustomSelectModal — zero native <select>) */}
-              <div className="w-[44px] sm:w-[132px] shrink-0">
-                <CustomSelectModal
-                  options={SORT_OPTIONS}
-                  value={sortBy}
-                  onChange={(val) => setSortBy(val as MarketplaceSortOption)}
-                  label="Sort Results"
-                  hideLabel
-                  testId="commerce-sort-select"
-                  triggerClassName="!min-h-[44px] !px-2.5 sm:!px-3 !bg-[var(--ps-surface)]"
-                />
-              </div>
+              {/* 2. (+) Post / Sell Product Trigger */}
+              <button
+                type="button"
+                onClick={() => setPayPerDialogOpen(true)}
+                aria-label="Sell or post product"
+                data-testid="commerce-post-product-btn"
+                className="h-11 w-11 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
 
-              {/* Active Basket Pill (visible when cart > 0) */}
-              {cartItemCount > 0 && (
-                <motion.button
-                  type="button"
-                  initial={{ scale: 0.88, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  onClick={() => setIsCheckoutOpen(true)}
-                  data-testid="commerce-header-basket-pill"
-                  aria-label={`Open basket with ${cartItemCount} items`}
-                  className="min-h-[44px] px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 shadow-xs hover:opacity-95 transition-opacity cursor-pointer tabular-nums"
+              {/* 3. Collapsible Filters & Sort Chevron */}
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((prev) => !prev)}
+                aria-label="Toggle filters and sort"
+                aria-expanded={filtersOpen}
+                data-testid="commerce-filters-toggle"
+                className={`relative h-11 w-11 rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                  filtersOpen
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                }`}
+              >
+                <motion.span
+                  animate={{ rotate: filtersOpen ? 180 : 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="inline-flex items-center justify-center"
                 >
-                  <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-                  <span>{cartItemCount}</span>
-                </motion.button>
-              )}
+                  <ChevronDown className="w-4 h-4" />
+                </motion.span>
+                {activeFilterCount > 0 && (
+                  <span
+                    data-testid="commerce-active-filter-badge"
+                    className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[10px] font-extrabold leading-none inline-flex items-center justify-center ring-2 ring-[var(--ps-bg)] tabular-nums"
+                  >
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
             </div>
           </div>
 
@@ -1993,223 +2090,248 @@ export function CommerceHubClient() {
             )}
           </AnimatePresence>
 
-          {/* ROW 2: Context-Adaptive Filter Rail */}
-          <AnimatePresence mode="wait" initial={false}>
-            {activeTab === 'marketplace' && (
+          {/* COLLAPSIBLE FILTER & SORT TRAY (Default Collapsed) */}
+          <AnimatePresence initial={false}>
+            {filtersOpen && (
               <motion.div
-                key="filter-rail-marketplace"
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 4 }}
-                transition={{ duration: 0.14 }}
-                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-contain -mx-3 px-3 sm:mx-0 sm:px-0 py-0.5"
+                key="commerce-collapsible-filters"
+                data-testid="commerce-filters-tray"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                className="overflow-hidden"
               >
-                {/* Source Switcher Pills: All · Local Shops · Sellers */}
-                <div className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5 shrink-0">
-                  {(
-                    [
-                      { id: 'all', label: 'All' },
-                      { id: 'shops', label: 'Local Shops' },
-                      { id: 'sellers', label: 'Sellers' },
-                    ] as const
-                  ).map((src) => (
-                    <button
-                      key={src.id}
-                      type="button"
-                      onClick={() => {
-                        setSourceFilter(src.id);
-                        if (src.id === 'sellers') setBrowseMode('items');
-                      }}
-                      className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                        sourceFilter === src.id
-                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                      }`}
-                    >
-                      {src.label}
-                    </button>
-                  ))}
+                <div className="pt-1 pb-0.5 space-y-2 border-t border-[var(--ps-border)]/70">
+                  {/* Context-Adaptive Filter Chips */}
+                  {activeTab === 'marketplace' && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-contain -mx-3 px-3 sm:mx-0 sm:px-0 py-0.5">
+                      {/* Source Switcher Pills: All · Local Shops · Sellers */}
+                      <div className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5 shrink-0">
+                        {(
+                          [
+                            { id: 'all', label: 'All' },
+                            { id: 'shops', label: 'Local Shops' },
+                            { id: 'sellers', label: 'Sellers' },
+                          ] as const
+                        ).map((src) => (
+                          <button
+                            key={src.id}
+                            type="button"
+                            onClick={() => {
+                              setSourceFilter(src.id);
+                              if (src.id === 'sellers') setBrowseMode('items');
+                            }}
+                            className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                              sourceFilter === src.id
+                                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                            }`}
+                          >
+                            {src.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Items | Shops View Toggle */}
+                      <div className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setBrowseMode('items')}
+                          className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+                            browseMode === 'items'
+                              ? 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+                              : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          <Grid2X2 className="w-3 h-3" />
+                          <span>Items</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBrowseMode('shops');
+                            if (sourceFilter === 'sellers')
+                              setSourceFilter('all');
+                          }}
+                          className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+                            browseMode === 'shops'
+                              ? 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+                              : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          <Store className="w-3 h-3" />
+                          <span>Shops</span>
+                        </button>
+                      </div>
+
+                      {/* Quick Chips: In Stock & Open Now */}
+                      <button
+                        type="button"
+                        onClick={() => setInStockOnly((v) => !v)}
+                        className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          inStockOnly
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        In Stock
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShopsOpenNowOnly((v) => !v)}
+                        className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          shopsOpenNowOnly
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        Open Now
+                      </button>
+
+                      {/* Scrollable Category Chips */}
+                      {productCategoryChips.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setSelectedCategory(cat)}
+                          className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            selectedCategory === cat
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {activeTab === 'menus' && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-contain -mx-3 px-3 sm:mx-0 sm:px-0 py-0.5">
+                      {(
+                        [
+                          { id: 'delivery', label: 'Delivery' },
+                          { id: 'takeaway', label: 'Takeaway' },
+                          { id: 'dine_in', label: 'Dine-In' },
+                        ] as const
+                      ).map((f) => {
+                        const active = menuFulfillment === f.id;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() =>
+                              setMenuFulfillment((prev) =>
+                                prev === f.id ? 'all' : f.id
+                              )
+                            }
+                            className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                              active
+                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={() => setVegOnly((v) => !v)}
+                        className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          vegOnly
+                            ? 'border-emerald-600 bg-emerald-600/12 text-emerald-700 dark:text-emerald-300'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        <DietIndicatorSquare diet="veg" />
+                        <span>Veg Only</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setKitchensOpenNow((v) => !v)}
+                        className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          kitchensOpenNow
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        Open Now
+                      </button>
+
+                      {MENU_CRAVING_CHIPS.map((chip) => (
+                        <button
+                          key={chip.key}
+                          type="button"
+                          onClick={() => setSelectedCraving(chip.key)}
+                          className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            selectedCraving === chip.key
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {activeTab === 'print' && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-contain -mx-3 px-3 sm:mx-0 sm:px-0 py-0.5">
+                      {PRINT_CAPABILITY_CHIPS.map((chip) => (
+                        <button
+                          key={chip.key}
+                          type="button"
+                          onClick={() => setPrintFilter(chip.key)}
+                          className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            printFilter === chip.key
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Integrated Sort Selector (CustomSelectModal) + 1-Tap Reset */}
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--ps-border)]/60">
+                    <div className="flex items-center gap-2 min-w-0 flex-1 max-w-[230px]">
+                      <span className="text-[11px] font-bold text-[var(--ps-text-muted)] shrink-0">
+                        Sort
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <CustomSelectModal
+                          options={SORT_OPTIONS}
+                          value={sortBy}
+                          onChange={(val) =>
+                            setSortBy(val as MarketplaceSortOption)
+                          }
+                          label="Sort Results"
+                          hideLabel
+                          testId="commerce-sort-select"
+                          triggerClassName="!min-h-[44px] !px-3 !bg-[var(--ps-surface)]"
+                        />
+                      </div>
+                    </div>
+
+                    {(activeFilterCount > 0 || Boolean(searchInput)) && (
+                      <button
+                        type="button"
+                        onClick={handleResetActiveTabFilters}
+                        data-testid="commerce-filters-reset-btn"
+                        className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-
-                {/* Items | Shops View Toggle */}
-                <div className="inline-flex items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setBrowseMode('items')}
-                    className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
-                      browseMode === 'items'
-                        ? 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
-                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                    }`}
-                  >
-                    <Grid2X2 className="w-3 h-3" />
-                    <span>Items</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBrowseMode('shops');
-                      if (sourceFilter === 'sellers') setSourceFilter('all');
-                    }}
-                    className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
-                      browseMode === 'shops'
-                        ? 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
-                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                    }`}
-                  >
-                    <Store className="w-3 h-3" />
-                    <span>Shops</span>
-                  </button>
-                </div>
-
-                {/* Quick Chips: In Stock & Open Now */}
-                <button
-                  type="button"
-                  onClick={() => setInStockOnly((v) => !v)}
-                  className={`min-h-[36px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    inStockOnly
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  In Stock
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShopsOpenNowOnly((v) => !v)}
-                  className={`min-h-[36px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    shopsOpenNowOnly
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  Open Now
-                </button>
-
-                {/* Scrollable Category Chips */}
-                {productCategoryChips.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`min-h-[36px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      selectedCategory === cat
-                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </motion.div>
-            )}
-
-            {activeTab === 'menus' && (
-              <motion.div
-                key="filter-rail-menus"
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 4 }}
-                transition={{ duration: 0.14 }}
-                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-contain -mx-3 px-3 sm:mx-0 sm:px-0 py-0.5"
-              >
-                {/* Fulfillment Chips */}
-                {(
-                  [
-                    { id: 'delivery', label: 'Delivery' },
-                    { id: 'takeaway', label: 'Takeaway' },
-                    { id: 'dine_in', label: 'Dine-In' },
-                  ] as const
-                ).map((f) => {
-                  const active = menuFulfillment === f.id;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() =>
-                        setMenuFulfillment((prev) =>
-                          prev === f.id ? 'all' : f.id
-                        )
-                      }
-                      className={`min-h-[36px] px-3 rounded-xl border text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  );
-                })}
-
-                {/* Veg Only Pill */}
-                <button
-                  type="button"
-                  onClick={() => setVegOnly((v) => !v)}
-                  className={`min-h-[36px] px-3 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    vegOnly
-                      ? 'border-emerald-600 bg-emerald-600/12 text-emerald-700 dark:text-emerald-300'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  <DietIndicatorSquare diet="veg" />
-                  <span>Veg Only</span>
-                </button>
-
-                {/* Open Now Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setKitchensOpenNow((v) => !v)}
-                  className={`min-h-[36px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    kitchensOpenNow
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  Open Now
-                </button>
-
-                {/* Craving / Cuisine Rail */}
-                {MENU_CRAVING_CHIPS.map((chip) => (
-                  <button
-                    key={chip.key}
-                    type="button"
-                    onClick={() => setSelectedCraving(chip.key)}
-                    className={`min-h-[36px] px-3 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      selectedCraving === chip.key
-                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </motion.div>
-            )}
-
-            {activeTab === 'print' && (
-              <motion.div
-                key="filter-rail-print"
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 4 }}
-                transition={{ duration: 0.14 }}
-                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-contain -mx-3 px-3 sm:mx-0 sm:px-0 py-0.5"
-              >
-                {PRINT_CAPABILITY_CHIPS.map((chip) => (
-                  <button
-                    key={chip.key}
-                    type="button"
-                    onClick={() => setPrintFilter(chip.key)}
-                    className={`min-h-[36px] px-3 rounded-xl border text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      printFilter === chip.key
-                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
               </motion.div>
             )}
           </AnimatePresence>
@@ -2226,25 +2348,30 @@ export function CommerceHubClient() {
       >
         <PromoBannerSlot placement="marketplace_top" />
 
-        {/* Subtle results & sort indicator */}
-        <div className="flex items-center justify-between gap-2 text-xs text-[var(--ps-text-muted)]">
-          <span className="truncate tabular-nums">
-            {activeTab === 'marketplace'
-              ? browseMode === 'shops'
-                ? `${groupedShops.length} ${groupedShops.length === 1 ? 'shop' : 'shops'} in ${activeHubName}`
-                : `${filteredProducts.length} ${filteredProducts.length === 1 ? 'item' : 'items'} in ${activeHubName}`
-              : activeTab === 'menus'
-                ? `${filteredKitchens.length} ${filteredKitchens.length === 1 ? 'kitchen' : 'kitchens'} in ${activeHubName}`
-                : `${filteredPrintProviders.length} print ${filteredPrintProviders.length === 1 ? 'counter' : 'counters'} in ${activeHubName}`}
-          </span>
-          <span className="inline-flex items-center gap-1 text-[11px] shrink-0">
-            <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
-            <span>
-              {SORT_OPTIONS.find((o) => o.value === sortBy)?.triggerLabel ||
-                'Newest'}
+        {/* Whisper-thin 1-line result count ONLY when actively searching or filtering */}
+        {hasActiveSearchOrFilter && (
+          <div
+            data-testid="commerce-active-results-line"
+            className="flex items-center justify-between gap-2 text-[11px] text-[var(--ps-text-muted)] tabular-nums"
+          >
+            <span className="truncate">
+              {activeTab === 'marketplace'
+                ? browseMode === 'shops'
+                  ? `${groupedShops.length} ${groupedShops.length === 1 ? 'shop' : 'shops'} found`
+                  : `${filteredProducts.length} ${filteredProducts.length === 1 ? 'item' : 'items'} found`
+                : activeTab === 'menus'
+                  ? `${filteredKitchens.length} ${filteredKitchens.length === 1 ? 'kitchen' : 'kitchens'} found`
+                  : `${filteredPrintProviders.length} print ${filteredPrintProviders.length === 1 ? 'counter' : 'counters'} found`}
             </span>
-          </span>
-        </div>
+            <button
+              type="button"
+              onClick={handleResetActiveTabFilters}
+              className="text-[11px] font-semibold text-[var(--ps-accent)] hover:underline shrink-0 cursor-pointer"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
 
         {/* Error banner for Marketplace tab */}
         {activeTab === 'marketplace' && productsError && (
@@ -2405,6 +2532,14 @@ export function CommerceHubClient() {
           setActiveCart(null);
           setIsCheckoutOpen(false);
         }}
+      />
+
+      <PayPerProductSlabDialog
+        open={payPerDialogOpen}
+        onClose={() => setPayPerDialogOpen(false)}
+        activeHubId={validHubId}
+        activeHubName={activeHubName}
+        onProductPosted={() => void fetchProductsPage(0, false)}
       />
 
       <ConfirmDialog

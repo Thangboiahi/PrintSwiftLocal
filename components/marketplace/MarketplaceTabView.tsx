@@ -1,21 +1,29 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
   BadgeCheck,
+  BookOpen,
   Bookmark,
   ChevronDown,
   Loader2,
   MapPin,
   Minus,
+  Package,
   Phone,
+  Pill,
   Plus,
+  Shirt,
+  ShoppingBasket,
+  Smartphone,
+  Sofa,
   Store,
   Truck,
   User,
+  Wrench,
 } from 'lucide-react';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { MarketplaceGridSkeleton } from '@/components/shared/Skeletons';
@@ -52,6 +60,24 @@ export interface MarketplaceTabViewProps {
   onResetFilters: () => void;
 }
 
+function getCategoryIconComponent(
+  category: string
+): React.ComponentType<{ className?: string }> {
+  const c = (category || '').toLowerCase();
+  if (/(pharma|medicine|medical|health|wellness|chemist)/i.test(c)) return Pill;
+  if (/(stationer|book|notebook|office|school)/i.test(c)) return BookOpen;
+  if (/(hardware|electric|tool|plumb|paint|cement)/i.test(c)) return Wrench;
+  if (/(grocer|staple|fmcg|packaged|pantry|food|dairy|snack|beverage)/i.test(c)) {
+    return ShoppingBasket;
+  }
+  if (/(apparel|cloth|fashion|wear|footwear|shoe|bag)/i.test(c)) return Shirt;
+  if (/(electronic|gadget|mobile|phone|laptop|computer)/i.test(c)) {
+    return Smartphone;
+  }
+  if (/(furniture|decor|home|furnish)/i.test(c)) return Sofa;
+  return Package;
+}
+
 function SquareItemThumb({
   src,
   alt,
@@ -84,6 +110,41 @@ function SquareItemThumb({
   );
 }
 
+function CompactLogoThumb({
+  logoUrl,
+  category,
+  alt,
+}: {
+  logoUrl?: string | null;
+  category: string;
+  alt: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const CategoryIcon = getCategoryIconComponent(category);
+
+  if (logoUrl && !failed) {
+    return (
+      <div className="h-10 w-10 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] overflow-hidden shrink-0">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={logoUrl}
+          alt={alt}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-10 w-10 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] flex items-center justify-center shrink-0">
+      <CategoryIcon className="w-4 h-4" aria-hidden="true" />
+    </div>
+  );
+}
+
 function MorphingAddStepper({
   qty,
   disabled,
@@ -105,7 +166,7 @@ function MorphingAddStepper({
         animate={{ scale: 1 }}
         transition={{ type: 'spring', stiffness: 520, damping: 30 }}
         className={`inline-flex items-center justify-between rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs ${
-          compact ? 'h-9 min-w-[82px] px-1' : 'min-h-[44px] w-full px-1.5'
+          compact ? 'min-h-[44px] min-w-[88px] px-1' : 'min-h-[44px] w-full px-1.5'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -114,7 +175,7 @@ function MorphingAddStepper({
           onClick={() => onAdjust(-1)}
           aria-label={`Remove one ${itemLabel}`}
           className={`rounded-lg hover:bg-black/15 inline-flex items-center justify-center cursor-pointer ${
-            compact ? 'h-7 w-7' : 'h-9 w-9'
+            compact ? 'h-8 w-8' : 'h-9 w-9'
           }`}
         >
           <Minus className="w-3.5 h-3.5" />
@@ -133,7 +194,7 @@ function MorphingAddStepper({
           onClick={() => onAdjust(1)}
           aria-label={`Add one more ${itemLabel}`}
           className={`rounded-lg hover:bg-black/15 inline-flex items-center justify-center cursor-pointer ${
-            compact ? 'h-7 w-7' : 'h-9 w-9'
+            compact ? 'h-8 w-8' : 'h-9 w-9'
           }`}
         >
           <Plus className="w-3.5 h-3.5" />
@@ -153,7 +214,7 @@ function MorphingAddStepper({
       }}
       aria-label={`Add ${itemLabel} to basket`}
       className={`inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] font-bold text-xs transition-colors disabled:opacity-45 cursor-pointer ${
-        compact ? 'h-9 px-2.5' : 'min-h-[44px] w-full px-3'
+        compact ? 'min-h-[44px] px-3' : 'min-h-[44px] w-full px-3'
       }`}
     >
       <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -181,11 +242,25 @@ export function MarketplaceTabView({
   onLoadMore,
   onResetFilters,
 }: MarketplaceTabViewProps) {
+  const { photoProducts, noPhotoProducts } = useMemo(() => {
+    const withPhoto: CommerceProductItem[] = [];
+    const withoutPhoto: CommerceProductItem[] = [];
+    for (const p of products) {
+      if (Boolean(p.thumbnailUrl && p.thumbnailUrl.trim())) {
+        withPhoto.push(p);
+      } else {
+        withoutPhoto.push(p);
+      }
+    }
+    return { photoProducts: withPhoto, noPhotoProducts: withoutPhoto };
+  }, [products]);
+
   if (isLoading) {
     return <MarketplaceGridSkeleton count={6} />;
   }
 
-  const isEmpty = browseMode === 'items' ? products.length === 0 : shops.length === 0;
+  const isEmpty =
+    browseMode === 'items' ? products.length === 0 : shops.length === 0;
 
   if (isEmpty) {
     return (
@@ -251,7 +326,7 @@ export function MarketplaceTabView({
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="h-11 w-11 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] overflow-hidden shrink-0">
                       <SquareItemThumb
-                        src={shop.coverImage}
+                        src={shop.logoUrl || shop.coverImage}
                         alt={cleanShopName}
                         compact
                       />
@@ -291,13 +366,18 @@ export function MarketplaceTabView({
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-0.5 truncate max-w-[140px]">
-                          <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          <MapPin
+                            className="w-3 h-3 shrink-0"
+                            aria-hidden="true"
+                          />
                           <span className="truncate">{localityLabel}</span>
                         </span>
                         {distanceLabel && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="tabular-nums shrink-0">{distanceLabel}</span>
+                            <span className="tabular-nums shrink-0">
+                              {distanceLabel}
+                            </span>
                           </>
                         )}
                       </div>
@@ -306,7 +386,10 @@ export function MarketplaceTabView({
 
                   {shop.canDispatchPnd && (
                     <span className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-1 text-[10px] font-semibold text-[var(--ps-text)]">
-                      <Truck className="w-3 h-3 text-[var(--ps-accent)]" aria-hidden="true" />
+                      <Truck
+                        className="w-3 h-3 text-[var(--ps-accent)]"
+                        aria-hidden="true"
+                      />
                       <span>Pick N Drop</span>
                     </span>
                   )}
@@ -318,8 +401,13 @@ export function MarketplaceTabView({
                     {topFour.map((item) => {
                       const cleanItem = splitSamplePrefix(item.title).title;
                       const qty = getItemCartQty(item.id);
+                      const hasImg = Boolean(
+                        item.thumbnailUrl && item.thumbnailUrl.trim()
+                      );
                       const canAdd =
-                        shop.canOrderOnline && item.inStock && !item.isIndividualSeller;
+                        shop.canOrderOnline &&
+                        item.inStock &&
+                        !item.isIndividualSeller;
                       return (
                         <div
                           key={item.id}
@@ -332,18 +420,31 @@ export function MarketplaceTabView({
                               onOpenQuickView(item);
                             }
                           }}
-                          className="group w-[132px] shrink-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] overflow-hidden flex flex-col justify-between cursor-pointer hover:border-[var(--ps-accent)]/50 transition-colors"
+                          className="group w-[136px] shrink-0 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] overflow-hidden flex flex-col justify-between cursor-pointer hover:border-[var(--ps-accent)]/50 transition-colors"
                         >
                           <div>
-                            <div className="aspect-square w-full overflow-hidden bg-[var(--ps-surface-alt)]">
-                              <SquareItemThumb
-                                src={item.thumbnailUrl}
-                                alt={cleanItem}
-                                compact
-                              />
-                            </div>
+                            {hasImg ? (
+                              <div className="aspect-square w-full overflow-hidden bg-[var(--ps-surface-alt)]">
+                                <SquareItemThumb
+                                  src={item.thumbnailUrl}
+                                  alt={cleanItem}
+                                  compact
+                                />
+                              </div>
+                            ) : (
+                              <div className="p-2 pb-0 flex items-center gap-2">
+                                <CompactLogoThumb
+                                  logoUrl={shop.logoUrl || item.shopLogoUrl}
+                                  category={item.category}
+                                  alt={cleanShopName}
+                                />
+                                <span className="text-[10px] font-medium text-[var(--ps-text-muted)] line-clamp-2">
+                                  {item.category}
+                                </span>
+                              </div>
+                            )}
                             <div className="p-2 space-y-0.5">
-                              <p className="text-[11px] font-semibold text-[var(--ps-text)] line-clamp-1">
+                              <p className="text-[11px] font-semibold text-[var(--ps-text)] line-clamp-2">
                                 {cleanItem}
                               </p>
                               <p className="text-xs font-bold text-[var(--ps-text)] tabular-nums">
@@ -360,7 +461,7 @@ export function MarketplaceTabView({
                                 onAdjust={(delta) => onAdjustCartQty(item, delta)}
                               />
                             ) : (
-                              <span className="h-9 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[11px] font-semibold text-[var(--ps-text-muted)] inline-flex items-center justify-center">
+                              <span className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[11px] font-semibold text-[var(--ps-text-muted)] inline-flex items-center justify-center">
                                 Quick View
                               </span>
                             )}
@@ -374,8 +475,11 @@ export function MarketplaceTabView({
                 {/* Shop Card Footer */}
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]/70">
                   <span className="text-[11px] font-medium text-[var(--ps-text-muted)] tabular-nums">
-                    {shop.items.length} {shop.items.length === 1 ? 'item' : 'items'} listed
-                    {shop.minOrderInr > 0 ? ` · Min ${formatInr(shop.minOrderInr)}` : ''}
+                    {shop.items.length}{' '}
+                    {shop.items.length === 1 ? 'item' : 'items'} listed
+                    {shop.minOrderInr > 0
+                      ? ` · Min ${formatInr(shop.minOrderInr)}`
+                      : ''}
                   </span>
                   <Link
                     href={`/listing/${encodeURIComponent(shop.listingId)}`}
@@ -395,161 +499,379 @@ export function MarketplaceTabView({
 
   return (
     <section data-testid="marketplace-items-grid" className="space-y-4">
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3.5">
-        {products.map((product) => {
-          const clean = splitSamplePrefix(product.title);
-          const cleanShop = splitSamplePrefix(product.shopName).title;
-          const qty = getItemCartQty(product.id);
-          const saved = isProductSaved(product.id);
-          const distanceLabel = formatDistanceLabel(
-            computeDistanceMeters(userCoords, product.shopLat, product.shopLng)
-          );
-          const localityLabel =
-            formatLocalityBreadcrumb(product.shopLocality, hubLocalities) ||
-            product.shopLocality;
-          const canAddOnline =
-            !product.isIndividualSeller &&
-            Boolean(product.listingId) &&
-            product.canOrderOnline &&
-            product.inStock;
+      {/* SECTION A: Visual Photo Grid (Products WITH a real photo) */}
+      {photoProducts.length > 0 && (
+        <div
+          data-testid="marketplace-photo-items-grid"
+          className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3.5"
+        >
+          {photoProducts.map((product) => {
+            const clean = splitSamplePrefix(product.title);
+            const cleanShop = splitSamplePrefix(product.shopName).title;
+            const qty = getItemCartQty(product.id);
+            const saved = isProductSaved(product.id);
+            const distanceLabel = formatDistanceLabel(
+              computeDistanceMeters(userCoords, product.shopLat, product.shopLng)
+            );
+            const localityLabel =
+              formatLocalityBreadcrumb(product.shopLocality, hubLocalities) ||
+              product.shopLocality;
+            const canAddOnline =
+              !product.isIndividualSeller &&
+              Boolean(product.listingId) &&
+              product.canOrderOnline &&
+              product.inStock;
 
-          return (
-            <article
-              key={product.id}
-              data-testid={`marketplace-product-card-${product.id}`}
-              onClick={() => onOpenQuickView(product)}
-              className="group min-w-0 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 hover:border-[var(--ps-accent)]/55 hover:shadow-sm cursor-pointer"
-            >
-              <div>
-                {/* Square Photo */}
-                <div className="relative aspect-square w-full overflow-hidden bg-[var(--ps-surface-alt)]">
-                  <SquareItemThumb src={product.thumbnailUrl} alt={clean.title} />
-
-                  {/* Single top-left subtle status tag */}
-                  <div className="absolute top-2 left-2 pointer-events-none">
-                    {product.isIndividualSeller ? (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ps-surface)]/92 backdrop-blur-sm border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
-                        <User className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                        <span>Seller</span>
-                      </span>
-                    ) : !product.inStock ? (
-                      <span className="inline-flex items-center rounded-md bg-rose-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                        Out of Stock
-                      </span>
-                    ) : product.canDispatchPnd ? (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ps-surface)]/92 backdrop-blur-sm border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]">
-                        <Truck className="w-2.5 h-2.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
-                        <span>P&amp;D</span>
-                      </span>
-                    ) : null}
-                  </div>
-
-                  {/* Save Button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleSaveProduct(product.id);
-                    }}
-                    aria-label={saved ? 'Remove from saved' : 'Save item'}
-                    className={`absolute top-1.5 right-1.5 h-9 w-9 rounded-xl border backdrop-blur-md inline-flex items-center justify-center transition-colors cursor-pointer ${
-                      saved
-                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
-                        : 'bg-[var(--ps-surface)]/90 text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]'
-                    }`}
-                  >
-                    <Bookmark
-                      className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`}
-                      aria-hidden="true"
+            return (
+              <article
+                key={product.id}
+                data-testid={`marketplace-product-card-${product.id}`}
+                onClick={() => onOpenQuickView(product)}
+                className="group min-w-0 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 hover:border-[var(--ps-accent)]/55 hover:shadow-sm cursor-pointer"
+              >
+                <div>
+                  {/* Square Photo */}
+                  <div className="relative aspect-square w-full overflow-hidden bg-[var(--ps-surface-alt)]">
+                    <SquareItemThumb
+                      src={product.thumbnailUrl}
+                      alt={clean.title}
                     />
-                  </button>
-                </div>
 
-                {/* Card Metadata */}
-                <div className="p-2.5 sm:p-3 space-y-1">
-                  <h3 className="text-xs sm:text-sm font-semibold text-[var(--ps-text)] leading-snug line-clamp-2 min-h-[2.25rem]">
-                    {clean.title}
-                  </h3>
-
-                  <div className="flex items-baseline justify-between gap-1 tabular-nums">
-                    <div className="flex items-baseline gap-1 min-w-0">
-                      <span className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
-                        {formatInr(product.price)}
-                      </span>
-                      <span className="text-[10px] sm:text-[11px] text-[var(--ps-text-muted)] truncate">
-                        /{product.unit}
-                      </span>
-                    </div>
-                    {!product.isIndividualSeller && product.inStock && (
-                      <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
-                        In Stock
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Tiny Shop / Seller Attribution Line */}
-                  <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-[var(--ps-text-muted)] pt-0.5 min-w-0">
-                    {product.isIndividualSeller ? (
-                      <>
-                        <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{localityLabel}</span>
-                      </>
-                    ) : (
-                      <>
-                        {product.shopVerified ? (
-                          <BadgeCheck
-                            className="w-3 h-3 text-[var(--ps-accent)] shrink-0"
+                    {/* Single top-left subtle status tag */}
+                    <div className="absolute top-2 left-2 pointer-events-none">
+                      {product.isIndividualSeller ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ps-surface)]/92 backdrop-blur-sm border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
+                          <User
+                            className="w-2.5 h-2.5 shrink-0"
                             aria-hidden="true"
                           />
-                        ) : (
-                          <Store className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate font-medium text-[var(--ps-text)]/85">
-                          {cleanShop}
+                          <span>Seller</span>
                         </span>
-                        {distanceLabel && (
-                          <span className="shrink-0 tabular-nums">
-                            · {distanceLabel}
+                      ) : !product.inStock ? (
+                        <span className="inline-flex items-center rounded-md bg-rose-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          Out of Stock
+                        </span>
+                      ) : product.canDispatchPnd ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ps-surface)]/92 backdrop-blur-sm border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]">
+                          <Truck
+                            className="w-2.5 h-2.5 text-[var(--ps-accent)] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>P&amp;D</span>
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {/* Save Button */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleSaveProduct(product.id);
+                      }}
+                      aria-label={saved ? 'Remove from saved' : 'Save item'}
+                      className={`absolute top-1.5 right-1.5 h-9 w-9 rounded-xl border backdrop-blur-md inline-flex items-center justify-center transition-colors cursor-pointer ${
+                        saved
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
+                          : 'bg-[var(--ps-surface)]/90 text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+
+                  {/* Card Metadata */}
+                  <div className="p-2.5 sm:p-3 space-y-1">
+                    <h3 className="text-xs sm:text-sm font-semibold text-[var(--ps-text)] leading-snug line-clamp-2 min-h-[2.25rem]">
+                      {clean.title}
+                    </h3>
+
+                    <div className="flex items-baseline justify-between gap-1 tabular-nums">
+                      <div className="flex items-baseline gap-1 min-w-0">
+                        <span className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
+                          {formatInr(product.price)}
+                        </span>
+                        <span className="text-[10px] sm:text-[11px] text-[var(--ps-text-muted)] truncate">
+                          /{product.unit}
+                        </span>
+                      </div>
+                      {!product.isIndividualSeller && product.inStock && (
+                        <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                          In Stock
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Tiny Shop / Seller Attribution Line */}
+                    <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-[var(--ps-text-muted)] pt-0.5 min-w-0">
+                      {product.isIndividualSeller ? (
+                        <>
+                          <MapPin
+                            className="w-3 h-3 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{localityLabel}</span>
+                        </>
+                      ) : (
+                        <>
+                          {product.shopVerified ? (
+                            <BadgeCheck
+                              className="w-3 h-3 text-[var(--ps-accent)] shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Store
+                              className="w-3 h-3 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate font-medium text-[var(--ps-text)]/85">
+                            {cleanShop}
                           </span>
-                        )}
-                      </>
-                    )}
+                          {distanceLabel && (
+                            <span className="shrink-0 tabular-nums">
+                              · {distanceLabel}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Action Row: Morphing + Add / - 1 + for online shops OR Quick View / Enquire for P2P/offline */}
-              <div className="px-2.5 pb-2.5 sm:px-3 sm:pb-3 pt-0.5">
-                {canAddOnline ? (
-                  <MorphingAddStepper
-                    qty={qty}
-                    itemLabel={clean.title}
-                    onAdjust={(delta) => onAdjustCartQty(product, delta)}
+                {/* Action Row */}
+                <div className="px-2.5 pb-2.5 sm:px-3 sm:pb-3 pt-0.5">
+                  {canAddOnline ? (
+                    <MorphingAddStepper
+                      qty={qty}
+                      itemLabel={clean.title}
+                      onAdjust={(delta) => onAdjustCartQty(product, delta)}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenQuickView(product);
+                      }}
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/50 text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      {product.isIndividualSeller && product.shopPhone ? (
+                        <>
+                          <Phone
+                            className="w-3.5 h-3.5 text-[var(--ps-accent)]"
+                            aria-hidden="true"
+                          />
+                          <span>Enquire</span>
+                        </>
+                      ) : (
+                        <span>Quick View</span>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* SECTION B: Compact Horizontal Quick-Order Tiles (Products WITHOUT a photo) */}
+      {noPhotoProducts.length > 0 && (
+        <div
+          data-testid="marketplace-compact-items-section"
+          className="space-y-2.5"
+        >
+          {photoProducts.length > 0 && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                Quick-Order Essentials
+              </h2>
+              <span className="text-[11px] font-medium text-[var(--ps-text-muted)] tabular-nums">
+                {noPhotoProducts.length}{' '}
+                {noPhotoProducts.length === 1 ? 'item' : 'items'}
+              </span>
+            </div>
+          )}
+
+          <div
+            data-testid="marketplace-compact-items-grid"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2"
+          >
+            {noPhotoProducts.map((product) => {
+              const clean = splitSamplePrefix(product.title);
+              const cleanShop = splitSamplePrefix(product.shopName).title;
+              const qty = getItemCartQty(product.id);
+              const saved = isProductSaved(product.id);
+              const distanceLabel = formatDistanceLabel(
+                computeDistanceMeters(
+                  userCoords,
+                  product.shopLat,
+                  product.shopLng
+                )
+              );
+              const localityLabel =
+                formatLocalityBreadcrumb(product.shopLocality, hubLocalities) ||
+                product.shopLocality;
+              const canAddOnline =
+                !product.isIndividualSeller &&
+                Boolean(product.listingId) &&
+                product.canOrderOnline &&
+                product.inStock;
+
+              return (
+                <article
+                  key={product.id}
+                  data-testid={`marketplace-compact-card-${product.id}`}
+                  onClick={() => onOpenQuickView(product)}
+                  className="group min-w-0 min-h-[76px] p-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] flex items-center gap-2.5 transition-colors hover:border-[var(--ps-accent)]/55 cursor-pointer"
+                >
+                  {/* Left: 40x40 Shop Logo or Category Icon */}
+                  <CompactLogoThumb
+                    logoUrl={product.shopLogoUrl}
+                    category={product.category}
+                    alt={cleanShop}
                   />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenQuickView(product);
-                    }}
-                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/50 text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    {product.isIndividualSeller && product.shopPhone ? (
-                      <>
-                        <Phone className="w-3.5 h-3.5 text-[var(--ps-accent)]" aria-hidden="true" />
-                        <span>Enquire</span>
-                      </>
+
+                  {/* Middle: Title + Compact Meta + Shop/Distance */}
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <h3 className="text-xs sm:text-sm font-semibold text-[var(--ps-text)] leading-snug line-clamp-2">
+                      {clean.title}
+                    </h3>
+
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums">
+                      <span className="font-extrabold text-[var(--ps-text)]">
+                        {formatInr(product.price)}
+                        <span className="font-normal text-[var(--ps-text-muted)]">
+                          /{product.unit}
+                        </span>
+                      </span>
+                      <span aria-hidden="true" className="text-[var(--ps-text-muted)]">
+                        ·
+                      </span>
+                      {!product.inStock ? (
+                        <span className="font-semibold text-rose-600 dark:text-rose-400">
+                          Out of Stock
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                          In Stock
+                        </span>
+                      )}
+                      {product.canDispatchPnd && product.inStock && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="text-[var(--ps-text-muted)]"
+                          >
+                            ·
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--ps-text-muted)]">
+                            <Truck
+                              className="w-3 h-3 text-[var(--ps-accent)] shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>P&amp;D</span>
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-[var(--ps-text-muted)] min-w-0">
+                      {product.isIndividualSeller ? (
+                        <>
+                          <User
+                            className="w-3 h-3 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{localityLabel}</span>
+                        </>
+                      ) : (
+                        <>
+                          {product.shopVerified ? (
+                            <BadgeCheck
+                              className="w-3 h-3 text-[var(--ps-accent)] shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Store
+                              className="w-3 h-3 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate font-medium text-[var(--ps-text)]/85">
+                            {cleanShop}
+                          </span>
+                          {distanceLabel && (
+                            <span className="shrink-0 tabular-nums">
+                              · {distanceLabel}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right: Compact Action + Save */}
+                  <div className="shrink-0 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleSaveProduct(product.id);
+                      }}
+                      aria-label={saved ? 'Remove from saved' : 'Save item'}
+                      className={`h-11 w-11 rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                        saved
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
+                          : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {canAddOnline ? (
+                      <MorphingAddStepper
+                        qty={qty}
+                        compact
+                        itemLabel={clean.title}
+                        onAdjust={(delta) => onAdjustCartQty(product, delta)}
+                      />
                     ) : (
-                      <span>Quick View</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenQuickView(product);
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] hover:bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/50 text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                      >
+                        {product.isIndividualSeller && product.shopPhone ? (
+                          <>
+                            <Phone
+                              className="w-3.5 h-3.5 text-[var(--ps-accent)]"
+                              aria-hidden="true"
+                            />
+                            <span>Enquire</span>
+                          </>
+                        ) : (
+                          <span>View</span>
+                        )}
+                      </button>
                     )}
-                  </button>
-                )}
-              </div>
-            </article>
-          );
-        })}
-      </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {hasMore && (
         <div className="pt-2 pb-4 flex justify-center">

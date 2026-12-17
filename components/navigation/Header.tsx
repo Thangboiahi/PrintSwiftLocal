@@ -203,7 +203,7 @@ const DESKTOP_PUBLIC_NAV_ITEMS: Array<{
     href: ROUTES.bookings,
     icon: CalendarCheck,
   },
-  { id: 'market', label: 'Shop & Food', href: ROUTES.marketplace, icon: ShoppingBag },
+  { id: 'market', label: 'Marketplace', href: ROUTES.marketplace, icon: ShoppingBag },
   { id: 'civic', label: 'Civic', href: ROUTES.civic, icon: Landmark },
   { id: 'bulletin', label: 'Bulletin', href: ROUTES.bulletin, icon: Newspaper },
 ];

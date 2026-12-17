@@ -1207,7 +1207,7 @@ export default function LandingClient({
       href: `/explore?hub=${encodeURIComponent(activeHubSlug)}`,
     },
     {
-      label: 'Shop & Food Items',
+      label: 'Marketplace Items',
       value: liveSnapshot.counts.marketplaceProducts,
       suffix: '',
       icon: ShoppingBag,
@@ -2004,7 +2004,7 @@ export default function LandingClient({
                 Local Shops &amp; Menus
               </p>
               <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
-                Fresh in Shop &amp; Food
+                Fresh on Marketplace
               </h2>
             </div>
             <Link
@@ -3103,7 +3103,7 @@ export default function LandingClient({
               <ul className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
                 {[
                   { label: 'Explore Map', href: '/explore' },
-                  { label: 'Shop & Food', href: '/marketplace' },
+                  { label: 'Marketplace', href: '/marketplace' },
                   { label: 'Bookings & Stays', href: '/bookings' },
                   { label: 'Vehicles & Rides', href: '/bookings?tab=vehicles' },
                   { label: 'Pick N Drop', href: '/explore?mode=pick_n_drop' },

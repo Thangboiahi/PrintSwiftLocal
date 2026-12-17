@@ -2,11 +2,11 @@ import type { Metadata } from 'next';
 import React from 'react';
 
 export const metadata: Metadata = {
-  title: 'Shop & Food — Local Products, Dishes & Print Shops | DD oodle',
+  title: 'Marketplace — Local Shops, Menus & Print Services | DD oodle',
   description:
     'Shop verified local retail products, restaurant dishes, and instant print-shop services with fast Pick N Drop delivery.',
   openGraph: {
-    title: 'Shop & Food — Local Products, Dishes & Print Shops | DD oodle',
+    title: 'Marketplace — Local Shops, Menus & Print Services | DD oodle',
     description:
       'Shop verified local retail products, restaurant dishes, and instant print-shop services with fast local delivery.',
     type: 'website',
@@ -17,13 +17,13 @@ export const metadata: Metadata = {
         url: '/icons/icon-512x512.png',
         width: 512,
         height: 512,
-        alt: 'DD oodle Shop & Food',
+        alt: 'DD oodle Marketplace',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Shop & Food — Local Products, Dishes & Print Shops | DD oodle',
+    title: 'Marketplace — Local Shops, Menus & Print Services | DD oodle',
     description:
       'Shop verified local retail products, restaurant dishes, and instant print-shop services with fast local delivery.',
     images: ['/icons/icon-512x512.png'],

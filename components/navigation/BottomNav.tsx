@@ -72,7 +72,7 @@ export function BottomNav({
   const bookingsCount = isAuthenticated ? (liveBadges?.bookingsActive ?? 0) : 0;
   const commerceCount = isAuthenticated ? (liveBadges?.commerceActive ?? 0) : 0;
 
-  // 6 consistent flat mobile tabs for ALL users (Home, Explore, Bookings, Shop & Food, Civic, Bulletin)
+  // 6 consistent flat mobile tabs for ALL users (Home, Explore, Bookings, Marketplace, Civic, Bulletin)
   // No elevated or highlighted middle button — only the active route gets var(--ps-accent) highlight.
   const mobileTabs: MobileTabItem[] = [
     { id: 'home', label: 'Home', href: '/', icon: Home },
@@ -86,7 +86,7 @@ export function BottomNav({
     },
     {
       id: 'market',
-      label: 'Shop & Food',
+      label: 'Marketplace',
       href: '/marketplace',
       icon: ShoppingBag,
       badgeCount: commerceCount,

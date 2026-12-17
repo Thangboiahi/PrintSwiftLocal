@@ -61,6 +61,7 @@ export interface CommerceProductItem {
   isIndividualSeller: boolean;
   conditionLabel: string | null;
   shopName: string;
+  shopLogoUrl?: string | null;
   shopLocality: string;
   shopPhone: string;
   shopLat: number | null;
@@ -78,6 +79,7 @@ export interface CommerceShopGroup {
   listingId: string;
   title: string;
   locality: string;
+  logoUrl?: string | null;
   coverImage: string;
   phone: string;
   lat: number | null;
@@ -226,6 +228,9 @@ export function parseTabFromSearchParam(raw: string | null | undefined): Commerc
   const t = (raw || '').trim().toLowerCase();
   if (t === 'menus' || t === 'food' || t === 'restaurants') return 'menus';
   if (t === 'print' || t === 'printing') return 'print';
+  if (t === 'shop' || t === 'marketplace' || t === 'shops' || t === 'products') {
+    return 'marketplace';
+  }
   return 'marketplace';
 }
 
