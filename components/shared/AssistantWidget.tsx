@@ -498,7 +498,9 @@ function detectFloatingCartOpen(): boolean {
     window.innerWidth < 768 &&
     (document.documentElement.getAttribute('data-bookings-fab-hidden') === 'true' ||
       window.location.pathname.startsWith('/bookings') ||
-      window.location.pathname.startsWith('/marketplace'));
+      window.location.pathname.startsWith('/marketplace') ||
+      window.location.pathname.startsWith('/civic') ||
+      window.location.pathname.startsWith('/bulletin'));
   return cartBarOpen || commerceOrBookingsMobileHidden;
 }
 
@@ -1452,7 +1454,12 @@ export function AssistantWidget() {
   const isExploreMobileRoute = Boolean(
     isMobileViewport &&
       pathname &&
-      (pathname === '/explore' || pathname.startsWith('/explore/'))
+      (pathname === '/explore' ||
+        pathname.startsWith('/explore/') ||
+        pathname === '/civic' ||
+        pathname.startsWith('/civic/') ||
+        pathname === '/bulletin' ||
+        pathname.startsWith('/bulletin/'))
   );
   const isLauncherHidden =
     isOverlayOpen ||

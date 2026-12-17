@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -11,10 +11,9 @@ import {
   Bookmark,
   Briefcase,
   Calendar,
-  CheckCircle2,
+  CalendarDays,
   ChevronDown,
   Clock,
-  ExternalLink,
   Flag,
   Globe,
   Image as ImageIcon,
@@ -38,7 +37,6 @@ import {
   UserCheck,
   UserPlus,
   X,
-  CalendarDays,
 } from 'lucide-react';
 import { UniversalBookingModal } from '@/components/bookings/UniversalBookingModal';
 import {
@@ -49,13 +47,15 @@ import {
   type TiptapDoc,
 } from '@/components/bulletin/BulletinContentRenderer';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
-import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
+import {
+  CustomSelectModal,
+  type CustomSelectOption,
+} from '@/components/ui/CustomSelectModal';
 import { PromoBannerSlot } from '@/components/ui/PromoBannerSlot';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
 import { useAuth } from '@/lib/store';
-import { useAuth as useSessionAuth } from '@/lib/auth';
 import { useModalLock } from '@/hooks/useModalLock';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import {
@@ -68,9 +68,16 @@ import { markBulletinsSeenNow } from '@/lib/badges/badge-bus';
 import type { NestedCategoryNode } from '@/lib/config/types';
 import {
   formatLocalityBreadcrumb,
+  matchesLocalityFilter,
   matchesLocalityKeyword,
 } from '@/lib/geography/localityTree';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import {
+  buildContextualWhatsAppUrl,
+  normalizeWhatsAppPhone,
+} from '@/lib/utils/whatsapp';
+import { attachPublicAuthorProfiles } from '@/lib/supabase/public-profiles';
+import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 
 const BulletinComposerModal = dynamic(
   () =>
@@ -79,12 +86,6 @@ const BulletinComposerModal = dynamic(
     ),
   { ssr: false }
 );
-import {
-  buildContextualWhatsAppUrl,
-  normalizeWhatsAppPhone,
-} from '@/lib/utils/whatsapp';
-import { attachPublicAuthorProfiles } from '@/lib/supabase/public-profiles';
-import { formatPriceOrRequest } from '@/lib/verticals/listing-vertical-config';
 
 type BulletinCategory =
   | 'announcement'
@@ -372,50 +373,17 @@ function buildWhatsAppHref(
   });
 }
 
-function BulletinCardThumbnail({
-  src,
-  alt,
-}: {
-  src: string;
-  alt: string;
-}) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return (
-      <div
-        data-testid="bulletin-thumb-ddoodle-fallback"
-        className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex items-center justify-center shrink-0"
-      >
-        <DDoodleLogo variant="icon" size={28} />
-      </div>
-    );
-  }
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={alt}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-[var(--ps-border)] shrink-0"
-    />
-  );
-}
+const BULLETIN_SORT_OPTIONS: CustomSelectOption[] = [
+  { value: 'latest', label: 'Latest' },
+  { value: 'expiring_soon', label: 'Expiring Soon' },
+  { value: 'popular', label: 'Most Popular' },
+];
 
 export default function BulletinPage() {
   const isHydrated = useHydrated();
   const { setStatus, clearStatus } = useAppStatus();
   const { openShareSheet } = useShare();
   const { user: authUser } = useAuth();
-  // v27b: the Advertiser Console shortcut is shown ONLY to advertiser / owner / admin accounts
-  const { realRole: sessionRealRole, role: sessionRole } = useSessionAuth();
-  const canOpenAdvertiserConsole =
-    Boolean(authUser) &&
-    [sessionRealRole, sessionRole].some((r) =>
-      ['advertiser', 'owner', 'business_owner', 'admin', 'super_admin', 'hub_manager'].includes(
-        String(r || '').toLowerCase()
-      )
-    );
   const {
     isSaved,
     toggleSave,
@@ -583,6 +551,17 @@ export default function BulletinPage() {
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [selectedLocality, setSelectedLocality] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'latest' | 'expiring_soon' | 'popular'>('latest');
+  const [officialOnly, setOfficialOnly] = useState<boolean>(false);
+  const [mediaOnly, setMediaOnly] = useState<boolean>(false);
+  const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
+  const [isFiltersOpen, setIsFiltersOpen] = useState<boolean>(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeVideoCards, setActiveVideoCards] = useState<Record<string, boolean>>({});
+  const [expandedExcerpts, setExpandedExcerpts] = useState<Record<string, boolean>>({});
+  const pendingComposeRef = useRef<boolean>(false);
+
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -593,7 +572,7 @@ export default function BulletinPage() {
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [composerInitialMode, setComposerInitialMode] = useState<'compose' | 'plans'>('compose');
 
-  // Detail Modal state
+  // Detail Modal & Lightbox state
   const [activeBulletin, setActiveBulletin] = useState<BulletinSummary | null>(null);
   const [activeBookingListing, setActiveBookingListing] =
     useState<LinkedListingRef | null>(null);
@@ -601,7 +580,7 @@ export default function BulletinPage() {
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [pendingDeepLinkPostId, setPendingDeepLinkPostId] = useState<string | null>(null);
 
-  useModalLock(Boolean(activeBulletin), () => {
+  useModalLock(Boolean(activeBulletin || previewImageUrl), () => {
     if (previewImageUrl) {
       setPreviewImageUrl(null);
     } else {
@@ -616,6 +595,12 @@ export default function BulletinPage() {
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
   const setReportFeedback = useToastNotice();
 
+  useEffect(() => {
+    if (isSearchOpen) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 60);
+    }
+  }, [isSearchOpen]);
+
   // Hydrate initial ?category=, ?q=, ?post=, ?plans=1, and ?compose=1 URL params on mount
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -626,12 +611,17 @@ export default function BulletinPage() {
     const plansParam = (params.get('plans') || '').trim().toLowerCase();
     const composeParam = (params.get('compose') || '').trim().toLowerCase();
     queueMicrotask(() => {
-      if (catParam && catParam !== 'all') {
+      if (catParam === 'official') {
+        setOfficialOnly(true);
+      } else if (catParam === 'following') {
+        setFollowingOnly(true);
+      } else if (catParam && catParam !== 'all') {
         setSelectedCategory(catParam);
       }
       if (qParam) {
         setSearchInput(qParam);
         setDebouncedSearch(qParam);
+        setIsSearchOpen(true);
       }
       if (postParam) {
         setPendingDeepLinkPostId(postParam);
@@ -640,11 +630,21 @@ export default function BulletinPage() {
         setComposerInitialMode('plans');
         setIsComposerOpen(true);
       } else if (composeParam === '1' || composeParam === 'true') {
-        setComposerInitialMode('compose');
-        setIsComposerOpen(true);
+        pendingComposeRef.current = true;
       }
     });
   }, []);
+
+  // Auto-open composer once signed-in user arrives with ?compose=1
+  useEffect(() => {
+    if (pendingComposeRef.current && authUser?.id) {
+      pendingComposeRef.current = false;
+      queueMicrotask(() => {
+        setComposerInitialMode('compose');
+        setIsComposerOpen(true);
+      });
+    }
+  }, [authUser?.id]);
 
   // Debounce search input
   useEffect(() => {
@@ -654,9 +654,9 @@ export default function BulletinPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Close modal on Escape
+  // Close modal or lightbox on Escape
   useEffect(() => {
-    if (!activeBulletin) return;
+    if (!activeBulletin && !previewImageUrl) return;
     const handleKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         if (previewImageUrl) {
@@ -765,7 +765,7 @@ export default function BulletinPage() {
             ? ', linked_entity_type, linked_product_id, linked_banner_id, linked_url, locality_id'
             : '';
           const selectCols = includeMultiHubCols
-            ? `id, author_id, linked_listing_id${entityLinkCols}, category, category_id, custom_tags, hub_id, target_hub_ids, is_global, title, excerpt, image_urls, youtube_video_id, is_pinned, expires_at${monetizationCols}, created_at`
+            ? `id, author_id, linked_listing_id${entityLinkCols}, category, category_id, custom_tags, hub_id, target_hub_ids, is_global, title, excerpt, contact_channels, image_urls, youtube_video_id, is_pinned, expires_at${monetizationCols}, created_at`
             : `id, author_id, linked_listing_id, category, title, excerpt, image_urls, youtube_video_id, is_pinned, expires_at${monetizationCols}, created_at`;
 
           let query = supabase
@@ -1127,8 +1127,28 @@ export default function BulletinPage() {
     return { phone, whatsapp, email, website };
   }, [activeBulletin, activeHubName, isHydrated]);
 
+  const localitySelectOptions = useMemo<CustomSelectOption[]>(() => {
+    const base: CustomSelectOption[] = [
+      { value: 'all', label: `All ${activeHubName}`, triggerLabel: 'All Localities' },
+    ];
+    const seen = new Set<string>();
+    for (const loc of hubLocalities || []) {
+      const displayName = (loc.display_name || '').trim();
+      if (!displayName) continue;
+      const key = displayName.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      base.push({
+        value: displayName,
+        label: displayName,
+        triggerLabel: displayName,
+      });
+    }
+    return base;
+  }, [hubLocalities, activeHubName]);
+
   const displayedBulletins = useMemo(() => {
-    return bulletins.filter((item) => {
+    const filtered = bulletins.filter((item) => {
       if (followingOnly) {
         const followsAuthor =
           Boolean(item.author_id) && isFollowing('author', item.author_id);
@@ -1146,6 +1166,62 @@ export default function BulletinPage() {
           return false;
         }
       }
+
+      if (officialOnly) {
+        const isOfficial =
+          isOfficialCivicLink(item.linkedListing) ||
+          getRoleBadgeMeta(item.authorRole).isAdmin ||
+          Boolean(item.is_verified);
+        if (!isOfficial) {
+          return false;
+        }
+      }
+
+      if (mediaOnly) {
+        const hasMedia =
+          item.image_urls.length > 0 ||
+          isValidYouTubeVideoId(item.youtube_video_id);
+        if (!hasMedia) {
+          return false;
+        }
+      }
+
+      if (selectedLocality !== 'all') {
+        const locLower = selectedLocality.trim().toLowerCase();
+        const hay = [
+          item.linkedListing?.locality || '',
+          item.locality_id || '',
+          item.title || '',
+          item.excerpt || '',
+          ...(item.custom_tags || []),
+        ]
+          .join(' ')
+          .toLowerCase();
+        const directLocMatch =
+          hay.includes(locLower) ||
+          matchesLocalityFilter(
+            {
+              locality_id: item.locality_id,
+              locality: item.linkedListing?.locality || '',
+            },
+            selectedLocality,
+            hubLocalities
+          ) ||
+          matchesLocalityKeyword(
+            {
+              locality_id: item.locality_id,
+              locality:
+                item.linkedListing?.locality ||
+                (item.custom_tags || []).join(' '),
+            },
+            locLower,
+            hubLocalities
+          );
+        if (!directLocMatch) {
+          return false;
+        }
+      }
+
       if (myAreaOnly && favoriteLocalities.length > 0) {
         const matchesAnyArea = favoriteLocalities.some((loc) => {
           const locLower = loc.trim().toLowerCase();
@@ -1177,762 +1253,1201 @@ export default function BulletinPage() {
       }
       return true;
     });
+
+    const sorted = [...filtered];
+    if (sortBy === 'expiring_soon') {
+      sorted.sort((a, b) => {
+        const aExp = a.expires_at ? new Date(a.expires_at).getTime() : Number.POSITIVE_INFINITY;
+        const bExp = b.expires_at ? new Date(b.expires_at).getTime() : Number.POSITIVE_INFINITY;
+        if (aExp !== bExp) return aExp - bExp;
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+    } else if (sortBy === 'popular') {
+      const score = (b: BulletinSummary) =>
+        (b.is_pinned ? 6 : 0) +
+        (isOfficialCivicLink(b.linkedListing) ? 4 : 0) +
+        (b.is_verified ? 2 : 0) +
+        (b.image_urls.length > 0 ? 2 : 0) +
+        (isValidYouTubeVideoId(b.youtube_video_id) ? 2 : 0) +
+        (b.linked_listing_id || b.linked_product_id ? 1 : 0);
+      sorted.sort((a, b) => {
+        const diff = score(b) - score(a);
+        if (diff !== 0) return diff;
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+    }
+    return sorted;
   }, [
     bulletins,
     followingOnly,
+    officialOnly,
+    mediaOnly,
+    selectedLocality,
     myAreaOnly,
     favoriteLocalities,
     isFollowing,
     followedShopOwnerIds,
     hubLocalities,
+    sortBy,
   ]);
+
+  const pinnedOfficialStrip = useMemo(() => {
+    return displayedBulletins
+      .filter(
+        (item) => item.is_pinned || isOfficialCivicLink(item.linkedListing)
+      )
+      .slice(0, 8);
+  }, [displayedBulletins]);
+
+  const activeFilterCount =
+    (selectedLocality !== 'all' ? 1 : 0) +
+    (sortBy !== 'latest' ? 1 : 0) +
+    (officialOnly ? 1 : 0) +
+    (mediaOnly ? 1 : 0) +
+    (myAreaOnly ? 1 : 0) +
+    (selectedSubcategoryId !== 'all' ? 1 : 0);
+
+  const hasAnyActiveFilter = Boolean(
+    selectedCategory !== 'all' ||
+      selectedSubcategoryId !== 'all' ||
+      searchInput.trim() ||
+      followingOnly ||
+      officialOnly ||
+      mediaOnly ||
+      selectedLocality !== 'all' ||
+      myAreaOnly ||
+      sortBy !== 'latest'
+  );
+
+  const handleResetAllFilters = () => {
+    setSelectedCategory('all');
+    setSelectedSubcategoryId('all');
+    setSearchInput('');
+    setFollowingOnly(false);
+    setOfficialOnly(false);
+    setMediaOnly(false);
+    setSelectedLocality('all');
+    setMyAreaOnly(false);
+    setSortBy('latest');
+  };
+
+  const activePillId = followingOnly
+    ? 'following'
+    : officialOnly && selectedCategory === 'all'
+      ? 'official'
+      : selectedCategory;
+
+  const feedTabPills = useMemo(() => {
+    const dynamicCategories = categoryFilterOptions.filter(
+      (opt) => opt.id !== 'all'
+    );
+    return [
+      { id: 'all', label: 'All' },
+      { id: 'official', label: 'Official' },
+      ...dynamicCategories,
+      { id: 'following', label: 'Following' },
+    ];
+  }, [categoryFilterOptions]);
+
+  const handleSelectFeedPill = (pillId: string) => {
+    if (pillId === 'all') {
+      setSelectedCategory('all');
+      setSelectedSubcategoryId('all');
+      setOfficialOnly(false);
+      setFollowingOnly(false);
+      return;
+    }
+    if (pillId === 'official') {
+      setSelectedCategory('all');
+      setSelectedSubcategoryId('all');
+      setFollowingOnly(false);
+      setOfficialOnly(true);
+      return;
+    }
+    if (pillId === 'following') {
+      setSelectedCategory('all');
+      setSelectedSubcategoryId('all');
+      setOfficialOnly(false);
+      setFollowingOnly(true);
+      void refreshSavedInterests();
+      void fetchBulletinsPage(0, false);
+      return;
+    }
+    setFollowingOnly(false);
+    setOfficialOnly(false);
+    setSelectedCategory(pillId);
+    setSelectedSubcategoryId('all');
+  };
+
+  const handleOpenReportForItem = (item: BulletinSummary) => {
+    void handleOpenDetail(item).then(() => {
+      setIsReportOpen(true);
+    });
+  };
+
+  const extractCardContacts = (item: BulletinSummary) => {
+    const raw = item.contact_channels;
+    if (!raw) return null;
+    const phone =
+      typeof raw.phone === 'string' && raw.phone.trim()
+        ? sanitizeBulletinHref(`tel:${raw.phone.trim().replace(/\s+/g, '')}`)
+        : null;
+    const whatsapp =
+      typeof raw.whatsapp === 'string' && raw.whatsapp.trim()
+        ? buildWhatsAppHref(raw.whatsapp.trim(), item.title, activeHubName, isHydrated)
+        : null;
+    const website =
+      typeof raw.website === 'string' && raw.website.trim()
+        ? sanitizeBulletinHref(raw.website.trim())
+        : null;
+    if (!phone && !whatsapp && !website) return null;
+    return { phone, whatsapp, website };
+  };
 
   return (
     <ModulePausedGuard module="bulletin">
     <div
       data-testid="bulletin-route-page"
-      className="mx-auto w-full max-w-6xl px-3 sm:px-6 py-4 sm:py-5 space-y-4 bg-[var(--ps-bg)] text-[var(--ps-text)]"
+      className="w-full min-h-[100dvh] bg-[var(--ps-bg)] text-[var(--ps-text)] pb-24 sm:pb-14"
     >
-      {/* Header + Dense Search & Category Pills */}
-      <section className="space-y-3 border-b border-[var(--ps-border)] pb-4">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--ps-text)]">
-              {activeHubName} Community Bulletin
-            </h1>
-            <p className="text-xs sm:text-sm text-[var(--ps-text-muted)]">
-              Verified local notices, jobs, official advisories, and subscriber announcements across {activeHubName}.
-            </p>
-          </div>
+      <h1 className="sr-only">{activeHubName} Community Bulletin</h1>
 
-          {/* v36b: mobile/landscape (< lg) stacks cleanly above toolbar; lg+ = inline toolbar */}
-          <div className="flex w-full min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center lg:w-auto">
-          <div className="flex w-full min-w-0 items-center gap-1.5 sm:flex-1 lg:w-auto lg:flex-initial">
-            <div className="relative flex-1 sm:w-72">
-              <Search
-                className="w-4 h-4 text-[var(--ps-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search notices, jobs, events..."
-                aria-label="Search community bulletins"
-                data-testid="bulletin-search-input"
-                className="w-full h-9 pl-9 pr-8 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
-              />
-              {searchInput && (
+      {/* Single Sticky Command Header */}
+      <header className="sticky top-[var(--header-visible-height,56px)] z-[35] bg-[var(--ps-bg)]/95 backdrop-blur-md border-b border-[var(--ps-border)]">
+        <div className="mx-auto w-full max-w-6xl px-3 sm:px-6">
+          <div className="flex items-center gap-2 py-2 min-w-0">
+            {/* Scrollable Category & Feed Pills */}
+            <div
+              role="tablist"
+              aria-label="Filter bulletins by category"
+              className="flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-contain py-0.5"
+            >
+              {feedTabPills.map((pill) => {
+                const isActive = activePillId === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-testid={`bulletin-filter-${pill.id}`}
+                    onClick={() => handleSelectFeedPill(pill.id)}
+                    className={`relative min-h-[38px] h-9.5 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'text-[var(--ps-accent-fg)]'
+                        : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="bulletin-active-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-full bg-[var(--ps-accent)] shadow-2xs"
+                      />
+                    )}
+                    {pill.id === 'official' && (
+                      <ShieldCheck
+                        className="relative z-10 w-3.5 h-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {pill.id === 'following' && (
+                      <UserCheck
+                        className="relative z-10 w-3.5 h-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10">{pill.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right Utility Trio (44px+ touch targets) */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsSearchOpen((prev) => !prev)}
+                aria-label="Search bulletins"
+                aria-expanded={isSearchOpen}
+                data-testid="bulletin-search-toggle-btn"
+                className={`relative inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                  isSearchOpen || searchInput.trim()
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <Search className="h-4 w-4" aria-hidden="true" />
+                {searchInput.trim() && !isSearchOpen && (
+                  <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[var(--ps-accent)]" />
+                )}
+              </button>
+
+              {authUser?.id ? (
                 <button
                   type="button"
-                  onClick={() => setSearchInput('')}
-                  aria-label="Clear search"
-                  className="w-6 h-6 rounded-lg inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] absolute right-1.5 top-1/2 -translate-y-1/2"
+                  onClick={() => {
+                    setComposerInitialMode('compose');
+                    setIsComposerOpen(true);
+                  }}
+                  aria-label="Post Bulletin"
+                  title="Post Bulletin"
+                  data-testid="bulletin-post-btn"
+                  className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity shadow-2xs cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Plus className="h-4.5 w-4.5" aria-hidden="true" />
                 </button>
+              ) : (
+                <Link
+                  href="/login?next=%2Fbulletin%3Fcompose%3D1"
+                  aria-label="Post Bulletin"
+                  title="Sign in to Post Bulletin"
+                  data-testid="bulletin-post-btn"
+                  className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity shadow-2xs"
+                >
+                  <Plus className="h-4.5 w-4.5" aria-hidden="true" />
+                </Link>
               )}
+
+              <button
+                type="button"
+                onClick={() => setIsFiltersOpen((prev) => !prev)}
+                aria-label="Filter and sort bulletins"
+                aria-expanded={isFiltersOpen}
+                data-testid="bulletin-filters-toggle-btn"
+                className={`relative inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                  isFiltersOpen || activeFilterCount > 0
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform duration-200 ${
+                    isFiltersOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+                {activeFilterCount > 0 && (
+                  <span className="absolute -top-1 -right-1 inline-flex min-w-[18px] h-[18px] px-1 items-center justify-center rounded-full bg-[var(--ps-accent)] text-[10px] font-extrabold text-[var(--ps-accent-fg)]">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Smooth Inline Expandable Search Bar */}
+          <AnimatePresence initial={false}>
+            {isSearchOpen && (
+              <motion.div
+                key="bulletin-inline-search"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.18, ease: 'easeOut' }}
+                className="overflow-hidden"
+              >
+                <div className="pb-2.5 pt-0.5 flex items-center gap-1.5">
+                  <div className="relative flex-1 min-w-0">
+                    <Search
+                      className="w-4 h-4 text-[var(--ps-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      value={searchInput}
+                      onChange={(e) => setSearchInput(e.target.value)}
+                      placeholder="Search notices, jobs, events, publishers..."
+                      aria-label="Search community bulletins"
+                      data-testid="bulletin-search-input"
+                      className="w-full min-h-[44px] h-11 pl-10 pr-11 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+                    />
+                    {searchInput && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchInput('')}
+                        aria-label="Clear search"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] h-10 w-10 rounded-lg inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void fetchBulletinsPage(0, false)}
+                    disabled={isInitialLoading}
+                    aria-label="Refresh bulletin feed"
+                    title="Refresh feed"
+                    className="min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    <RotateCcw
+                      className={`w-4 h-4 ${isInitialLoading ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Default-Collapsed Filter & Sort Tray */}
+          <AnimatePresence initial={false}>
+            {isFiltersOpen && (
+              <motion.div
+                key="bulletin-filter-tray"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                className="overflow-hidden"
+              >
+                <div
+                  data-testid="bulletin-filter-tray"
+                  className="pb-3 pt-1.5 border-t border-[var(--ps-border)]/70 space-y-2.5"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-2">
+                    <div className="w-full lg:w-52">
+                      <CustomSelectModal
+                        options={localitySelectOptions}
+                        value={selectedLocality}
+                        onChange={(val) => setSelectedLocality(val || 'all')}
+                        label="Filter by Locality"
+                        hideLabel
+                        placeholder={`All ${activeHubName}`}
+                        testId="bulletin-locality-select"
+                        triggerClassName="h-11 min-h-[44px]"
+                      />
+                    </div>
+
+                    <div className="w-full lg:w-44">
+                      <CustomSelectModal
+                        options={BULLETIN_SORT_OPTIONS}
+                        value={sortBy}
+                        onChange={(val) =>
+                          setSortBy(
+                            val === 'expiring_soon' || val === 'popular'
+                              ? val
+                              : 'latest'
+                          )
+                        }
+                        label="Sort Bulletins"
+                        hideLabel
+                        placeholder="Sort: Latest"
+                        testId="bulletin-sort-select"
+                        triggerClassName="h-11 min-h-[44px]"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2 flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-pressed={officialOnly}
+                        onClick={() => setOfficialOnly((prev) => !prev)}
+                        data-testid="bulletin-official-only-toggle"
+                        className={`min-h-[44px] h-11 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          officialOnly
+                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Official Only</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={mediaOnly}
+                        onClick={() => setMediaOnly((prev) => !prev)}
+                        data-testid="bulletin-media-only-toggle"
+                        className={`min-h-[44px] h-11 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          mediaOnly
+                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>With Media / Video</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={myAreaOnly}
+                        data-testid="bulletin-my-area-filter-pill"
+                        onClick={() => {
+                          if (favoriteLocalities.length === 0) {
+                            setStatus(
+                              'idle',
+                              'Pick 1–3 Favorite Localities in Settings → My Area to filter by your neighborhood'
+                            );
+                          }
+                          setMyAreaOnly((prev) => !prev);
+                        }}
+                        className={`min-h-[44px] h-11 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          myAreaOnly
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          My Area
+                          {favoriteLocalities.length > 0
+                            ? ` (${favoriteLocalities.length})`
+                            : ''}
+                        </span>
+                      </button>
+
+                      {hasAnyActiveFilter && (
+                        <button
+                          type="button"
+                          onClick={handleResetAllFilters}
+                          data-testid="bulletin-filter-reset-btn"
+                          className="min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reset</span>
+                        </button>
+                      )}
+
+                      <Link
+                        href="/pricing"
+                        data-testid="bulletin-plans-link"
+                        className="ml-auto min-h-[44px] h-11 px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/70 text-xs font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <span>Posting Plans →</span>
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* Secondary Nested Subcategory Chip Strip */}
+                  {bulletinSubcategoryChips.length > 0 && (
+                    <div
+                      data-testid="bulletin-subcategory-strip"
+                      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-contain pt-0.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSubcategoryId('all')}
+                        className={`min-h-[36px] h-9 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          selectedSubcategoryId === 'all'
+                            ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/40'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        All {activeRootBulletinNode?.display_name || selectedCategory}
+                      </button>
+                      {bulletinSubcategoryChips.map((sub) => {
+                        const isSubActive = selectedSubcategoryId === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedSubcategoryId(isSubActive ? 'all' : sub.id)
+                            }
+                            className={`min-h-[36px] h-9 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                              isSubActive
+                                ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/40'
+                                : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                            }`}
+                          >
+                            {sub.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-6xl px-3 sm:px-6 pt-3 sm:pt-4 space-y-4">
+        <PromoBannerSlot placement="bulletin_top" compact />
+
+        {/* Error State */}
+        {errorMessage && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{errorMessage}</span>
             </div>
             <button
               type="button"
               onClick={() => void fetchBulletinsPage(0, false)}
-              disabled={isInitialLoading}
-              aria-label="Refresh bulletin feed"
-              title="Refresh feed"
-              className="h-9 w-9 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
+              className="min-h-[44px] h-11 px-3.5 rounded-xl bg-rose-600 text-white font-semibold hover:bg-rose-700 transition-colors cursor-pointer"
             >
-              <RotateCcw
-                className={`w-4 h-4 ${isInitialLoading ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
+              Try Again
             </button>
-          </div>
-          <div
-            data-testid="bulletin-toolbar-actions-row"
-            className="grid w-full grid-flow-col auto-cols-fr items-center gap-1.5 sm:flex sm:w-auto shrink-0"
-          >
-            <Link
-              href="/pricing"
-              data-testid="bulletin-plans-link"
-              className="h-9 min-w-0 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-[var(--ps-accent)]/50 transition-colors whitespace-nowrap"
-            >
-              <span>Plans &amp; Pricing</span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setComposerInitialMode('compose');
-                setIsComposerOpen(true);
-              }}
-              data-testid="bulletin-post-btn"
-              className="h-9 min-w-0 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shadow-2xs cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="sm:hidden">Post</span>
-              <span className="hidden sm:inline">Post Bulletin</span>
-            </button>
-          </div>
-          </div>
-        </div>
-
-        {/* Horizontal Category Filter Pills */}
-        <div
-          role="tablist"
-          aria-label="Filter bulletins by category"
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
-        >
-          {categoryFilterOptions.map((opt) => {
-            const isActive = selectedCategory === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                data-testid={`bulletin-filter-${opt.id}`}
-                onClick={() => {
-                  setSelectedCategory(opt.id);
-                  setSelectedSubcategoryId('all');
-                }}
-                className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors border cursor-pointer ${
-                  isActive
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
-                    : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-
-          <span
-            aria-hidden="true"
-            className="mx-0.5 h-4 w-px shrink-0 bg-[var(--ps-border)]"
-          />
-
-          <button
-            type="button"
-            aria-pressed={followingOnly}
-            data-testid="bulletin-filter-following"
-            onClick={() => {
-              const next = !followingOnly;
-              setFollowingOnly(next);
-              if (next) {
-                void refreshSavedInterests();
-                void fetchBulletinsPage(0, false);
-              }
-            }}
-            className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors border cursor-pointer ${
-              followingOnly
-                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)] shadow-2xs'
-                : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-            }`}
-          >
-            <UserCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span>Following</span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={myAreaOnly}
-            data-testid="bulletin-my-area-filter-pill"
-            onClick={() => {
-              if (favoriteLocalities.length === 0) {
-                setStatus(
-                  'idle',
-                  'Pick 1–3 Favorite Localities in Settings → My Area to filter by your neighborhood'
-                );
-              }
-              setMyAreaOnly((prev) => !prev);
-            }}
-            className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors border cursor-pointer ${
-              myAreaOnly
-                ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-            }`}
-          >
-            <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span>
-              My Area
-              {favoriteLocalities.length > 0
-                ? ` (${favoriteLocalities.length})`
-                : ''}
-            </span>
-          </button>
-        </div>
-
-        {/* Secondary Nested Subcategory Chip Strip (e.g. Job -> Full-Time / Part-Time / Govt / Contractual) */}
-        {bulletinSubcategoryChips.length > 0 && (
-          <div
-            data-testid="bulletin-subcategory-strip"
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1"
-          >
-            <button
-              type="button"
-              onClick={() => setSelectedSubcategoryId('all')}
-              className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                selectedSubcategoryId === 'all'
-                  ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/40'
-                  : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              All {activeRootBulletinNode?.display_name || selectedCategory}
-            </button>
-            {bulletinSubcategoryChips.map((sub) => {
-              const isSubActive = selectedSubcategoryId === sub.id;
-              return (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() =>
-                    setSelectedSubcategoryId(isSubActive ? 'all' : sub.id)
-                  }
-                  className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    isSubActive
-                      ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border border-[var(--ps-accent)]/40'
-                      : 'bg-[var(--ps-surface)] text-[var(--ps-text-muted)] border border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  {sub.label}
-                </button>
-              );
-            })}
           </div>
         )}
-      </section>
 
-      <PromoBannerSlot placement="bulletin_top" compact />
-
-      {/* Error State */}
-      {errorMessage && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300"
-        >
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{errorMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void fetchBulletinsPage(0, false)}
-            className="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 transition-colors"
+        {/* Initial Loading Skeleton Grid */}
+        {isInitialLoading ? (
+          <div
+            data-testid="bulletin-feed-skeleton"
+            className="grid grid-cols-1 md:grid-cols-2 gap-3.5"
           >
-            Try Again
-          </button>
-        </div>
-      )}
-
-      {/* Initial Loading Skeleton Grid */}
-      {isInitialLoading ? (
-        <div
-          data-testid="bulletin-feed-skeleton"
-          className="grid grid-cols-1 md:grid-cols-2 gap-4"
-        >
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="dd-shimmer h-5 w-24 rounded-md" />
-                <div className="dd-shimmer h-4 w-20 rounded" />
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="dd-shimmer h-5 w-24 rounded-md" />
+                  <div className="dd-shimmer h-4 w-20 rounded" />
+                </div>
+                <div className="dd-shimmer h-5 w-5/6 rounded" />
+                <div className="space-y-1.5">
+                  <div className="dd-shimmer h-3.5 w-full rounded" />
+                  <div className="dd-shimmer h-3.5 w-4/5 rounded" />
+                </div>
+                <div className="pt-2 border-t border-[var(--ps-border)]/70 flex items-center justify-between">
+                  <div className="dd-shimmer h-4 w-32 rounded" />
+                  <div className="dd-shimmer h-3.5 w-20 rounded" />
+                </div>
               </div>
-              <div className="dd-shimmer h-5 w-5/6 rounded" />
-              <div className="space-y-1.5">
-                <div className="dd-shimmer h-3.5 w-full rounded" />
-                <div className="dd-shimmer h-3.5 w-4/5 rounded" />
-              </div>
-              <div className="pt-2 border-t border-[var(--ps-border)]/70 flex items-center justify-between">
-                <div className="dd-shimmer h-4 w-32 rounded" />
-                <div className="dd-shimmer h-3.5 w-20 rounded" />
-              </div>
+            ))}
+          </div>
+        ) : displayedBulletins.length === 0 ? (
+          /* Empty State */
+          <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 sm:p-10 text-center space-y-3">
+            <div className="w-10 h-10 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] flex items-center justify-center text-[var(--ps-text-muted)] mx-auto">
+              <Newspaper className="w-5 h-5" aria-hidden="true" />
             </div>
-          ))}
-        </div>
-      ) : displayedBulletins.length === 0 ? (
-        /* Empty State */
-        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-10 text-center space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] flex items-center justify-center text-[var(--ps-text-muted)] mx-auto">
-            <Newspaper className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <div className="space-y-1">
-            <h2 className="text-sm font-bold text-[var(--ps-text)]">
-              {selectedCategory !== 'all' ||
-              selectedSubcategoryId !== 'all' ||
-              searchInput ||
-              followingOnly ||
-              myAreaOnly
-                ? `No bulletins match your filters in ${activeHubName}`
-                : `No bulletins in ${activeHubName} yet`}
-            </h2>
-            <p className="text-xs text-[var(--ps-text-muted)]">
-              {followingOnly
-                ? 'Follow local businesses or publishers to see their bulletins here.'
-                : myAreaOnly && favoriteLocalities.length === 0
-                  ? 'Add 1–3 Favorite Localities in Settings → My Area to filter by your neighborhood.'
-                  : selectedCategory !== 'all' ||
-                      selectedSubcategoryId !== 'all' ||
-                      searchInput ||
-                      myAreaOnly
-                    ? 'Try clearing your search or switching back to All categories.'
-                    : 'Share a job, event, or announcement — it will appear here for the whole hub.'}
-            </p>
-          </div>
-          {!(
-            selectedCategory !== 'all' ||
-            selectedSubcategoryId !== 'all' ||
-            searchInput ||
-            followingOnly ||
-            myAreaOnly
-          ) && (
-            <button
-              type="button"
-              onClick={() => setIsComposerOpen(true)}
-              data-testid="bulletin-zero-data-cta"
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity cursor-pointer"
-            >
-              Post the first bulletin
-            </button>
-          )}
-          {(selectedCategory !== 'all' ||
-            selectedSubcategoryId !== 'all' ||
-            searchInput ||
-            followingOnly ||
-            myAreaOnly) && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCategory('all');
-                setSelectedSubcategoryId('all');
-                setSearchInput('');
-                setFollowingOnly(false);
-                setMyAreaOnly(false);
-              }}
-              className="h-9 px-3.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
-            >
-              Reset Filters
-            </button>
-          )}
-        </div>
-      ) : (
-        /* Live Bulletin Feed Grid */
-        <section className="space-y-4 min-w-0">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 min-w-0">
-            {displayedBulletins.map((item) => {
-              const catMeta = CATEGORY_META[item.category] || CATEGORY_META.notice;
-              const CatIcon = catMeta.icon;
-              const roleMeta = getRoleBadgeMeta(item.authorRole);
-              const expiryLabel = formatExpiryDate(item.expires_at);
-              const coverThumb = item.image_urls[0] || null;
-              const hasVideo = isValidYouTubeVideoId(item.youtube_video_id);
-              const isRegionalOrGlobal =
-                Boolean(item.is_global) ||
-                (Array.isArray(item.target_hub_ids) && item.target_hub_ids.length > 1);
-
-              return (
-                <article
-                  key={item.id}
-                  data-testid={`bulletin-card-${item.id}`}
-                  onClick={() => void handleOpenDetail(item)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      void handleOpenDetail(item);
-                    }
+            <div className="space-y-1">
+              <h2 className="text-sm font-bold text-[var(--ps-text)]">
+                {hasAnyActiveFilter
+                  ? `No bulletins match your filters in ${activeHubName}`
+                  : `No bulletins in ${activeHubName} yet`}
+              </h2>
+              <p className="text-xs text-[var(--ps-text-muted)]">
+                {followingOnly
+                  ? 'Follow local businesses or publishers to see their bulletins here.'
+                  : myAreaOnly && favoriteLocalities.length === 0
+                    ? 'Add 1–3 Favorite Localities in Settings → My Area to filter by your neighborhood.'
+                    : hasAnyActiveFilter
+                      ? 'Try clearing your search or switching back to All categories.'
+                      : 'Share a job, event, or announcement — it will appear here for the whole hub.'}
+              </p>
+            </div>
+            {!hasAnyActiveFilter ? (
+              authUser?.id ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComposerInitialMode('compose');
+                    setIsComposerOpen(true);
                   }}
-                  className={`group rounded-2xl border bg-[var(--ps-surface)] p-3 sm:p-3.5 min-w-0 flex flex-col justify-between gap-2.5 cursor-pointer transition-all hover:border-[var(--ps-accent)]/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
-                    item.is_pinned
-                      ? 'border-[var(--ps-accent)]/45 ring-1 ring-[var(--ps-accent)]/15'
-                      : 'border-[var(--ps-border)]'
-                  }`}
+                  data-testid="bulletin-zero-data-cta"
+                  className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity cursor-pointer"
                 >
-                  <div className="space-y-2.5">
-                    {/* Top Row: Pinned + Category Tag + Regional/Global Badge + Media Indicators */}
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {item.is_pinned && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[10px] font-bold uppercase tracking-wider">
-                            <Pin className="w-3 h-3" aria-hidden="true" />
-                            <span>Pinned</span>
-                          </span>
-                        )}
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider ${catMeta.badgeClass}`}
-                        >
-                          <CatIcon className="w-3 h-3" aria-hidden="true" />
-                          <span>{catMeta.label}</span>
-                        </span>
-                        {isOfficialCivicLink(item.linkedListing) && (
-                          <span
-                            data-testid={`bulletin-official-institution-badge-${item.id}`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold tracking-wide max-w-[210px]"
-                          >
-                            <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span className="truncate">
-                              Official · {item.linkedListing?.title || 'Institution'}
-                            </span>
-                          </span>
-                        )}
-                        {isRegionalOrGlobal && (
-                          <span
-                            data-testid={`bulletin-regional-badge-${item.id}`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold uppercase tracking-wider"
-                          >
-                            <Globe className="w-3 h-3" aria-hidden="true" />
-                            <span>Regional / Global</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                        {hasVideo && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-                            <Play className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
-                            <span>Video</span>
-                          </span>
-                        )}
-                        {item.image_urls.length > 0 && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--ps-surface-alt)] border border-[var(--ps-border)]">
-                            <ImageIcon className="w-2.5 h-2.5" aria-hidden="true" />
-                            <span>{item.image_urls.length}</span>
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void toggleSave('bulletin', item.id);
-                          }}
-                          aria-label={
-                            isSaved('bulletin', item.id)
-                              ? 'Remove bulletin from saved'
-                              : 'Save bulletin'
+                  Post the first bulletin
+                </button>
+              ) : (
+                <Link
+                  href="/login?next=%2Fbulletin%3Fcompose%3D1"
+                  data-testid="bulletin-zero-data-cta"
+                  className="inline-flex min-h-[44px] h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
+                >
+                  Sign in to post a bulletin
+                </Link>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={handleResetAllFilters}
+                className="min-h-[44px] h-11 px-4 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
+              >
+                Reset Filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4 min-w-0">
+            {/* Pinned & Official Notices Horizontal Snap-Scroll Strip */}
+            {pinnedOfficialStrip.length > 0 && (
+              <section
+                aria-label="Pinned and official notices"
+                data-testid="bulletin-pinned-official-strip"
+                className="space-y-2 min-w-0"
+              >
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                    <Pin className="w-3 h-3 text-[var(--ps-accent)]" aria-hidden="true" />
+                    <span>Pinned &amp; Official ({pinnedOfficialStrip.length})</span>
+                  </span>
+                </div>
+                <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar overscroll-contain snap-x snap-mandatory pb-1">
+                  {pinnedOfficialStrip.map((item) => {
+                    const isCivic = isOfficialCivicLink(item.linkedListing);
+                    const catMeta = CATEGORY_META[item.category] || CATEGORY_META.notice;
+                    return (
+                      <article
+                        key={`strip-${item.id}`}
+                        onClick={() => void handleOpenDetail(item)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            void handleOpenDetail(item);
                           }
-                          title={isSaved('bulletin', item.id) ? 'Saved' : 'Save bulletin'}
-                          data-testid={`bulletin-save-card-${item.id}`}
-                          className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
-                            isSaved('bulletin', item.id)
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/60'
-                          }`}
-                        >
-                          <Bookmark
-                            className={`w-3.5 h-3.5 ${
-                              isSaved('bulletin', item.id) ? 'fill-current' : ''
-                            }`}
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Title + Excerpt + Optional Compact Thumbnail */}
-                    <div className="flex items-start gap-3">
-                      <div className="flex-1 min-w-0 space-y-1">
-                        <h2 className="text-sm sm:text-base font-bold tracking-tight text-[var(--ps-text)] group-hover:text-[var(--ps-accent)] transition-colors line-clamp-2 leading-snug">
-                          {item.title}
-                        </h2>
-                        {item.excerpt && (
-                          <p className="text-xs leading-relaxed text-[var(--ps-text-muted)] line-clamp-3">
-                            {item.excerpt}
-                          </p>
-                        )}
-                      </div>
-
-                      {coverThumb && (
-                        <BulletinCardThumbnail
-                          src={coverThumb}
-                          alt={item.title}
-                        />
-                      )}
-                    </div>
-
-                    {/* v31b: Embedded Linked Entity Preview Chip + Primary CTA */}
-                    {(item.linked_product_id ||
-                      item.linked_listing_id ||
-                      item.linked_url) && (() => {
-                      const hasProduct = Boolean(item.linked_product_id);
-                      const hasListing = Boolean(item.linked_listing_id);
-                      const isCivicInstitution = isOfficialCivicLink(item.linkedListing);
-                      const ctaHref = hasProduct
-                        ? item.linkedProduct?.listing_id || item.linked_listing_id
-                          ? `/listing/${encodeURIComponent(
-                              item.linkedProduct?.listing_id ||
-                                item.linked_listing_id ||
-                                ''
-                            )}#product-${encodeURIComponent(
-                              item.linked_product_id || ''
-                            )}`
-                          : item.linked_url ||
-                            `/marketplace?q=${encodeURIComponent(
-                              item.linkedProduct?.title || item.title
-                            )}`
-                        : hasListing
-                          ? isCivicInstitution
-                            ? `/explore?civic=${encodeURIComponent(
-                                item.linked_listing_id || ''
-                              )}`
-                            : `/listing/${encodeURIComponent(
-                                item.linked_listing_id || ''
-                              )}`
-                          : item.linked_url || '/explore';
-                      const ctaLabel = hasProduct
-                        ? 'View Product →'
-                        : hasListing
-                          ? isCivicInstitution
-                            ? 'View on Map →'
-                            : 'View Listing →'
-                          : 'View Offer →';
-                      const chipTitle = hasProduct
-                        ? item.linkedProduct?.title || 'Featured Product'
-                        : hasListing
-                          ? item.linkedListing?.title ||
-                            (isCivicInstitution
-                              ? 'Official Public Institution'
-                              : 'Verified Local Storefront')
-                          : item.title;
-                      const chipSub = hasProduct
-                        ? item.linkedProduct?.price != null
-                          ? Number(item.linkedProduct.price) > 0
-                            ? `${formatPriceOrRequest(item.linkedProduct.price)}/${item.linkedProduct.unit || 'item'}`
-                            : formatPriceOrRequest(null)
-                          : item.linkedListing?.title || 'Shop & Food'
-                        : hasListing
-                          ? item.linkedListing?.locality || activeHubName
-                          : item.linked_url;
-
-                      return (
-                        <div
-                          data-testid={`bulletin-linked-entity-chip-${item.id}`}
-                          className="flex items-center justify-between gap-2.5 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent-soft)]/35 px-3 py-2"
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            {hasProduct ? (
-                              <ShoppingBag className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                            ) : (
-                              <Store className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
-                            )}
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-bold text-[var(--ps-text)]">
-                                {chipTitle}
-                              </p>
-                              {chipSub && (
-                                <p className="truncate text-[10px] font-medium text-[var(--ps-text-muted)]">
-                                  {chipSub}
-                                </p>
+                        }}
+                        className="snap-start shrink-0 w-[272px] sm:w-[310px] rounded-2xl border border-[var(--ps-accent)]/35 bg-[var(--ps-surface)] p-3 flex flex-col justify-between gap-2 cursor-pointer hover:border-[var(--ps-accent)] transition-colors shadow-2xs"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1 min-w-0">
+                              {item.is_pinned && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-[10px] font-bold">
+                                  <Pin className="w-2.5 h-2.5" aria-hidden="true" />
+                                  <span>Pinned</span>
+                                </span>
+                              )}
+                              {isCivic && item.linked_listing_id && (
+                                <Link
+                                  href={`/explore?civic=${encodeURIComponent(item.linked_listing_id)}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold truncate hover:underline"
+                                >
+                                  <ShieldCheck className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">Official</span>
+                                </Link>
                               )}
                             </div>
+                            <span className="text-[10px] font-medium text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
+                              {formatRelativeTime(item.created_at, mountNowMs)}
+                            </span>
                           </div>
+                          <h2 className="text-xs sm:text-sm font-bold text-[var(--ps-text)] line-clamp-2 leading-snug">
+                            {item.title}
+                          </h2>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--ps-text-muted)] pt-1 border-t border-[var(--ps-border)]/60">
+                          <span className="truncate font-semibold text-[var(--ps-text)]">
+                            {isCivic
+                              ? item.linkedListing?.title || item.authorName
+                              : item.authorName}
+                          </span>
+                          <span className="shrink-0 font-semibold">{catMeta.label}</span>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Compact Adaptive Bulletin Feed Grid */}
+            <section className="space-y-4 min-w-0">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-3.5 min-w-0">
+                {displayedBulletins.map((item) => {
+                  const catMeta = CATEGORY_META[item.category] || CATEGORY_META.notice;
+                  const CatIcon = catMeta.icon;
+                  const roleMeta = getRoleBadgeMeta(item.authorRole);
+                  const expiryLabel = formatExpiryDate(item.expires_at);
+                  const hasVideo = isValidYouTubeVideoId(item.youtube_video_id);
+                  const isVideoPlaying = Boolean(activeVideoCards[item.id]);
+                  const isCivicInstitution = isOfficialCivicLink(item.linkedListing);
+                  const isExcerptExpanded = Boolean(expandedExcerpts[item.id]);
+                  const hasLongExcerpt = item.excerpt.length > 140;
+                  const cardContacts = extractCardContacts(item);
+
+                  const hasProduct = Boolean(item.linked_product_id);
+                  const hasListing = Boolean(item.linked_listing_id);
+                  const hasBookingCta = Boolean(
+                    hasListing &&
+                      (item.linkedListing?.booking_enabled ||
+                        item.linkedListing?.listing_vertical === 'booking_venue' ||
+                        item.linkedListing?.listing_vertical === 'hotel_stay' ||
+                        item.linkedListing?.listing_vertical === 'vehicles_rentals' ||
+                        item.category === 'event' ||
+                        (item.linkedListing?.booking_mode &&
+                          item.linkedListing.booking_mode !== 'none'))
+                  );
+                  const linkedHref = hasProduct
+                    ? item.linkedProduct?.listing_id || item.linked_listing_id
+                      ? `/listing/${encodeURIComponent(
+                          item.linkedProduct?.listing_id ||
+                            item.linked_listing_id ||
+                            ''
+                        )}#product-${encodeURIComponent(item.linked_product_id || '')}`
+                      : item.linked_url ||
+                        `/marketplace?q=${encodeURIComponent(
+                          item.linkedProduct?.title || item.title
+                        )}`
+                    : hasListing
+                      ? isCivicInstitution
+                        ? `/explore?civic=${encodeURIComponent(item.linked_listing_id || '')}`
+                        : `/listing/${encodeURIComponent(item.linked_listing_id || '')}`
+                      : item.linked_url || null;
+                  const linkedLabel = hasProduct
+                    ? 'View Product →'
+                    : hasListing
+                      ? isCivicInstitution
+                        ? 'Map'
+                        : 'View Shop →'
+                      : 'View →';
+
+                  return (
+                    <article
+                      key={item.id}
+                      data-testid={`bulletin-card-${item.id}`}
+                      onClick={() => void handleOpenDetail(item)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void handleOpenDetail(item);
+                        }
+                      }}
+                      className={`group rounded-2xl border bg-[var(--ps-surface)] p-3 sm:p-3.5 min-w-0 flex flex-col justify-between gap-2.5 cursor-pointer transition-all hover:border-[var(--ps-accent)]/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+                        item.is_pinned
+                          ? 'border-[var(--ps-accent)]/45 ring-1 ring-[var(--ps-accent)]/15'
+                          : 'border-[var(--ps-border)]'
+                      }`}
+                    >
+                      <div className="space-y-2.5 min-w-0">
+                        {/* Compact Header: Author/Institution + Official Badge + Category + Relative Time */}
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {item.authorAvatarUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.authorAvatarUrl}
+                                alt={item.authorName}
+                                referrerPolicy="no-referrer"
+                                className="w-6 h-6 rounded-full object-cover border border-[var(--ps-border)] shrink-0"
+                              />
+                            ) : (
+                              <span className="w-6 h-6 rounded-full bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[10px] font-bold text-[var(--ps-accent)] inline-flex items-center justify-center shrink-0">
+                                {(isCivicInstitution
+                                  ? item.linkedListing?.title || item.authorName
+                                  : item.authorName
+                                )
+                                  .charAt(0)
+                                  .toUpperCase()}
+                              </span>
+                            )}
+                            <span className="text-xs font-bold text-[var(--ps-text)] truncate max-w-[140px] sm:max-w-[175px]">
+                              {isCivicInstitution
+                                ? item.linkedListing?.title || item.authorName
+                                : item.authorName}
+                            </span>
+
+                            {isCivicInstitution && item.linked_listing_id ? (
+                              <Link
+                                href={`/explore?civic=${encodeURIComponent(item.linked_listing_id)}`}
+                                onClick={(e) => e.stopPropagation()}
+                                data-testid={`bulletin-official-institution-badge-${item.id}`}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold shrink-0 hover:underline"
+                              >
+                                <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                <span>Official</span>
+                              </Link>
+                            ) : (roleMeta.isAdmin || item.is_verified) ? (
+                              <span
+                                title={roleMeta.isAdmin ? roleMeta.label : 'Verified Publisher'}
+                                className="inline-flex shrink-0 text-[var(--ps-accent)]"
+                              >
+                                <BadgeCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                              </span>
+                            ) : null}
+                          </div>
+
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {hasListing &&
-                              (item.linkedListing?.booking_enabled ||
-                                item.linkedListing?.listing_vertical === 'booking_venue' ||
-                                item.linkedListing?.listing_vertical === 'hotel_stay' ||
-                                item.linkedListing?.listing_vertical === 'vehicles_rentals' ||
-                                item.category === 'event' ||
-                                (item.linkedListing?.booking_mode &&
-                                  item.linkedListing.booking_mode !== 'none')) && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold ${catMeta.badgeClass}`}
+                            >
+                              <CatIcon className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                              <span>{catMeta.label}</span>
+                            </span>
+                            <span className="text-[10px] font-medium text-[var(--ps-text-muted)] whitespace-nowrap">
+                              {formatRelativeTime(item.created_at, mountNowMs)}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Title + 3-line clamped Excerpt with smooth inline expand */}
+                        <div className="space-y-1 min-w-0">
+                          <h2 className="text-sm sm:text-[15px] font-bold tracking-tight text-[var(--ps-text)] group-hover:text-[var(--ps-accent)] transition-colors line-clamp-2 leading-snug">
+                            {item.title}
+                          </h2>
+                          {item.excerpt && (
+                            <div className="space-y-1">
+                              <p
+                                className={`text-xs leading-relaxed text-[var(--ps-text-muted)] ${
+                                  isExcerptExpanded ? '' : 'line-clamp-3'
+                                }`}
+                              >
+                                {item.excerpt}
+                              </p>
+                              {hasLongExcerpt && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setActiveBookingListing(
-                                      item.linkedListing || {
-                                        id: item.linked_listing_id || '',
-                                        title: item.title,
-                                      }
-                                    );
+                                    setExpandedExcerpts((prev) => ({
+                                      ...prev,
+                                      [item.id]: !prev[item.id],
+                                    }));
                                   }}
-                                  data-testid={`bulletin-quick-book-btn-${item.id}`}
-                                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#047857] px-2.5 text-[11px] font-bold text-white shadow-2xs hover:bg-[#065f46] transition cursor-pointer"
+                                  className="text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
                                 >
-                                  <CalendarDays className="h-3.5 w-3.5" />
-                                  <span>Book Now →</span>
+                                  {isExcerptExpanded ? 'Show less' : 'Read more'}
                                 </button>
                               )}
-                            <Link
-                              href={ctaHref}
-                              onClick={(e) => e.stopPropagation()}
-                              data-testid={`bulletin-linked-entity-cta-${item.id}`}
-                              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[11px] font-bold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 transition-opacity"
-                            >
-                              <span>{ctaLabel}</span>
-                            </Link>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  {/* Footer: Author Accountability Badge + Follow Toggle + Linked Listing + Expiry */}
-                  <div className="pt-2.5 border-t border-[var(--ps-border)]/70 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 min-w-0 text-[11px]">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {item.authorAvatarUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={item.authorAvatarUrl}
-                          alt={item.authorName}
-                          referrerPolicy="no-referrer"
-                          className="w-5 h-5 rounded-full object-cover border border-[var(--ps-border)] shrink-0"
-                        />
-                      ) : (
-                        <span className="w-5 h-5 rounded-full bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] text-[9px] font-bold text-[var(--ps-accent)] inline-flex items-center justify-center shrink-0">
-                          {item.authorName.charAt(0).toUpperCase()}
-                        </span>
-                      )}
-                      <span className="font-semibold text-[var(--ps-text)] truncate max-w-[130px]">
-                        {item.authorName}
-                      </span>
-                      <span
-                        title={
-                          item.is_verified
-                            ? 'Auto-Verified Publisher'
-                            : roleMeta.label
-                        }
-                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
-                          roleMeta.isAdmin
-                            ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300'
-                            : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                        }`}
-                      >
-                        {roleMeta.isAdmin || item.is_verified ? (
-                          <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <BadgeCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="hidden sm:inline">
-                          {item.is_verified && !roleMeta.isAdmin
-                            ? 'Auto-Verified'
-                            : roleMeta.label}
-                        </span>
-                      </span>
-                      {item.author_id && authUser?.id !== item.author_id && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void toggleFollow('author', item.author_id);
-                          }}
-                          data-testid={`bulletin-follow-author-card-${item.id}`}
-                          className={`h-7 px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
-                            isFollowing('author', item.author_id)
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/60'
-                          }`}
-                        >
-                          {isFollowing('author', item.author_id) ? (
-                            <>
-                              <UserCheck className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                              <span>Following</span>
-                            </>
-                          ) : (
-                            <>
-                              <UserPlus className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                              <span>Follow</span>
-                            </>
+                            </div>
                           )}
-                        </button>
-                      )}
-                      <span className="text-[var(--ps-border)]">·</span>
-                      <span className="text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
-                        {formatRelativeTime(item.created_at, mountNowMs)}
-                      </span>
-                    </div>
+                        </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {item.linked_listing_id && (
-                        <Link
-                          href={
-                            isOfficialCivicLink(item.linkedListing)
-                              ? `/explore?civic=${encodeURIComponent(item.linked_listing_id)}`
-                              : `/listing/${encodeURIComponent(item.linked_listing_id)}`
-                          }
-                          onClick={(e) => e.stopPropagation()}
-                          data-testid={`bulletin-card-linked-listing-${item.id}`}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[10px] font-semibold text-[var(--ps-accent)] hover:border-[var(--ps-accent)] transition-colors whitespace-nowrap"
-                        >
-                          <Store className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>
-                            {isOfficialCivicLink(item.linkedListing)
-                              ? 'Institution'
-                              : 'Listing'}
-                          </span>
-                        </Link>
-                      )}
-                      {expiryLabel && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--ps-text-muted)] whitespace-nowrap shrink-0">
-                          <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>Exp. {expiryLabel}</span>
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const origin =
-                            typeof window !== 'undefined'
-                              ? window.location.origin
-                              : '';
-                          openShareSheet({
-                            title: item.title,
-                            subtitle: item.excerpt || `${activeHubName} Community Notice`,
-                            text: item.excerpt || `${item.title} (${activeHubName})`,
-                            url: origin
-                              ? `${origin}/bulletin?post=${encodeURIComponent(item.id)}`
-                              : `/bulletin?post=${encodeURIComponent(item.id)}`,
-                            imageUrl: item.image_urls?.[0] || null,
-                            categoryLabel:
-                              CATEGORY_META[item.category]?.label || 'Bulletin',
-                            verticalBadge: 'Community Bulletin',
-                            locality: item.linkedListing?.locality || activeHubName,
-                            isVerified: Boolean(item.is_verified),
-                          });
-                        }}
-                        aria-label={`Share ${item.title}`}
-                        title="Share bulletin"
-                        data-testid={`bulletin-card-share-${item.id}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                        {/* Compact Image Preview Strip (taps cleanly into z-[90] Lightbox) */}
+                        {item.image_urls.length > 0 && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className={
+                              item.image_urls.length === 1
+                                ? 'w-full'
+                                : 'grid grid-cols-2 gap-1.5'
+                            }
+                          >
+                            {item.image_urls.slice(0, 2).map((imgUrl, idx) => {
+                              const extraCount =
+                                idx === 1 && item.image_urls.length > 2
+                                  ? item.image_urls.length - 2
+                                  : 0;
+                              return (
+                                <button
+                                  key={`${item.id}-img-${idx}`}
+                                  type="button"
+                                  onClick={() => setPreviewImageUrl(imgUrl)}
+                                  aria-label={`View image ${idx + 1} for ${item.title}`}
+                                  className={`relative w-full overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)] transition-colors cursor-pointer ${
+                                    item.image_urls.length === 1
+                                      ? 'aspect-[16/9] max-h-48'
+                                      : 'aspect-[4/3] max-h-36'
+                                  }`}
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={imgUrl}
+                                    alt={`${item.title} image ${idx + 1}`}
+                                    referrerPolicy="no-referrer"
+                                    loading="lazy"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  {extraCount > 0 && (
+                                    <span className="absolute inset-0 bg-black/50 text-white text-xs font-bold flex items-center justify-center">
+                                      +{extraCount} more
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Lazy On-Tap YouTube Video Preview (60fps scroll on mobile) */}
+                        {hasVideo && item.youtube_video_id && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="relative w-full aspect-video rounded-xl overflow-hidden border border-[var(--ps-border)] bg-black"
+                          >
+                            {isVideoPlaying ? (
+                              <iframe
+                                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+                                  item.youtube_video_id
+                                )}?autoplay=1&rel=0`}
+                                title={item.title}
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                allowFullScreen
+                                className="w-full h-full border-0"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveVideoCards((prev) => ({
+                                    ...prev,
+                                    [item.id]: true,
+                                  }))
+                                }
+                                aria-label={`Play video for ${item.title}`}
+                                data-testid={`bulletin-video-play-${item.id}`}
+                                className="group/vid relative w-full h-full flex items-center justify-center cursor-pointer"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={`https://i.ytimg.com/vi/${encodeURIComponent(
+                                    item.youtube_video_id
+                                  )}/hqdefault.jpg`}
+                                  alt={`${item.title} video thumbnail`}
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  className="w-full h-full object-cover opacity-90 group-hover/vid:opacity-100 transition-opacity"
+                                />
+                                <span className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                                  <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg group-hover/vid:scale-105 transition-transform">
+                                    <Play className="w-5 h-5 fill-current ml-0.5" aria-hidden="true" />
+                                  </span>
+                                </span>
+                                <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                  Tap to play video
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Compact Expiry / Product Price Meta Line (when relevant) */}
+                        {(expiryLabel ||
+                          (hasProduct && item.linkedProduct?.price != null)) && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--ps-text-muted)]">
+                            {hasProduct && item.linkedProduct?.price != null && (
+                              <span className="font-bold text-[var(--ps-accent)]">
+                                {Number(item.linkedProduct.price) > 0
+                                  ? `${formatPriceOrRequest(item.linkedProduct.price)}/${item.linkedProduct.unit || 'item'}`
+                                  : formatPriceOrRequest(null)}
+                              </span>
+                            )}
+                            {expiryLabel && (
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                <span>Exp. {expiryLabel}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Unified Sleek Footer: Contextual CTA / Contact Chips + Follow, Save, Share, Report */}
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="pt-2.5 border-t border-[var(--ps-border)]/70 flex flex-wrap items-center justify-between gap-2 min-w-0"
                       >
-                        <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          {hasBookingCta && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveBookingListing(
+                                  item.linkedListing || {
+                                    id: item.linked_listing_id || '',
+                                    title: item.title,
+                                  }
+                                )
+                              }
+                              data-testid={`bulletin-quick-book-btn-${item.id}`}
+                              className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-3 text-xs font-bold text-white shadow-2xs transition cursor-pointer whitespace-nowrap"
+                            >
+                              <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Book Now →</span>
+                            </button>
+                          )}
+
+                          {linkedHref && (
+                            <Link
+                              href={linkedHref}
+                              data-testid={`bulletin-linked-entity-cta-${item.id}`}
+                              className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3 text-xs font-bold shadow-2xs hover:opacity-95 transition-opacity whitespace-nowrap"
+                            >
+                              {hasProduct ? (
+                                <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : isCivicInstitution ? (
+                                <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <Store className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{linkedLabel}</span>
+                            </Link>
+                          )}
+
+                          {!hasBookingCta && !linkedHref && cardContacts?.phone && (
+                            <a
+                              href={cardContacts.phone}
+                              className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] px-3 text-xs font-bold hover:opacity-95 transition-opacity whitespace-nowrap"
+                            >
+                              <Phone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Call</span>
+                            </a>
+                          )}
+
+                          {!hasBookingCta && !linkedHref && cardContacts?.whatsapp && (
+                            <a
+                              href={cardContacts.whatsapp}
+                              target="_blank"
+                              rel="noopener noreferrer nofollow"
+                              className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 px-3 text-xs font-bold hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>WhatsApp</span>
+                            </a>
+                          )}
+
+                          {!hasBookingCta &&
+                            !linkedHref &&
+                            !cardContacts?.phone &&
+                            !cardContacts?.whatsapp &&
+                            cardContacts?.website && (
+                              <a
+                                href={cardContacts.website}
+                                target="_blank"
+                                rel="noopener noreferrer nofollow"
+                                className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] px-3 text-xs font-semibold hover:border-[var(--ps-accent)] transition-colors whitespace-nowrap"
+                              >
+                                <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Open Link</span>
+                              </a>
+                            )}
+                        </div>
+
+                        <div className="flex items-center gap-1 ml-auto shrink-0">
+                          {item.author_id && authUser?.id !== item.author_id && (
+                            <button
+                              type="button"
+                              onClick={() => void toggleFollow('author', item.author_id)}
+                              aria-label={
+                                isFollowing('author', item.author_id)
+                                  ? `Unfollow ${item.authorName}`
+                                  : `Follow ${item.authorName}`
+                              }
+                              title={
+                                isFollowing('author', item.author_id)
+                                  ? 'Following'
+                                  : 'Follow publisher'
+                              }
+                              data-testid={`bulletin-follow-author-card-${item.id}`}
+                              className={`inline-flex min-h-[44px] h-11 px-2.5 rounded-xl border text-[11px] font-semibold items-center gap-1 transition-colors cursor-pointer ${
+                                isFollowing('author', item.author_id)
+                                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                              }`}
+                            >
+                              {isFollowing('author', item.author_id) ? (
+                                <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <UserPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              )}
+                              <span className="hidden sm:inline">
+                                {isFollowing('author', item.author_id)
+                                  ? 'Following'
+                                  : 'Follow'}
+                              </span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => void toggleSave('bulletin', item.id)}
+                            aria-label={
+                              isSaved('bulletin', item.id)
+                                ? 'Remove bulletin from saved'
+                                : 'Save bulletin'
+                            }
+                            title={isSaved('bulletin', item.id) ? 'Saved' : 'Save bulletin'}
+                            data-testid={`bulletin-save-card-${item.id}`}
+                            className={`inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                              isSaved('bulletin', item.id)
+                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/60'
+                            }`}
+                          >
+                            <Bookmark
+                              className={`w-4 h-4 ${
+                                isSaved('bulletin', item.id) ? 'fill-current' : ''
+                              }`}
+                              aria-hidden="true"
+                            />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const origin =
+                                typeof window !== 'undefined'
+                                  ? window.location.origin
+                                  : '';
+                              openShareSheet({
+                                title: item.title,
+                                subtitle:
+                                  item.excerpt || `${activeHubName} Community Notice`,
+                                text: item.excerpt || `${item.title} (${activeHubName})`,
+                                url: origin
+                                  ? `${origin}/bulletin?post=${encodeURIComponent(item.id)}`
+                                  : `/bulletin?post=${encodeURIComponent(item.id)}`,
+                                imageUrl: item.image_urls?.[0] || null,
+                                categoryLabel:
+                                  CATEGORY_META[item.category]?.label || 'Bulletin',
+                                verticalBadge: 'Community Bulletin',
+                                locality: item.linkedListing?.locality || activeHubName,
+                                isVerified: Boolean(item.is_verified),
+                              });
+                            }}
+                            aria-label={`Share ${item.title}`}
+                            title="Share bulletin"
+                            data-testid={`bulletin-card-share-${item.id}`}
+                            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
+                          >
+                            <Share2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenReportForItem(item)}
+                            aria-label={`Report ${item.title}`}
+                            title="Report bulletin"
+                            data-testid={`bulletin-card-report-${item.id}`}
+                            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-rose-600 hover:border-rose-500/40 transition-colors cursor-pointer"
+                          >
+                            <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {/* Load More Pagination */}
+              {hasMore && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => void fetchBulletinsPage(offset + PAGE_SIZE, true)}
+                    disabled={isLoadingMore}
+                    data-testid="bulletin-load-more-btn"
+                    className="min-h-[44px] h-11 px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] hover:bg-[var(--ps-surface-alt)] text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {isLoadingMore ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        <span>Loading more...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                        <span>Load More Bulletins</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </section>
           </div>
+        )}
+      </main>
 
-          {/* Load More Pagination */}
-          {hasMore && (
-            <div className="flex justify-center pt-2">
-              <button
-                type="button"
-                onClick={() => void fetchBulletinsPage(offset + PAGE_SIZE, true)}
-                disabled={isLoadingMore}
-                data-testid="bulletin-load-more-btn"
-                className="h-9 px-4 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] hover:bg-[var(--ps-surface-alt)] text-xs font-semibold text-[var(--ps-text)] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
-              >
-                {isLoadingMore ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    <span>Loading more...</span>
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="w-4 h-4" aria-hidden="true" />
-                    <span>Load More Bulletins</span>
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Centered Framer Motion Bulletin Detail Modal */}
+      {/* Centered Framer Motion Bulletin Detail Modal (z-[90]) */}
       <AnimatePresence>
         {activeBulletin && (
           <motion.div
@@ -1942,7 +2457,7 @@ export default function BulletinPage() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => setActiveBulletin(null)}
-            className="fixed inset-0 z-[85] flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4 overscroll-contain"
             role="dialog"
             aria-modal="true"
             aria-labelledby="bulletin-modal-title"
@@ -2216,7 +2731,7 @@ export default function BulletinPage() {
                           <p className="text-xs font-bold text-[var(--ps-text)] truncate">
                             {hasProduct
                               ? activeBulletin.linkedProduct?.title ||
-                                'Linked Shop & Food Item'
+                                'Linked Marketplace Item'
                               : hasListing
                                 ? activeBulletin.linkedListing?.title ||
                                   'Linked Local Business'
@@ -2510,33 +3025,42 @@ export default function BulletinPage() {
                 </div>
               </div>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-            {/* Fullscreen Image Preview Lightbox */}
-            {previewImageUrl && (
-              <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPreviewImageUrl(null);
-                }}
-                className="fixed inset-0 z-[10000] bg-black/85 flex items-center justify-center p-4"
-              >
-                <button
-                  type="button"
-                  onClick={() => setPreviewImageUrl(null)}
-                  aria-label="Close image preview"
-                  className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={previewImageUrl}
-                  alt="Bulletin attachment preview"
-                  referrerPolicy="no-referrer"
-                  className="max-w-full max-h-[85dvh] rounded-xl object-contain"
-                />
-              </div>
-            )}
+      {/* Standalone Fullscreen Image Preview Lightbox (z-[90], works from both feed cards & detail modal) */}
+      <AnimatePresence>
+        {previewImageUrl && (
+          <motion.div
+            key="bulletin-image-lightbox"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setPreviewImageUrl(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Bulletin image preview"
+            data-testid="bulletin-image-lightbox"
+            className="fixed inset-0 z-[95] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewImageUrl(null)}
+              aria-label="Close image preview"
+              className="absolute top-4 right-4 min-h-[44px] min-w-[44px] h-11 w-11 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewImageUrl}
+              alt="Bulletin attachment preview"
+              referrerPolicy="no-referrer"
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-[85dvh] rounded-xl object-contain shadow-2xl"
+            />
           </motion.div>
         )}
       </AnimatePresence>
