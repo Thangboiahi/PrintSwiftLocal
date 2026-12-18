@@ -4346,37 +4346,12 @@ export function ListingEditorModal({
                             featureConfig={featureConfig}
                             planBookingModules={resolvedCapabilities.bookingModules}
                             bookingEnabled={bookingEnabled}
-                            bookingMode={bookingMode}
                             isSuperAdmin={isPrivilegedOfficialRole}
                             isFreeDirectoryMode={isFreeDirectoryMode}
                             planName={
                               workspaceQuotaSummary?.basePlanName ||
                               ownerPlanTierLabel
                             }
-                            onChangeBookingMode={(nextMode) => {
-                              const seatBuilderAllowed =
-                                isSuperAdmin ||
-                                Boolean(
-                                  resolvedCapabilities.bookingModules
-                                    .fleet_routes.enabled
-                                ) ||
-                                Boolean(
-                                  resolvedCapabilities.bookingModules
-                                    .study_desks.enabled
-                                );
-                              if (
-                                nextMode === 'per_seat_matrix' &&
-                                !ownerCaps.isLoading &&
-                                !seatBuilderAllowed
-                              ) {
-                                toast.error(
-                                  `2D Per-Seat Matrix requires Fleet Routes or Study Desks entitlement (not active on ${ownerCaps.planName}).`
-                                );
-                                return;
-                              }
-                              setBookingMode(nextMode);
-                              markDirty();
-                            }}
                             onJumpToStep2={() => setActiveStep('features')}
                           />
                         )}
@@ -4393,6 +4368,11 @@ export function ListingEditorModal({
                             }
                             hubId={hubId}
                             isFreeDirectoryMode={isFreeDirectoryMode}
+                            editorMode={mode}
+                            listingId={existingListingId}
+                            configuredBookingUnitsCount={
+                              bundle.booking.configuredUnitsCount ?? null
+                            }
                           />
                         )}
 
@@ -4414,6 +4394,11 @@ export function ListingEditorModal({
                               }
                               hubId={hubId}
                               isFreeDirectoryMode={isFreeDirectoryMode}
+                              editorMode={mode}
+                              listingId={existingListingId}
+                              configuredBookingUnitsCount={
+                                bundle.booking.configuredUnitsCount ?? null
+                              }
                             />
                           </div>
                         )}
@@ -4435,6 +4420,11 @@ export function ListingEditorModal({
                               }
                               hubId={hubId}
                               isFreeDirectoryMode={isFreeDirectoryMode}
+                              editorMode={mode}
+                              listingId={existingListingId}
+                              configuredBookingUnitsCount={
+                                bundle.booking.configuredUnitsCount ?? null
+                              }
                             />
                           </div>
                         )}
@@ -4456,6 +4446,11 @@ export function ListingEditorModal({
                               }
                               hubId={hubId}
                               isFreeDirectoryMode={isFreeDirectoryMode}
+                              editorMode={mode}
+                              listingId={existingListingId}
+                              configuredBookingUnitsCount={
+                                bundle.booking.configuredUnitsCount ?? null
+                              }
                             />
                           </div>
                         )}
@@ -4464,7 +4459,7 @@ export function ListingEditorModal({
                           <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
                             <div className="flex items-center justify-between gap-2 px-1">
                               <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
-                                Online Booking Slots &amp; Pricing Setup
+                                Online Booking Policy &amp; Pricing Setup
                               </span>
                             </div>
                             <ListingVerticalFieldsSection
@@ -4477,6 +4472,11 @@ export function ListingEditorModal({
                               }
                               hubId={hubId}
                               isFreeDirectoryMode={isFreeDirectoryMode}
+                              editorMode={mode}
+                              listingId={existingListingId}
+                              configuredBookingUnitsCount={
+                                bundle.booking.configuredUnitsCount ?? null
+                              }
                             />
                           </div>
                         )}
@@ -4498,6 +4498,11 @@ export function ListingEditorModal({
                               }
                               hubId={hubId}
                               isFreeDirectoryMode={isFreeDirectoryMode}
+                              editorMode={mode}
+                              listingId={existingListingId}
+                              configuredBookingUnitsCount={
+                                bundle.booking.configuredUnitsCount ?? null
+                              }
                             />
                           </div>
                         )}
