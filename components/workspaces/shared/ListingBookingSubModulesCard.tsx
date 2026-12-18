@@ -88,10 +88,10 @@ export function formatSubModuleCapPill(
   const meta = BOOKING_SUB_MODULE_META[key];
   if (!resolved.enabled) return 'Upgrade';
   if (resolved.isUnlimited || resolved.limit === null) {
-    return `Unlimited ${meta.unitPlural}`;
+    return `Unlimited ${meta.pluralUnit}`;
   }
   const n = Math.max(0, Math.floor(resolved.limit));
-  return `Up to ${n} ${n === 1 ? meta.unitSingular : meta.unitPlural}`;
+  return `Up to ${n} ${n === 1 ? meta.singularUnit : meta.pluralUnit}`;
 }
 
 export function getActiveBookingSubModuleKeys(
@@ -235,7 +235,7 @@ export function ListingBookingSubModulesCard({
           const isChecked = activeKeys.includes(key);
           const canToggle = !disabled && (isPlanEntitled || isChecked);
           const capLabel = isSuperAdmin
-            ? `Unlimited ${meta.unitPlural}`
+            ? `Unlimited ${meta.pluralUnit}`
             : formatSubModuleCapPill(key, planMod);
 
           return (
@@ -406,7 +406,7 @@ export function BookingSubModulesStep3SetupCard({
             const Icon = MODULE_ICONS[key];
             const guide = MODULE_STEP3_GUIDANCE[key];
             const capLabel = isSuperAdmin
-              ? `Unlimited ${BOOKING_SUB_MODULE_META[key].unitPlural}`
+              ? `Unlimited ${BOOKING_SUB_MODULE_META[key].pluralUnit}`
               : formatSubModuleCapPill(key, planBookingModules[key]);
 
             return (
