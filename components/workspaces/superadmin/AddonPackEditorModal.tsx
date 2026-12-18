@@ -947,17 +947,14 @@ export function AddonPackEditorModal({
             }
           : null;
       })
-      .filter(
-        (
-          item
-        ): item is {
-          key: string;
-          singular: string;
-          plural: string;
-          perPack: number;
-        } => item !== null
-      );
-    return [...baseDeltas, ...subBookingDeltas];
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    const merged: Array<{
+      key: string;
+      singular: string;
+      plural: string;
+      perPack: number;
+    }> = [...baseDeltas, ...subBookingDeltas];
+    return merged;
   }, [state]);
 
   const hasNumericDelta = activeNumericDeltas.length > 0;
