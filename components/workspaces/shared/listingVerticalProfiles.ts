@@ -879,6 +879,12 @@ export function buildVerticalSummary(
   logoUrl?: string | null,
   primaryPhone?: string | null
 ): VerticalSummary {
+  const base: Record<string, unknown> = {
+    vertical,
+    ...(logoUrl ? { logo_url: logoUrl } : {}),
+    ...(primaryPhone ? { primary_phone: primaryPhone } : {}),
+  };
+
   const bookingPolicyMeta =
     bundle.booking.isActive || bundle.booking.advancePercent > 0 || bundle.booking.cancellationNote
       ? {
