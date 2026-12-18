@@ -542,7 +542,7 @@ function checkPlanEntitlement(
       if (feat.shop_basket_checkout === true || feat.shop_catalogue === true) {
         return true;
       }
-      if (feat.shop_basket_checkout === false && feat.shop_catalogue !== true) {
+      if (feat.shop_basket_checkout === false) {
         return false;
       }
       if (typeof feat.shop_catalogue === 'boolean') return feat.shop_catalogue;
@@ -560,7 +560,7 @@ function checkPlanEntitlement(
       if (feat.restaurant_menu_ordering === true || feat.restaurant_food === true) {
         return true;
       }
-      if (feat.restaurant_menu_ordering === false && feat.restaurant_food !== true) {
+      if (feat.restaurant_menu_ordering === false) {
         return false;
       }
       if (typeof feat.restaurant_food === 'boolean')
