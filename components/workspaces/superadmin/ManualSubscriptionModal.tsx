@@ -23,6 +23,11 @@ import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
+import {
+  isAddonCompatibleWithTrack,
+  isAddonPlanMeta,
+  resolvePlanRequiredPartnerHat,
+} from '@/lib/admin/user-roles-and-subs';
 
 export type ManualAssignmentMode =
   | 'comp_grant'
@@ -40,6 +45,7 @@ export interface ManualSubscriptionTargetUser {
   currentPlanEndsAt?: string | null;
   currentStatus?: string | null;
   activeBaseSubscriptionId?: string | null;
+  activePartnerTrack?: 'owner' | 'advertiser' | null;
 }
 
 interface ActivePlanOption {
@@ -51,6 +57,9 @@ interface ActivePlanOption {
   info: string;
   is_active: boolean;
   is_addon: boolean;
+  plan_scope: string | null;
+  addon_type: string | null;
+  applicable_roles: string[] | null;
   max_stack_qty: number;
   addon_duration_mode: string;
   addon_applies_to: 'account' | 'single_listing';
@@ -73,6 +82,9 @@ interface CustomerListingOption {
 interface ActiveBaseSnapshot {
   id: string;
   planTitle: string;
+  planSlug: string | null;
+  planScope: string | null;
+  applicableRoles: string[] | null;
   endsAt: string | null;
 }
 
@@ -177,6 +189,8 @@ export function ManualSubscriptionModal({
   const [assignmentMode, setAssignmentMode] = useState<ManualAssignmentMode>('comp_grant');
   const [paymentReference, setPaymentReference] = useState('');
   const [reason, setReason] = useState('');
+  const [ensureMatchingRole, setEnsureMatchingRole] = useState(true);
+  const [showAllAddons, setShowAllAddons] = useState(false);
 
   const [touched, setTouched] = useState<{
     customer?: boolean;
@@ -213,7 +227,7 @@ export function ManualSubscriptionModal({
         const directRes = await supabase
           .from('subscription_plans')
           .select(
-            'id, title, name, slug, duration_days, price_inr, info, is_active, is_addon, sort_order, max_stack_qty, addon_duration_mode, addon_applies_to'
+            'id, title, name, slug, duration_days, price_inr, info, is_active, is_addon, plan_scope, addon_type, applicable_roles, sort_order, max_stack_qty, addon_duration_mode, addon_applies_to'
           )
           .eq('is_active', true)
           .order('is_addon', { ascending: true })
@@ -228,23 +242,38 @@ export function ManualSubscriptionModal({
 
       const normalized: ActivePlanOption[] = rows
         .filter((r) => r.is_active !== false && r.is_archived !== true)
-        .map((r) => ({
-          id: String(r.id),
-          title: String(r.title || r.name || 'Untitled Plan').trim(),
-          slug: String(r.slug || '').trim(),
-          duration_days: Math.max(1, Number(r.duration_days ?? 30)),
-          price_inr: Math.max(0, Number(r.price_inr ?? 0)),
-          info: String(r.info || '').trim(),
-          is_active: r.is_active !== false,
-          is_addon: r.is_addon === true,
-          max_stack_qty: Math.max(1, Math.floor(Number(r.max_stack_qty ?? 1))),
-          addon_duration_mode: String(r.addon_duration_mode || 'co_term_with_base'),
-          addon_applies_to: (
-            String(r.addon_applies_to || 'account').toLowerCase() === 'single_listing'
-              ? 'single_listing'
-              : 'account'
-          ) as 'account' | 'single_listing',
-        }))
+        .map((r) => {
+          const planScope =
+            typeof r.plan_scope === 'string' ? r.plan_scope : null;
+          return {
+            id: String(r.id),
+            title: String(r.title || r.name || 'Untitled Plan').trim(),
+            slug: String(r.slug || '').trim(),
+            duration_days: Math.max(1, Number(r.duration_days ?? 30)),
+            price_inr: Math.max(0, Number(r.price_inr ?? 0)),
+            info: String(r.info || '').trim(),
+            is_active: r.is_active !== false,
+            is_addon: isAddonPlanMeta({
+              is_addon: r.is_addon === true,
+              plan_scope: planScope,
+            }),
+            plan_scope: planScope,
+            addon_type: typeof r.addon_type === 'string' ? r.addon_type : null,
+            applicable_roles: Array.isArray(r.applicable_roles)
+              ? (r.applicable_roles as string[]).map((v) => String(v))
+              : null,
+            max_stack_qty: Math.max(1, Math.floor(Number(r.max_stack_qty ?? 1))),
+            addon_duration_mode: String(
+              r.addon_duration_mode || 'co_term_with_base'
+            ),
+            addon_applies_to: (
+              String(r.addon_applies_to || 'account').toLowerCase() ===
+              'single_listing'
+                ? 'single_listing'
+                : 'account'
+            ) as 'account' | 'single_listing',
+          };
+        })
         .sort((a, b) => a.price_inr - b.price_inr);
 
       setPlans(normalized);
@@ -291,6 +320,8 @@ export function ManualSubscriptionModal({
     setReason('');
     setStackQty(1);
     setSelectedListingId('');
+    setEnsureMatchingRole(true);
+    setShowAllAddons(false);
     setTouched({});
     setSubmitAttempted(false);
     setServerError(null);
@@ -342,13 +373,32 @@ export function ManualSubscriptionModal({
       if (planIds.length > 0) {
         const { data: pRows } = await supabase
           .from('subscription_plans')
-          .select('id, title, name, is_addon')
+          .select('id, title, name, slug, is_addon, plan_scope, applicable_roles')
           .in('id', planIds);
-        const byId = new Map<string, { title: string; isAddon: boolean }>();
+        const byId = new Map<
+          string,
+          {
+            title: string;
+            slug: string | null;
+            planScope: string | null;
+            applicableRoles: string[] | null;
+            isAddon: boolean;
+          }
+        >();
         for (const row of (pRows ?? []) as Array<Record<string, unknown>>) {
+          const planScope =
+            typeof row.plan_scope === 'string' ? row.plan_scope : null;
           byId.set(String(row.id), {
             title: String(row.title || row.name || 'Base Plan'),
-            isAddon: row.is_addon === true,
+            slug: typeof row.slug === 'string' ? row.slug : null,
+            planScope,
+            applicableRoles: Array.isArray(row.applicable_roles)
+              ? (row.applicable_roles as string[]).map((v) => String(v))
+              : null,
+            isAddon: isAddonPlanMeta({
+              is_addon: row.is_addon === true,
+              plan_scope: planScope,
+            }),
           });
         }
         for (const s of activeSubs) {
@@ -360,6 +410,9 @@ export function ManualSubscriptionModal({
               baseMatch = {
                 id: String(s.id),
                 planTitle: meta.title,
+                planSlug: meta.slug,
+                planScope: meta.planScope,
+                applicableRoles: meta.applicableRoles,
                 endsAt: endStr,
               };
               break;
@@ -381,12 +434,64 @@ export function ManualSubscriptionModal({
     () => plans.filter((p) => !p.is_addon),
     [plans]
   );
-  const addonPlans = useMemo(
+  const allAddonPlans = useMemo(
     () => plans.filter((p) => p.is_addon),
     [plans]
   );
 
-  const visiblePlans = modeTab === 'addon' ? addonPlans : basePlans;
+  // Determine the subscriber's active partner track (`owner` vs `advertiser`) for smart Add-On filtering
+  const subscriberTrack = useMemo<'owner' | 'advertiser' | null>(() => {
+    if (activeBaseSub) {
+      const fromBase = resolvePlanRequiredPartnerHat({
+        id: activeBaseSub.id,
+        title: activeBaseSub.planTitle,
+        slug: activeBaseSub.planSlug,
+        is_addon: false,
+        plan_scope: activeBaseSub.planScope,
+        applicable_roles: activeBaseSub.applicableRoles,
+      });
+      if (fromBase) return fromBase;
+    }
+    if (effectiveTargetUser?.activePartnerTrack) {
+      return effectiveTargetUser.activePartnerTrack;
+    }
+    const roleNorm = String(effectiveTargetUser?.role || '')
+      .trim()
+      .toLowerCase();
+    if (roleNorm === 'advertiser' || roleNorm === 'bulletin_advertiser') {
+      return 'advertiser';
+    }
+    if (roleNorm === 'owner' || roleNorm === 'business_owner') {
+      return 'owner';
+    }
+    return null;
+  }, [activeBaseSub, effectiveTargetUser]);
+
+  const filteredAddonPlans = useMemo(() => {
+    if (showAllAddons || !subscriberTrack) return allAddonPlans;
+    const matched = allAddonPlans.filter((addon) =>
+      isAddonCompatibleWithTrack(
+        {
+          id: addon.id,
+          title: addon.title,
+          slug: addon.slug,
+          is_addon: true,
+          plan_scope: addon.plan_scope,
+          addon_type: addon.addon_type,
+          applicable_roles: addon.applicable_roles,
+        },
+        subscriberTrack
+      )
+    );
+    return matched.length > 0 ? matched : allAddonPlans;
+  }, [allAddonPlans, showAllAddons, subscriberTrack]);
+
+  const hiddenAddonsCount = Math.max(
+    0,
+    allAddonPlans.length - filteredAddonPlans.length
+  );
+
+  const visiblePlans = modeTab === 'addon' ? filteredAddonPlans : basePlans;
 
   // Keep selectedPlanId synced to current modeTab
   useEffect(() => {
@@ -570,6 +675,7 @@ export function ManualSubscriptionModal({
           payload.durationDays = selectedPlan.duration_days;
         }
       } else {
+        payload.ensureMatchingRole = ensureMatchingRole;
         if (durationPreset === 'custom') {
           payload.customEndsAt = customEndsAt.trim();
         } else if (durationPreset !== 'plan_default') {
@@ -811,7 +917,43 @@ export function ManualSubscriptionModal({
               {fieldErrors.plan}
             </p>
           )}
+          {selectedIsAddon && (hiddenAddonsCount > 0 || showAllAddons) && subscriberTrack && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 text-[11px]">
+              <span className="text-[var(--ps-text-muted)]">
+                {showAllAddons
+                  ? `Showing all ${allAddonPlans.length} add-on packs.`
+                  : `Filtered for ${subscriberTrack === 'advertiser' ? 'Advertiser' : 'Listing Owner'} plan (${hiddenAddonsCount} other ${hiddenAddonsCount === 1 ? 'pack' : 'packs'} hidden).`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAllAddons((v) => !v)}
+                className="font-semibold text-[var(--ps-accent)] hover:underline shrink-0 cursor-pointer"
+              >
+                {showAllAddons ? 'Filter by plan role' : 'Show all add-ons'}
+              </button>
+            </div>
+          )}
         </div>
+
+        {/* Base Plan Partner Role Sync Toggle (checked by default) */}
+        {!selectedIsAddon && (
+          <label className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={ensureMatchingRole}
+              onChange={(e) => setEnsureMatchingRole(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--ps-border)] accent-[var(--ps-accent)] cursor-pointer"
+            />
+            <span className="min-w-0">
+              <span className="block text-xs font-bold text-[var(--ps-text)]">
+                Ensure matching partner role (Listing Owner / Advertiser) is active
+              </span>
+              <span className="block text-[11px] text-[var(--ps-text-muted)] mt-0.5">
+                Guarantees workspace access immediately while preserving any existing Driver, Admin, or Super Admin roles.
+              </span>
+            </span>
+          </label>
+        )}
 
         {/* Add-On Controls: Quantity + Co-Term vs Fixed + Optional Single Listing */}
         {selectedIsAddon && selectedPlan && (

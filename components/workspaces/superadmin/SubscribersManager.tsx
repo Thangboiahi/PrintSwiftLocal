@@ -2,10 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarPlus,
   Clock,
   Crown,
   Layers,
+  Loader2,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -29,6 +31,19 @@ import {
   type ManualSubscriptionModeTab,
   type ManualSubscriptionTargetUser,
 } from '@/components/workspaces/superadmin/ManualSubscriptionModal';
+import {
+  deriveCycleBadge,
+  deriveUserHats,
+  formatHatPillLabel,
+  formatShortExpiryDate,
+  HAT_DISPLAY_META,
+  isAddonPlanMeta,
+  resolvePlanRequiredPartnerHat,
+  summarizeUserSubscriptions,
+  type RawUserSubscriptionRecord as SharedRawSubRecord,
+  type SubscriptionPlanLite,
+  type UserHatsSummary,
+} from '@/lib/admin/user-roles-and-subs';
 
 type SubscriptionStatus =
   | 'active'
@@ -53,11 +68,15 @@ interface PlanCatalogItem {
   id: string;
   title: string;
   slug: string;
+  info: string;
   duration_days: number;
   billing_cycle: string | null;
   price_inr: number;
   is_addon: boolean;
   is_default_free: boolean;
+  plan_scope: string | null;
+  addon_type: string | null;
+  applicable_roles: string[] | null;
   entitlements: Record<string, unknown>;
   limits: Record<string, unknown>;
   features: Record<string, unknown>;
@@ -68,6 +87,9 @@ interface RawSubscriptionRecord {
   user_id: string;
   plan_id: string | null;
   plan_title: string;
+  plan_slug: string;
+  plan_scope: string | null;
+  plan_applicable_roles: string[] | null;
   plan_billing_cycle: string;
   plan_duration_days: number;
   plan_price_inr: number;
@@ -96,6 +118,9 @@ interface GroupedCustomerCard {
   phone: string;
   role: string;
   trialUsedAt: string | null;
+  hatsSummary: UserHatsSummary;
+  missingPartnerRole: 'owner' | 'advertiser' | null;
+  activePartnerTrack: 'owner' | 'advertiser' | null;
   baseSub: RawSubscriptionRecord | null;
   activeAddons: RawSubscriptionRecord[];
   allSubs: RawSubscriptionRecord[];
@@ -179,12 +204,12 @@ function isLiveSubscription(sub: RawSubscriptionRecord): boolean {
   return !Number.isFinite(ms) || ms > Date.now();
 }
 
-function formatCycleLabel(days: number, billingCycle: string | null): string {
-  const c = (billingCycle || '').toLowerCase();
-  if (c === 'annual' || c === 'yearly' || days >= 360) return 'Annual';
-  if (c === 'quarterly' || (days >= 85 && days <= 95)) return 'Quarterly';
-  if (c === 'monthly' || (days >= 28 && days <= 32)) return 'Monthly';
-  return `${days}d Cycle`;
+function normalizeCompareText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 function readNumOrUnlimited(
@@ -997,6 +1022,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<CustomerFilterKey>('all');
   const [mutatingId, setMutatingId] = useState<string | null>(null);
+  const [fixingRoleUserId, setFixingRoleUserId] = useState<string | null>(null);
 
   // Manual assignment modal state
   const [assignModalOpen, setAssignModalOpen] = useState(false);
@@ -1038,7 +1064,17 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     }
 
     try {
-      const [subsRes, plansRpcRes, profilesRes] = await Promise.all([
+      const [
+        subsRes,
+        plansRpcRes,
+        profilesRes,
+        driversSettled,
+        driverProfilesSettled,
+        staffDelSettled,
+        partnerAppsSettled,
+        listingsSettled,
+        hubManagersSettled,
+      ] = await Promise.all([
         supabase
           .from('user_subscriptions')
           .select('*')
@@ -1048,8 +1084,44 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         supabase.rpc('superadmin_list_subscription_plans'),
         supabase
           .from('profiles')
-          .select('id, full_name, email, phone, role, trial_used_at')
+          .select('id, full_name, email, phone, role, is_super_admin, trial_used_at')
           .limit(600),
+        Promise.resolve(
+          supabase
+            .from('drivers')
+            .select('profile_id, kyc_verified, kyc_status, is_active')
+            .limit(400)
+        ).catch(() => ({ data: null, error: null })),
+        Promise.resolve(
+          supabase
+            .from('driver_profiles')
+            .select('user_id, kyc_status, is_active')
+            .limit(400)
+        ).catch(() => ({ data: null, error: null })),
+        Promise.resolve(
+          supabase
+            .from('staff_delegations')
+            .select('staff_id, listing_id, status')
+            .eq('status', 'active')
+            .limit(600)
+        ).catch(() => ({ data: null, error: null })),
+        Promise.resolve(
+          supabase
+            .from('partner_applications')
+            .select('applicant_id, application_type, status')
+            .eq('status', 'approved')
+            .limit(600)
+        ).catch(() => ({ data: null, error: null })),
+        Promise.resolve(
+          supabase.from('listings').select('owner_id').limit(800)
+        ).catch(() => ({ data: null, error: null })),
+        Promise.resolve(
+          supabase
+            .from('hub_managers')
+            .select('profile_id, is_active')
+            .eq('is_active', true)
+            .limit(200)
+        ).catch(() => ({ data: null, error: null })),
       ]);
 
       if (subsRes.error) throw new Error(subsRes.error.message);
@@ -1061,7 +1133,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         const directPlans = await supabase
           .from('subscription_plans')
           .select(
-            'id, title, name, slug, duration_days, billing_cycle, price_inr, is_addon, is_default_free, entitlements, limits, features'
+            'id, title, name, slug, info, duration_days, billing_cycle, price_inr, is_addon, is_default_free, plan_scope, addon_type, applicable_roles, entitlements, limits, features'
           )
           .order('sort_order', { ascending: true });
         rawPlanRows = (directPlans.data as Record<string, unknown>[]) || [];
@@ -1080,23 +1152,142 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         }
       }
 
+      // Multi-hat auxiliary lookup maps
+      const verifiedDriverUsers = new Set<string>();
+      if (Array.isArray(driversSettled.data)) {
+        for (const d of driversSettled.data as Array<Record<string, unknown>>) {
+          const pid = String(d.profile_id || '');
+          const verified = Boolean(
+            d.kyc_verified === true ||
+              String(d.kyc_status || '').toLowerCase() === 'verified'
+          );
+          if (pid && d.is_active !== false && verified) {
+            verifiedDriverUsers.add(pid);
+          }
+        }
+      }
+      if (Array.isArray(driverProfilesSettled.data)) {
+        for (const dp of driverProfilesSettled.data as Array<
+          Record<string, unknown>
+        >) {
+          const uid = String(dp.user_id || '');
+          if (
+            uid &&
+            dp.is_active !== false &&
+            String(dp.kyc_status || '').toLowerCase() === 'verified'
+          ) {
+            verifiedDriverUsers.add(uid);
+          }
+        }
+      }
+
+      const staffCountByUser = new Map<string, number>();
+      if (Array.isArray(staffDelSettled.data)) {
+        const listingSetByStaff = new Map<string, Set<string>>();
+        for (const row of staffDelSettled.data as Array<
+          Record<string, unknown>
+        >) {
+          const sid = String(row.staff_id || '');
+          const lid = String(row.listing_id || '');
+          if (!sid) continue;
+          const set = listingSetByStaff.get(sid) ?? new Set<string>();
+          set.add(lid || String(set.size));
+          listingSetByStaff.set(sid, set);
+        }
+        for (const [sid, set] of listingSetByStaff.entries()) {
+          staffCountByUser.set(sid, set.size);
+        }
+      }
+
+      const approvedTracksByUser = new Map<string, string[]>();
+      if (Array.isArray(partnerAppsSettled.data)) {
+        const setByUser = new Map<string, Set<string>>();
+        for (const app of partnerAppsSettled.data as Array<
+          Record<string, unknown>
+        >) {
+          const uid = String(app.applicant_id || '');
+          const appType = String(app.application_type || '')
+            .trim()
+            .toLowerCase();
+          if (!uid || !appType) continue;
+          const set = setByUser.get(uid) ?? new Set<string>();
+          set.add(appType);
+          setByUser.set(uid, set);
+        }
+        for (const [uid, set] of setByUser.entries()) {
+          approvedTracksByUser.set(uid, Array.from(set));
+        }
+      }
+
+      const ownedListingsByUser = new Map<string, number>();
+      if (Array.isArray(listingsSettled.data)) {
+        for (const row of listingsSettled.data as Array<
+          Record<string, unknown>
+        >) {
+          const oid = String(row.owner_id || '');
+          if (!oid) continue;
+          ownedListingsByUser.set(oid, (ownedListingsByUser.get(oid) ?? 0) + 1);
+        }
+      }
+
+      const hubManagerCountByUser = new Map<string, number>();
+      if (Array.isArray(hubManagersSettled.data)) {
+        for (const hm of hubManagersSettled.data as Array<
+          Record<string, unknown>
+        >) {
+          const pid = String(hm.profile_id || '');
+          if (!pid) continue;
+          hubManagerCountByUser.set(
+            pid,
+            (hubManagerCountByUser.get(pid) ?? 0) + 1
+          );
+        }
+      }
+
       const planMap = new Map<string, PlanCatalogItem>();
+      const planLiteMap = new Map<string, SubscriptionPlanLite>();
       for (const p of rawPlanRows) {
         const id = String(p.id || '');
         if (!id) continue;
-        planMap.set(id, {
+        const planScope = typeof p.plan_scope === 'string' ? p.plan_scope : null;
+        const isAddonFlag = isAddonPlanMeta({
+          is_addon: p.is_addon === true,
+          plan_scope: planScope,
+        });
+        const applicableRoles = Array.isArray(p.applicable_roles)
+          ? (p.applicable_roles as string[]).map((v) => String(v))
+          : null;
+        const item: PlanCatalogItem = {
           id,
           title: String(p.title || p.name || 'Plan').trim(),
           slug: String(p.slug || ''),
+          info: String(p.info || '').trim(),
           duration_days: Math.max(1, Number(p.duration_days || 30)),
           billing_cycle:
             typeof p.billing_cycle === 'string' ? p.billing_cycle : null,
           price_inr: Number(p.price_inr || 0),
-          is_addon: p.is_addon === true,
+          is_addon: isAddonFlag,
           is_default_free: p.is_default_free === true,
+          plan_scope: planScope,
+          addon_type: typeof p.addon_type === 'string' ? p.addon_type : null,
+          applicable_roles: applicableRoles,
           entitlements: isRecord(p.entitlements) ? p.entitlements : {},
           limits: isRecord(p.limits) ? p.limits : {},
           features: isRecord(p.features) ? p.features : {},
+        };
+        planMap.set(id, item);
+        planLiteMap.set(id, {
+          id,
+          slug: item.slug,
+          title: item.title,
+          info: item.info,
+          price_inr: item.price_inr,
+          duration_days: item.duration_days,
+          is_addon: item.is_addon,
+          is_default_free: item.is_default_free,
+          plan_scope: item.plan_scope,
+          addon_type: item.addon_type,
+          applicable_roles: item.applicable_roles,
         });
       }
 
@@ -1107,6 +1298,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
           email: string;
           phone: string;
           role: string;
+          isSuperAdminFlag: boolean;
           trialUsedAt: string | null;
         }
       >();
@@ -1118,6 +1310,10 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
           email: String(prof.email || '').trim(),
           phone: String(prof.phone || '').trim(),
           role: String(prof.role || 'visitor').trim(),
+          isSuperAdminFlag: Boolean(
+            prof.is_super_admin === true ||
+              String(prof.role || '').trim().toLowerCase() === 'super_admin'
+          ),
           trialUsedAt:
             typeof prof.trial_used_at === 'string' ? prof.trial_used_at : null,
         });
@@ -1130,39 +1326,47 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         const uid = String(raw.user_id || '');
         const pid = raw.plan_id ? String(raw.plan_id) : null;
         const plan = pid ? planMap.get(pid) : undefined;
-        const rawOverrides = isRecord(raw.custom_overrides) &&
+        const rawOverrides =
+          isRecord(raw.custom_overrides) &&
           Object.keys(raw.custom_overrides).length > 0
-          ? raw.custom_overrides
-          : isRecord(raw.entitlement_overrides)
-            ? raw.entitlement_overrides
-            : {};
+            ? raw.custom_overrides
+            : isRecord(raw.entitlement_overrides)
+              ? raw.entitlement_overrides
+              : {};
+
+        const startsAt =
+          typeof raw.starts_at === 'string'
+            ? raw.starts_at
+            : typeof raw.created_at === 'string'
+              ? raw.created_at
+              : null;
+        const endsAt =
+          typeof raw.ends_at === 'string'
+            ? raw.ends_at
+            : typeof raw.expires_at === 'string'
+              ? raw.expires_at
+              : null;
 
         return {
           id: String(raw.id || ''),
           user_id: uid,
           plan_id: pid,
           plan_title: plan?.title || 'Custom Plan',
-          plan_billing_cycle: formatCycleLabel(
-            plan?.duration_days ?? 30,
-            plan?.billing_cycle ?? null
-          ),
+          plan_slug: plan?.slug || '',
+          plan_scope: plan?.plan_scope ?? null,
+          plan_applicable_roles: plan?.applicable_roles ?? null,
+          plan_billing_cycle: deriveCycleBadge({
+            starts_at: startsAt,
+            ends_at: endsAt,
+            planDurationDays: plan?.duration_days ?? 30,
+          }),
           plan_duration_days: plan?.duration_days ?? 30,
           plan_price_inr: plan?.price_inr ?? 0,
           is_addon: plan?.is_addon === true,
           is_default_free: plan?.is_default_free === true,
           status: String(raw.status || 'pending') as SubscriptionStatus,
-          starts_at:
-            typeof raw.starts_at === 'string'
-              ? raw.starts_at
-              : typeof raw.created_at === 'string'
-                ? raw.created_at
-                : null,
-          ends_at:
-            typeof raw.ends_at === 'string'
-              ? raw.ends_at
-              : typeof raw.expires_at === 'string'
-                ? raw.expires_at
-                : null,
+          starts_at: startsAt,
+          ends_at: endsAt,
           parent_subscription_id:
             typeof raw.parent_subscription_id === 'string'
               ? raw.parent_subscription_id
@@ -1195,22 +1399,80 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         byUser.set(s.user_id, arr);
       }
 
+      const now = new Date();
       const grouped: GroupedCustomerCard[] = [];
       for (const [uid, userSubs] of byUser.entries()) {
         const prof = profileMap.get(uid);
-        const baseCandidates = userSubs.filter((s) => !s.is_addon);
-        const addonCandidates = userSubs.filter((s) => s.is_addon);
+        const subById = new Map<string, RawSubscriptionRecord>(
+          userSubs.map((s) => [s.id, s])
+        );
 
-        // Prefer live active/trialing base plan, else most recent base plan
+        // Normalize via shared summarizeUserSubscriptions so Base vs Add-Ons match Users & Roles 100%
+        const sharedRows: SharedRawSubRecord[] = userSubs.map((s) => ({
+          id: s.id,
+          user_id: s.user_id,
+          plan_id: s.plan_id,
+          status: s.status,
+          starts_at: s.starts_at,
+          ends_at: s.ends_at,
+          stack_quantity: s.stack_quantity,
+          parent_subscription_id: s.parent_subscription_id,
+          listing_id: s.listing_id,
+          plan: s.plan_id ? (planLiteMap.get(s.plan_id) ?? null) : null,
+        }));
+        const sharedSummary = summarizeUserSubscriptions(sharedRows, now);
+
+        const baseCandidates = userSubs.filter((s) => !s.is_addon);
         const activeBase =
+          (sharedSummary.activeBasePlan
+            ? subById.get(sharedSummary.activeBasePlan.id) ?? null
+            : null) ||
           baseCandidates.find((s) => isLiveSubscription(s)) ||
           baseCandidates[0] ||
           null;
 
-        // Active stackable add-ons
-        const activeAddons = addonCandidates.filter((s) =>
-          isLiveSubscription(s)
-        );
+        const activeAddons: RawSubscriptionRecord[] = sharedSummary.activeAddons
+          .map((a) => subById.get(a.id))
+          .filter((s): s is RawSubscriptionRecord => Boolean(s));
+
+        // Derive actual operational hats (without auto-fabricating advertiser hat from sub)
+        // so missing partner role mismatches are surfaced cleanly with 1-tap fix.
+        const hatsSummary = deriveUserHats({
+          profileRole: prof?.role ?? 'visitor',
+          isSuperAdminFlag: prof?.isSuperAdminFlag ?? false,
+          ownedListingsCount: ownedListingsByUser.get(uid) ?? 0,
+          approvedPartnerTracks: approvedTracksByUser.get(uid) ?? [],
+          hasActiveAdvertiserSub: false,
+          hasVerifiedDriverProfile: verifiedDriverUsers.has(uid),
+          activeStaffDelegationsCount: staffCountByUser.get(uid) ?? 0,
+          activeHubManagerCount: hubManagerCountByUser.get(uid) ?? 0,
+        });
+
+        const requiredHatFromActiveBase =
+          activeBase && isLiveSubscription(activeBase) && !activeBase.is_default_free
+            ? resolvePlanRequiredPartnerHat({
+                slug: activeBase.plan_slug,
+                title: activeBase.plan_title,
+                is_default_free: activeBase.is_default_free,
+                applicable_roles: activeBase.plan_applicable_roles,
+              })
+            : null;
+
+        const isSuperAdminUser = hatsSummary.hats.includes('super_admin');
+        const missingPartnerRole: 'owner' | 'advertiser' | null =
+          !isSuperAdminUser &&
+          requiredHatFromActiveBase &&
+          !hatsSummary.hats.includes(requiredHatFromActiveBase)
+            ? requiredHatFromActiveBase
+            : null;
+
+        const activePartnerTrack: 'owner' | 'advertiser' | null =
+          requiredHatFromActiveBase ??
+          (hatsSummary.hats.includes('owner')
+            ? 'owner'
+            : hatsSummary.hats.includes('advertiser')
+              ? 'advertiser'
+              : null);
 
         // Compute primary customer status
         const referenceSub = activeBase || activeAddons[0] || userSubs[0];
@@ -1220,7 +1482,10 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
           : null;
 
         if (referenceSub) {
-          if (referenceSub.status === 'suspended' || referenceSub.status === 'paused') {
+          if (
+            referenceSub.status === 'suspended' ||
+            referenceSub.status === 'paused'
+          ) {
             primaryStatus = 'suspended';
           } else if (isLiveSubscription(referenceSub)) {
             const endMs = referenceSub.ends_at
@@ -1252,8 +1517,11 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
           name: prof?.name || `Customer ${uid.slice(0, 6)}`,
           email: prof?.email || '',
           phone: prof?.phone || '',
-          role: prof?.role || 'owner',
+          role: prof?.role || 'visitor',
           trialUsedAt: prof?.trialUsedAt ?? null,
+          hatsSummary,
+          missingPartnerRole,
+          activePartnerTrack,
           baseSub: activeBase,
           activeAddons,
           allSubs: userSubs,
@@ -1390,10 +1658,61 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
             currentPlanEndsAt: customer.baseSub?.ends_at ?? null,
             currentStatus: customer.baseSub?.status ?? null,
             activeBaseSubscriptionId: customer.baseSub?.id ?? null,
+            activePartnerTrack: customer.activePartnerTrack,
           }
         : null
     );
     setAssignModalOpen(true);
+  };
+
+  const handleFixMissingRole = async (
+    customer: GroupedCustomerCard,
+    roleToFix: 'owner' | 'advertiser'
+  ) => {
+    if (fixingRoleUserId) return;
+    setFixingRoleUserId(customer.userId);
+    const roleLabel = roleToFix === 'advertiser' ? 'Advertiser' : 'Owner';
+    setAppStatus('saving', `Activating ${roleLabel} role for ${customer.name}…`);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch('/api/admin/users/manage-roles', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          targetUserId: customer.userId,
+          ensurePartnerHat: roleToFix,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !body.ok) {
+        throw new Error(body.error || `Failed to activate ${roleLabel} role.`);
+      }
+
+      const msg = `Activated ${roleLabel} role for ${customer.name}.`;
+      setAppStatus('success', msg);
+      notify('success', msg);
+      await loadData();
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : `Failed to activate ${roleLabel} role.`;
+      setAppStatus('error', msg);
+      notify('error', msg);
+    } finally {
+      setFixingRoleUserId(null);
+    }
   };
 
   const openManageCustomer = (customer: GroupedCustomerCard) => {
@@ -1876,17 +2195,66 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
                 key={customer.userId}
                 className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-col gap-3"
               >
-                {/* Header: Customer Info + Status + Days Left */}
+                {/* Header: Customer Info + Active Hat Chips + Status + Days Left */}
                 <div className="flex items-start justify-between gap-2.5">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-extrabold text-[var(--ps-text)] truncate">
-                      {customer.name}
-                    </h3>
-                    <p className="text-[11px] text-[var(--ps-text-muted)] truncate mt-0.5">
-                      {[customer.email, customer.phone]
-                        .filter(Boolean)
-                        .join(' · ') || 'No contact on file'}
-                    </p>
+                  <div className="min-w-0 space-y-1.5">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                        {customer.name}
+                      </h3>
+                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate mt-0.5">
+                        {[customer.email, customer.phone]
+                          .filter(Boolean)
+                          .join(' · ') || 'No contact on file'}
+                      </p>
+                    </div>
+
+                    {/* Multi-Hat Chips + 1-Tap Role-Mismatch Fix */}
+                    <div className="flex flex-wrap items-center gap-1">
+                      {customer.hatsSummary.isVisitorOnly ? (
+                        <span className="inline-flex items-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                          Visitor
+                        </span>
+                      ) : (
+                        customer.hatsSummary.hats.map((hat) => (
+                          <span
+                            key={hat}
+                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${HAT_DISPLAY_META[hat].pillClass}`}
+                          >
+                            {formatHatPillLabel(
+                              hat,
+                              customer.hatsSummary.staffShopCount
+                            )}
+                          </span>
+                        ))
+                      )}
+
+                      {customer.missingPartnerRole && (
+                        <button
+                          type="button"
+                          disabled={fixingRoleUserId === customer.userId}
+                          onClick={() =>
+                            void handleFixMissingRole(
+                              customer,
+                              customer.missingPartnerRole!
+                            )
+                          }
+                          data-testid={`fix-missing-role-${customer.userId}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/14 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-500/22 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        >
+                          {fixingRoleUserId === customer.userId ? (
+                            <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                          ) : (
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                          )}
+                          <span>
+                            {customer.missingPartnerRole === 'advertiser'
+                              ? 'Missing Advertiser Role · Fix 1-Tap'
+                              : 'Missing Owner Role · Fix 1-Tap'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1908,21 +2276,21 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
                   </div>
                 </div>
 
-                {/* Active Base Plan Row */}
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                {/* Active Base Plan Row — clean non-wrapping desktop controls */}
+                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
                       <span className="text-xs font-bold text-[var(--ps-text)] truncate">
                         {baseSub ? baseSub.plan_title : 'Default Free Tier'}
                       </span>
                       {baseSub && (
-                        <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                        <span className="shrink-0 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
                           {baseSub.plan_billing_cycle}
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5">
+                    <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5 truncate">
                       {baseSub
                         ? `Valid until ${formatDateShort(baseSub.ends_at)}`
                         : 'No paid Base Plan active'}
@@ -1934,18 +2302,18 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
                       type="button"
                       disabled={Boolean(isBusy)}
                       onClick={() => openAssignModal(customer, 'addon')}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <Layers className="h-3.5 w-3.5" />
+                      <Layers className="h-3.5 w-3.5 shrink-0" />
                       <span>+ Add-On</span>
                     </button>
                     <button
                       type="button"
                       disabled={Boolean(isBusy)}
                       onClick={() => openManageCustomer(customer)}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
                       <span>Manage</span>
                     </button>
                   </div>
@@ -1961,12 +2329,26 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
                       const addonDays = getDaysRemaining(addon.ends_at);
                       const isCoTermed = Boolean(addon.parent_subscription_id);
                       const addonBusy = mutatingId === addon.id;
+                      const deltaText = summarizeAddonDelta(addon);
+                      const normTitle = normalizeCompareText(addon.plan_title);
+                      const normDelta = normalizeCompareText(deltaText);
+                      const showSubtitle = Boolean(
+                        deltaText &&
+                          normDelta !== 'active add on' &&
+                          normDelta !== normTitle &&
+                          !normTitle.includes(normDelta) &&
+                          !normDelta.includes(normTitle)
+                      );
+                      const shortExp = addon.ends_at
+                        ? formatShortExpiryDate(addon.ends_at)
+                        : null;
+
                       return (
                         <div
                           key={addon.id}
                           className="rounded-xl border border-indigo-500/20 bg-indigo-500/[0.04] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
                         >
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-xs font-bold text-[var(--ps-text)] truncate">
                                 {addon.plan_title}
@@ -1976,23 +2358,30 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
                                   ×{addon.stack_quantity}
                                 </span>
                               )}
+                              {shortExp && (
+                                <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
+                                  Exp {shortExp}
+                                </span>
+                              )}
                               <span
-                                className={`rounded-full border px-2 py-0.25 text-[10px] font-semibold ${
+                                className={`rounded-full border px-2 py-0.25 text-[10px] font-semibold whitespace-nowrap ${
                                   isCoTermed
                                     ? 'border-indigo-500/30 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
                                     : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
                                 }`}
                               >
                                 {isCoTermed
-                                  ? 'Co-Termed with Base'
+                                  ? 'Co-Termed'
                                   : addonDays !== null
                                     ? `Fixed · ${Math.max(0, addonDays)}d left`
                                     : 'Fixed Term'}
                               </span>
                             </div>
-                            <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5 truncate">
-                              {summarizeAddonDelta(addon)}
-                            </p>
+                            {showSubtitle && (
+                              <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5 truncate">
+                                {deltaText}
+                              </p>
+                            )}
                           </div>
 
                           <button

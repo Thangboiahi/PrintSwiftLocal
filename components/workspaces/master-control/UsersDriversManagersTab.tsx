@@ -1,24 +1,41 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   BadgeCheck,
   Crown,
+  Layers,
   Lock,
   RefreshCw,
   Shield,
   Truck,
+  UserCog,
   Users,
+  X,
 } from 'lucide-react';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
-import {
-  CustomSelectModal,
-  type CustomSelectOption,
-} from '@/components/ui/CustomSelectModal';
 import {
   ResponsiveTableScroll,
   WorkspaceTableToolbar,
 } from '@/components/ui/ResponsiveTableWrapper';
+import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
+import {
+  deriveUserHats,
+  formatHatPillLabel,
+  formatShortExpiryDate,
+  HAT_DISPLAY_META,
+  resolvePlanRequiredPartnerHat,
+  summarizeUserSubscriptions,
+  type NormalizedSubscriptionSummaryRow,
+  type OperationalHatId,
+  type RawUserSubscriptionRecord,
+  type SubscriptionPlanLite,
+  type UserHatsSummary,
+  type UserSubscriptionsSummary,
+} from '@/lib/admin/user-roles-and-subs';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
@@ -26,12 +43,24 @@ import {
   ManualSubscriptionModal,
   type ManualSubscriptionTargetUser,
 } from '@/components/workspaces/superadmin/ManualSubscriptionModal';
+import {
+  ManageUserRolesModal,
+  type ManageUserRolesTarget,
+} from '@/components/workspaces/master-control/ManageUserRolesModal';
 
-interface UserRoleRow {
+interface EnrichedUserRow {
   id: string;
   full_name: string;
   email: string;
   role: string;
+  isSuperAdmin: boolean;
+  hatsSummary: UserHatsSummary;
+  subsSummary: UserSubscriptionsSummary;
+  ownedListingsCount: number;
+  hasApprovedOwnerApp: boolean;
+  hasApprovedAdvertiserApp: boolean;
+  hasActiveDriver: boolean;
+  activeHubManager: boolean;
 }
 
 interface DriverKycRow {
@@ -41,36 +70,218 @@ interface DriverKycRow {
   kyc_verified: boolean;
   kyc_status: string;
   is_online: boolean;
+  is_active: boolean;
   avg_rating: number;
   rating_count: number;
 }
 
-// `super_admin` is strictly immutable via UI/API (DB trigger enforced)
-const ROLE_OPTIONS: CustomSelectOption[] = [
-  { value: 'visitor', label: 'Visitor' },
-  { value: 'owner', label: 'Business Owner' },
-  { value: 'staff', label: 'Staff' },
-  { value: 'driver', label: 'Driver' },
-  { value: 'hub_manager', label: 'Hub Manager' },
-  // v21a (P0-04): dedicated Dispatch Mediator role (profiles_role_check + superadmin_set_user_role)
-  { value: 'mediator', label: 'Dispatch Mediator' },
-  { value: 'admin', label: 'Admin (Civic Staff)' },
+type RoleFilterValue = 'all' | OperationalHatId | 'visitor';
+
+const ROLE_FILTER_CHIPS: Array<{ id: RoleFilterValue; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'owner', label: 'Owner' },
+  { id: 'advertiser', label: 'Advertiser' },
+  { id: 'driver', label: 'PnD Driver' },
+  { id: 'staff', label: 'Delegated Staff' },
+  { id: 'hub_manager', label: 'Hub Manager' },
+  { id: 'mediator', label: 'Mediator' },
+  { id: 'admin', label: 'Admin' },
+  { id: 'visitor', label: 'Visitor' },
 ];
 
+type SubscriptionDisplayKind =
+  | 'subscribable'
+  | 'payout_partner'
+  | 'inherits_owner'
+  | 'none';
+
+function resolveSubscriptionDisplayKind(
+  user: EnrichedUserRow
+): SubscriptionDisplayKind {
+  const { hats } = user.hatsSummary;
+  const hasSubscribableHat =
+    hats.includes('owner') || hats.includes('advertiser');
+  const hasExistingSub = Boolean(
+    user.subsSummary.activeBasePlan || user.subsSummary.activeAddons.length > 0
+  );
+
+  if (hasSubscribableHat || hasExistingSub) {
+    return 'subscribable';
+  }
+  if (hats.includes('driver')) {
+    return 'payout_partner';
+  }
+  if (hats.includes('staff')) {
+    return 'inherits_owner';
+  }
+  return 'none';
+}
+
+function toManageRolesTarget(u: EnrichedUserRow): ManageUserRolesTarget {
+  return {
+    id: u.id,
+    fullName: u.full_name,
+    email: u.email,
+    profileRole: u.role,
+    isSuperAdmin: u.isSuperAdmin,
+    hatsSummary: u.hatsSummary,
+    subsSummary: u.subsSummary,
+    ownedListingsCount: u.ownedListingsCount,
+    hasApprovedOwnerApp: u.hasApprovedOwnerApp,
+    hasApprovedAdvertiserApp: u.hasApprovedAdvertiserApp,
+    hasActiveDriver: u.hasActiveDriver,
+    activeHubManager: u.activeHubManager,
+  };
+}
+
+function toManualSubTarget(
+  u: EnrichedUserRow,
+  overrideTrack?: 'owner' | 'advertiser' | null
+): ManualSubscriptionTargetUser {
+  const base = u.subsSummary.activeBasePlan;
+  const inferredTrack: 'owner' | 'advertiser' | null =
+    overrideTrack ??
+    (u.hatsSummary.hats.includes('owner')
+      ? 'owner'
+      : u.hatsSummary.hats.includes('advertiser')
+        ? 'advertiser'
+        : null);
+  return {
+    id: u.id,
+    name: u.full_name,
+    email: u.email,
+    role: u.role,
+    currentPlanTitle: base?.planTitle ?? null,
+    currentPlanEndsAt: base?.effectiveEndsAt ?? null,
+    currentStatus: base?.status ?? null,
+    activeBaseSubscriptionId: base?.id ?? null,
+    activePartnerTrack: inferredTrack,
+  };
+}
+
+// =============================================================================
+// COMPACT ADD-ON INSPECTOR MODAL (opened when clicking "+N Add-on" badge)
+// =============================================================================
+function ActiveAddonsInspectorModal({
+  userName,
+  addons,
+  onClose,
+}: {
+  userName: string;
+  addons: NormalizedSubscriptionSummaryRow[];
+  onClose: () => void;
+}) {
+  const hydrated = useHydrated();
+  const isOpen = addons.length > 0;
+  useModalLock(isOpen, onClose);
+
+  if (!hydrated) return null;
+
+  return createPortal(
+    <AnimatePresence>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Active add-ons for ${userName}`}
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+          />
+          <motion.div
+            initial={{ opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={{ duration: 0.16 }}
+            className="relative z-10 w-full max-w-md max-h-[80dvh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3">
+              <div className="min-w-0">
+                <h4 className="text-xs font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
+                  <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span className="truncate">
+                    Active Add-Ons — {userName}
+                  </span>
+                </h4>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Stacked independently on top of the customer’s Base Plan
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close add-ons list"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2">
+              {addons.map((addon) => (
+                <div
+                  key={addon.id}
+                  className="rounded-xl border border-indigo-500/25 bg-indigo-500/[0.05] px-3 py-2.5 flex items-start justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-bold text-[var(--ps-text)]">
+                        {addon.planTitle}
+                      </span>
+                      {addon.stackQuantity > 1 && (
+                        <span className="rounded-md bg-indigo-600 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white">
+                          ×{addon.stackQuantity}
+                        </span>
+                      )}
+                      <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                        {addon.cycleBadge}
+                      </span>
+                    </div>
+                    {addon.planSubtitle && (
+                      <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                        {addon.planSubtitle}
+                      </p>
+                    )}
+                  </div>
+                  <span className="shrink-0 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
+                    {addon.effectiveEndsAt
+                      ? `Exp ${formatShortExpiryDate(addon.effectiveEndsAt)}`
+                      : 'Active'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>,
+    document.body
+  );
+}
+
+// =============================================================================
+// MAIN USERS, ROLES & DRIVER KYC TAB
+// =============================================================================
 export function UsersDriversManagersTab() {
-  const [users, setUsers] = useState<UserRoleRow[]>([]);
+  const [users, setUsers] = useState<EnrichedUserRow[]>([]);
   const [drivers, setDrivers] = useState<DriverKycRow[]>([]);
-  const [userPlanMap, setUserPlanMap] = useState<
-    Record<
-      string,
-      { planTitle: string; endsAt: string | null; status: string }
-    >
-  >({});
   const [assignTargetUser, setAssignTargetUser] =
     useState<ManualSubscriptionTargetUser | null>(null);
+  const [manageRolesTarget, setManageRolesTarget] =
+    useState<ManageUserRolesTarget | null>(null);
+  const [inspectAddonsTarget, setInspectAddonsTarget] = useState<{
+    userName: string;
+    addons: NormalizedSubscriptionSummaryRow[];
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
+  const [roleFilter, setRoleFilter] = useState<RoleFilterValue>('all');
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
 
   const loadData = useCallback(async () => {
@@ -80,97 +291,347 @@ export function UsersDriversManagersTab() {
     }
     setIsLoading(true);
     try {
-      const [usersRes, driversRes, subsRes, plansRes] = await Promise.allSettled([
+      const [
+        usersRes,
+        driversRes,
+        driverProfilesRes,
+        subsRes,
+        plansRes,
+        staffDelRes,
+        partnerAppsRes,
+        listingsRes,
+        hubManagersRes,
+      ] = await Promise.allSettled([
         supabase
           .from('profiles')
-          .select('id, full_name, name, email, role')
+          .select('id, full_name, name, email, role, is_super_admin')
           .order('created_at', { ascending: false })
-          .limit(100),
+          .limit(200),
         supabase
           .from('drivers')
-          .select('id, profile_id, full_name, kyc_verified, kyc_status, is_online, avg_rating, rating_count')
+          .select(
+            'id, profile_id, full_name, kyc_verified, kyc_status, is_online, is_active, avg_rating, rating_count'
+          )
           .order('created_at', { ascending: false })
-          .limit(80),
+          .limit(120),
+        supabase
+          .from('driver_profiles')
+          .select('user_id, kyc_status, is_active')
+          .limit(120),
         supabase
           .from('user_subscriptions')
-          .select('user_id, plan_id, status, ends_at, expires_at, updated_at')
-          .in('status', ['active', 'trialing'])
+          .select(
+            'id, user_id, plan_id, status, starts_at, ends_at, expires_at, stack_quantity, parent_subscription_id, listing_id, updated_at'
+          )
+          .in('status', ['active', 'trialing', 'expired'])
           .order('updated_at', { ascending: false })
-          .limit(300),
-        supabase.from('subscription_plans').select('id, title, name'),
+          .limit(600),
+        supabase
+          .from('subscription_plans')
+          .select(
+            'id, title, name, slug, info, duration_days, price_inr, is_addon, is_default_free, plan_scope, addon_type, applicable_roles'
+          ),
+        supabase
+          .from('staff_delegations')
+          .select('staff_id, listing_id, status')
+          .eq('status', 'active')
+          .limit(500),
+        supabase
+          .from('partner_applications')
+          .select('applicant_id, application_type, status')
+          .eq('status', 'approved')
+          .limit(500),
+        supabase.from('listings').select('owner_id').limit(600),
+        supabase
+          .from('hub_managers')
+          .select('profile_id, is_active')
+          .eq('is_active', true)
+          .limit(200),
       ]);
 
+      // 1. Plan catalog map
+      const planById = new Map<string, SubscriptionPlanLite>();
       if (
-        usersRes.status === 'fulfilled' &&
-        !usersRes.value.error &&
-        Array.isArray(usersRes.value.data)
+        plansRes.status === 'fulfilled' &&
+        !plansRes.value.error &&
+        Array.isArray(plansRes.value.data)
       ) {
-        setUsers(
-          (usersRes.value.data as Array<Record<string, unknown>>).map((r) => ({
-            id: String(r.id || ''),
-            full_name: String(r.full_name || r.name || 'User'),
-            email: String(r.email || ''),
-            role: String(r.role || 'visitor'),
-          }))
-        );
+        for (const p of plansRes.value.data as Array<Record<string, unknown>>) {
+          const pid = String(p.id || '');
+          if (!pid) continue;
+          planById.set(pid, {
+            id: pid,
+            slug: typeof p.slug === 'string' ? p.slug : null,
+            name: typeof p.name === 'string' ? p.name : null,
+            title: typeof p.title === 'string' ? p.title : null,
+            info: typeof p.info === 'string' ? p.info : null,
+            price_inr:
+              typeof p.price_inr === 'number'
+                ? p.price_inr
+                : Number(p.price_inr ?? 0),
+            duration_days:
+              typeof p.duration_days === 'number'
+                ? p.duration_days
+                : Number(p.duration_days ?? 30),
+            is_addon: p.is_addon === true,
+            is_default_free: p.is_default_free === true,
+            plan_scope: typeof p.plan_scope === 'string' ? p.plan_scope : null,
+            addon_type: typeof p.addon_type === 'string' ? p.addon_type : null,
+            applicable_roles: Array.isArray(p.applicable_roles)
+              ? (p.applicable_roles as string[]).map((v) => String(v))
+              : null,
+          });
+        }
       }
 
-      if (
-        driversRes.status === 'fulfilled' &&
-        !driversRes.value.error &&
-        Array.isArray(driversRes.value.data)
-      ) {
-        setDrivers(
-          (driversRes.value.data as Array<Record<string, unknown>>).map((r) => ({
-            id: String(r.id || ''),
-            profile_id: String(r.profile_id || ''),
-            full_name: String(r.full_name || 'Driver'),
-            kyc_verified: Boolean(r.kyc_verified || r.kyc_status === 'verified'),
-            kyc_status: String(r.kyc_status || (r.kyc_verified ? 'verified' : 'pending')),
-            is_online: Boolean(r.is_online),
-            avg_rating: Number(r.avg_rating || 0),
-            rating_count: Number(r.rating_count || 0),
-          }))
-        );
-      }
-
+      // 2. Group subscriptions by user_id
+      const subsByUser = new Map<string, RawUserSubscriptionRecord[]>();
       if (
         subsRes.status === 'fulfilled' &&
         !subsRes.value.error &&
         Array.isArray(subsRes.value.data)
       ) {
-        const planTitleById = new Map<string, string>();
-        if (
-          plansRes.status === 'fulfilled' &&
-          !plansRes.value.error &&
-          Array.isArray(plansRes.value.data)
-        ) {
-          for (const p of plansRes.value.data as Array<Record<string, unknown>>) {
-            planTitleById.set(
-              String(p.id),
-              String(p.title || p.name || 'Active Plan').trim()
-            );
-          }
-        }
-        const nextPlanMap: Record<
-          string,
-          { planTitle: string; endsAt: string | null; status: string }
-        > = {};
         for (const s of subsRes.value.data as Array<Record<string, unknown>>) {
           const uid = String(s.user_id || '');
-          if (!uid || nextPlanMap[uid]) continue;
-          nextPlanMap[uid] = {
-            planTitle: planTitleById.get(String(s.plan_id || '')) || 'Active Plan',
-            endsAt: s.ends_at
-              ? String(s.ends_at)
-              : s.expires_at
-                ? String(s.expires_at)
+          if (!uid) continue;
+          const pid = s.plan_id ? String(s.plan_id) : null;
+          const planMeta = pid ? (planById.get(pid) ?? null) : null;
+          const arr = subsByUser.get(uid) ?? [];
+          arr.push({
+            id: String(s.id || `${uid}-${pid || arr.length}`),
+            user_id: uid,
+            plan_id: pid,
+            status: typeof s.status === 'string' ? s.status : null,
+            starts_at: typeof s.starts_at === 'string' ? s.starts_at : null,
+            ends_at: typeof s.ends_at === 'string' ? s.ends_at : null,
+            expires_at: typeof s.expires_at === 'string' ? s.expires_at : null,
+            updated_at: typeof s.updated_at === 'string' ? s.updated_at : null,
+            stack_quantity:
+              typeof s.stack_quantity === 'number'
+                ? s.stack_quantity
+                : Number(s.stack_quantity ?? 1),
+            parent_subscription_id:
+              typeof s.parent_subscription_id === 'string'
+                ? s.parent_subscription_id
                 : null,
-            status: String(s.status || 'active'),
-          };
+            listing_id: typeof s.listing_id === 'string' ? s.listing_id : null,
+            plan: planMeta,
+          });
+          subsByUser.set(uid, arr);
         }
-        setUserPlanMap(nextPlanMap);
       }
+
+      // 3. Drivers (for both KYC table & verified driver hat detection)
+      const verifiedDriverUsers = new Set<string>();
+      if (
+        driversRes.status === 'fulfilled' &&
+        !driversRes.value.error &&
+        Array.isArray(driversRes.value.data)
+      ) {
+        const parsedDrivers: DriverKycRow[] = (
+          driversRes.value.data as Array<Record<string, unknown>>
+        ).map((r) => {
+          const profileId = String(r.profile_id || '');
+          const kycVerified = Boolean(
+            r.kyc_verified === true ||
+              String(r.kyc_status || '').toLowerCase() === 'verified'
+          );
+          const isActive = r.is_active !== false;
+          if (profileId && isActive && kycVerified) {
+            verifiedDriverUsers.add(profileId);
+          }
+          return {
+            id: String(r.id || ''),
+            profile_id: profileId,
+            full_name: String(r.full_name || 'Driver'),
+            kyc_verified: kycVerified,
+            kyc_status: String(
+              r.kyc_status || (kycVerified ? 'verified' : 'pending')
+            ),
+            is_online: Boolean(r.is_online),
+            is_active: isActive,
+            avg_rating: Number(r.avg_rating || 0),
+            rating_count: Number(r.rating_count || 0),
+          };
+        });
+        setDrivers(parsedDrivers);
+      }
+
+      if (
+        driverProfilesRes.status === 'fulfilled' &&
+        !driverProfilesRes.value.error &&
+        Array.isArray(driverProfilesRes.value.data)
+      ) {
+        for (const dp of driverProfilesRes.value.data as Array<
+          Record<string, unknown>
+        >) {
+          const uid = String(dp.user_id || '');
+          if (
+            uid &&
+            dp.is_active !== false &&
+            String(dp.kyc_status || '').toLowerCase() === 'verified'
+          ) {
+            verifiedDriverUsers.add(uid);
+          }
+        }
+      }
+
+      // 4. Active staff delegations count per staff_id
+      const staffCountByUser = new Map<string, number>();
+      if (
+        staffDelRes.status === 'fulfilled' &&
+        !staffDelRes.value.error &&
+        Array.isArray(staffDelRes.value.data)
+      ) {
+        const listingSetByStaff = new Map<string, Set<string>>();
+        for (const row of staffDelRes.value.data as Array<
+          Record<string, unknown>
+        >) {
+          const sid = String(row.staff_id || '');
+          const lid = String(row.listing_id || '');
+          if (!sid) continue;
+          const set = listingSetByStaff.get(sid) ?? new Set<string>();
+          set.add(lid || String(set.size));
+          listingSetByStaff.set(sid, set);
+        }
+        for (const [sid, set] of listingSetByStaff.entries()) {
+          staffCountByUser.set(sid, set.size);
+        }
+      }
+
+      // 5. Approved partner applications per applicant_id
+      const approvedTracksByUser = new Map<string, Set<string>>();
+      if (
+        partnerAppsRes.status === 'fulfilled' &&
+        !partnerAppsRes.value.error &&
+        Array.isArray(partnerAppsRes.value.data)
+      ) {
+        for (const app of partnerAppsRes.value.data as Array<
+          Record<string, unknown>
+        >) {
+          const uid = String(app.applicant_id || '');
+          const appType = String(app.application_type || '')
+            .trim()
+            .toLowerCase();
+          if (!uid || !appType) continue;
+          const set = approvedTracksByUser.get(uid) ?? new Set<string>();
+          set.add(appType);
+          approvedTracksByUser.set(uid, set);
+        }
+      }
+
+      // 6. Owned listings count per owner_id
+      const ownedListingsByUser = new Map<string, number>();
+      if (
+        listingsRes.status === 'fulfilled' &&
+        !listingsRes.value.error &&
+        Array.isArray(listingsRes.value.data)
+      ) {
+        for (const row of listingsRes.value.data as Array<
+          Record<string, unknown>
+        >) {
+          const oid = String(row.owner_id || '');
+          if (!oid) continue;
+          ownedListingsByUser.set(oid, (ownedListingsByUser.get(oid) ?? 0) + 1);
+        }
+      }
+
+      // 7. Active hub_managers count per profile_id
+      const hubManagerCountByUser = new Map<string, number>();
+      if (
+        hubManagersRes.status === 'fulfilled' &&
+        !hubManagersRes.value.error &&
+        Array.isArray(hubManagersRes.value.data)
+      ) {
+        for (const hm of hubManagersRes.value.data as Array<
+          Record<string, unknown>
+        >) {
+          const pid = String(hm.profile_id || '');
+          if (!pid) continue;
+          hubManagerCountByUser.set(
+            pid,
+            (hubManagerCountByUser.get(pid) ?? 0) + 1
+          );
+        }
+      }
+
+      // 8. Build enriched users via shared normalizers
+      let rawProfileRows: Array<Record<string, unknown>> = [];
+      if (
+        usersRes.status === 'fulfilled' &&
+        !usersRes.value.error &&
+        Array.isArray(usersRes.value.data)
+      ) {
+        rawProfileRows = usersRes.value.data as Array<Record<string, unknown>>;
+      } else {
+        const fallback = await supabase
+          .from('profiles')
+          .select('id, full_name, email, role')
+          .order('created_at', { ascending: false })
+          .limit(200);
+        if (Array.isArray(fallback.data)) {
+          rawProfileRows = fallback.data as Array<Record<string, unknown>>;
+        }
+      }
+
+      const now = new Date();
+      const enriched: EnrichedUserRow[] = rawProfileRows
+        .filter((r) => Boolean(r.id))
+        .map((r) => {
+          const id = String(r.id || '');
+          const role = String(r.role || 'visitor').trim().toLowerCase();
+          const isSuperAdminFlag = Boolean(
+            r.is_super_admin === true || role === 'super_admin'
+          );
+          const approvedTracksSet = approvedTracksByUser.get(id) ?? new Set();
+          const approvedTracks = Array.from(approvedTracksSet);
+          const ownedListingsCount = ownedListingsByUser.get(id) ?? 0;
+          const activeStaffDelegationsCount = staffCountByUser.get(id) ?? 0;
+          const activeHubManagerCount = hubManagerCountByUser.get(id) ?? 0;
+          const hasActiveDriver = verifiedDriverUsers.has(id);
+
+          const subsSummary = summarizeUserSubscriptions(
+            subsByUser.get(id) ?? [],
+            now
+          );
+
+          const hasActiveAdvertiserSub = Boolean(
+            subsSummary.activeBasePlan &&
+              resolvePlanRequiredPartnerHat(subsSummary.activeBasePlan) ===
+                'advertiser'
+          );
+
+          const hatsSummary = deriveUserHats({
+            profileRole: role,
+            isSuperAdminFlag,
+            ownedListingsCount,
+            approvedPartnerTracks: approvedTracks,
+            hasActiveAdvertiserSub,
+            hasVerifiedDriverProfile: hasActiveDriver,
+            activeStaffDelegationsCount,
+            activeHubManagerCount,
+          });
+
+          return {
+            id,
+            full_name: String(r.full_name || r.name || r.email || 'User').trim(),
+            email: String(r.email || '').trim(),
+            role,
+            isSuperAdmin: hatsSummary.hats.includes('super_admin'),
+            hatsSummary,
+            subsSummary,
+            ownedListingsCount,
+            hasApprovedOwnerApp: Boolean(
+              approvedTracksSet.has('business_owner') ||
+                approvedTracksSet.has('owner')
+            ),
+            hasApprovedAdvertiserApp: approvedTracksSet.has('advertiser'),
+            hasActiveDriver,
+            activeHubManager: activeHubManagerCount > 0,
+          };
+        });
+
+      setUsers(enriched);
     } catch {
       // Non-blocking
     } finally {
@@ -183,57 +644,6 @@ export function UsersDriversManagersTab() {
       void loadData();
     });
   }, [loadData]);
-
-  const handleSetRole = async (userRow: UserRoleRow, newRole: string) => {
-    if (
-      userRow.role === 'super_admin' ||
-      newRole === 'super_admin' ||
-      newRole === userRow.role
-    ) {
-      return;
-    }
-
-    const roleRank: Record<string, number> = {
-      visitor: 0,
-      staff: 1,
-      driver: 2,
-      owner: 3,
-      hub_manager: 4,
-      admin: 5,
-    };
-    const isRevoke = (roleRank[newRole] ?? 0) < (roleRank[userRow.role] ?? 0);
-
-    const ok = await confirm({
-      title: isRevoke
-        ? `Revoke / Demote Role for ${userRow.full_name}?`
-        : `Grant "${newRole.replace(/_/g, ' ')}" Role to ${userRow.full_name}?`,
-      description: `Change platform role from "${userRow.role}" to "${newRole}" via superadmin_set_user_role RPC.`,
-      caution: isRevoke
-        ? 'Workspace permissions for the previous role will be revoked immediately.'
-        : 'Account will gain access to the assigned role workspace immediately.',
-      impactSummary: [
-        `Account: ${userRow.full_name} (${userRow.email || userRow.id.slice(0, 8)})`,
-        `Role change: ${userRow.role} → ${newRole}`,
-      ],
-      confirmLabel: isRevoke ? 'Confirm Demotion' : 'Confirm Role Grant',
-      variant: isRevoke ? 'danger' : 'warning',
-    });
-    if (!ok) return;
-
-    setAppStatus('saving', `Updating role to ${newRole}…`);
-    const { error } = await supabase.rpc('superadmin_set_user_role', {
-      p_target_user_id: userRow.id,
-      p_new_role: newRole,
-    });
-    if (error) {
-      setAppStatus('error', error.message);
-      return;
-    }
-    setUsers((prev) =>
-      prev.map((u) => (u.id === userRow.id ? { ...u, role: newRole } : u))
-    );
-    setAppStatus('success', `Role updated to ${newRole}.`);
-  };
 
   const handleToggleDriverKyc = async (driver: DriverKycRow) => {
     const nextVal = !driver.kyc_verified;
@@ -254,11 +664,18 @@ export function UsersDriversManagersTab() {
     });
     if (!ok) return;
 
-    setAppStatus('saving', nextVal ? 'Approving driver KYC…' : 'Suspending driver KYC…');
-    const { error } = await guardWrite(supabase
-      .from('drivers')
-      .update({ kyc_verified: nextVal, kyc_status: nextStatus })
-      .eq('id', driver.id).select(), 'Drivers');
+    setAppStatus(
+      'saving',
+      nextVal ? 'Approving driver KYC…' : 'Suspending driver KYC…'
+    );
+    const { error } = await guardWrite(
+      supabase
+        .from('drivers')
+        .update({ kyc_verified: nextVal, kyc_status: nextStatus })
+        .eq('id', driver.id)
+        .select(),
+      'Drivers'
+    );
     if (error) {
       setAppStatus('error', error.message);
       return;
@@ -270,17 +687,132 @@ export function UsersDriversManagersTab() {
           : d
       )
     );
-    setAppStatus('success', nextVal ? 'Driver KYC approved.' : 'Driver KYC suspended.');
+    setAppStatus(
+      'success',
+      nextVal ? 'Driver KYC approved.' : 'Driver KYC suspended.'
+    );
+    void loadData();
   };
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
-      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+      if (roleFilter === 'visitor') {
+        if (!u.hatsSummary.isVisitorOnly) return false;
+      } else if (roleFilter !== 'all') {
+        if (!u.hatsSummary.hats.includes(roleFilter)) return false;
+      }
       if (!q) return true;
-      return `${u.full_name} ${u.email} ${u.role}`.toLowerCase().includes(q);
+      const hatText = u.hatsSummary.hats
+        .map((h) => formatHatPillLabel(h, u.hatsSummary.staffShopCount))
+        .join(' ');
+      const planText = u.subsSummary.activeBasePlan?.planTitle || '';
+      return `${u.full_name} ${u.email} ${u.role} ${hatText} ${planText}`
+        .toLowerCase()
+        .includes(q);
     });
   }, [users, search, roleFilter]);
+
+  const renderRoleHats = (u: EnrichedUserRow) => {
+    if (u.hatsSummary.isVisitorOnly) {
+      return (
+        <span className="inline-flex items-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+          Visitor
+        </span>
+      );
+    }
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        {u.hatsSummary.hats.map((hat) => (
+          <span
+            key={hat}
+            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${HAT_DISPLAY_META[hat].pillClass}`}
+          >
+            {formatHatPillLabel(hat, u.hatsSummary.staffShopCount)}
+          </span>
+        ))}
+      </div>
+    );
+  };
+
+  const renderSubscriptionCell = (u: EnrichedUserRow) => {
+    const kind = resolveSubscriptionDisplayKind(u);
+
+    if (kind === 'payout_partner') {
+      return (
+        <span className="inline-flex items-center rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
+          Payout Partner
+        </span>
+      );
+    }
+
+    if (kind === 'inherits_owner') {
+      return (
+        <span className="inline-flex items-center rounded-md border border-teal-500/25 bg-teal-500/[0.06] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
+          Inherits Owner Plan
+        </span>
+      );
+    }
+
+    if (kind === 'none') {
+      return (
+        <span className="text-xs font-semibold text-[var(--ps-text-muted)]">
+          —
+        </span>
+      );
+    }
+
+    const activeBase = u.subsSummary.activeBasePlan;
+    const activeAddons = u.subsSummary.activeAddons;
+    const lastExpired = u.subsSummary.lastExpiredPlan;
+
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {activeBase ? (
+          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+            <Crown className="h-3 w-3 shrink-0" />
+            <span>
+              {activeBase.planTitle}
+              {activeBase.effectiveEndsAt
+                ? ` · Exp ${formatShortExpiryDate(activeBase.effectiveEndsAt)}`
+                : ''}
+            </span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--ps-text-muted)] whitespace-nowrap">
+            <Crown className="h-3 w-3 shrink-0 opacity-70" />
+            <span>Free Tier</span>
+          </span>
+        )}
+
+        {!activeBase && lastExpired?.effectiveEndsAt && (
+          <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ps-text-muted)] whitespace-nowrap">
+            Expired {formatShortExpiryDate(lastExpired.effectiveEndsAt)}
+          </span>
+        )}
+
+        {activeAddons.length > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              setInspectAddonsTarget({
+                userName: u.full_name,
+                addons: activeAddons,
+              })
+            }
+            data-testid={`user-addons-badge-${u.id}`}
+            className="inline-flex items-center gap-1 rounded-md border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 cursor-pointer whitespace-nowrap"
+          >
+            <Layers className="h-2.5 w-2.5 shrink-0" />
+            <span>
+              +{activeAddons.length} Add-on
+              {activeAddons.length === 1 ? '' : 's'}
+            </span>
+          </button>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -293,18 +825,20 @@ export function UsersDriversManagersTab() {
           <div>
             <h3 className="text-sm font-bold text-[var(--ps-text)] flex items-center gap-1.5">
               <Users className="w-4 h-4 text-[var(--ps-accent)]" />
-              <span>Users, Civic Admins &amp; Hub Managers</span>
+              <span>Users, Multi-Hat Roles &amp; Subscriptions</span>
             </h3>
             <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Promote or revoke platform roles (`hub_manager`, `admin`, `driver`, `owner`) via audited RPC.
+              Stack partner hats (Owner, Advertiser, PnD Driver) independently of internal roles while keeping Base Plans and Add-Ons cleanly separated.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void loadData()}
-            className="h-8 sm:h-9 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-9 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`}
+            />
             <span>Refresh</span>
           </button>
         </div>
@@ -312,7 +846,7 @@ export function UsersDriversManagersTab() {
         <WorkspaceTableToolbar
           searchQuery={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search user name, email, or role…"
+          searchPlaceholder="Search name, email, hat, or active plan…"
           hasActiveFilters={Boolean(search || roleFilter !== 'all')}
           onResetFilters={() => {
             setSearch('');
@@ -320,18 +854,18 @@ export function UsersDriversManagersTab() {
           }}
         >
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            {['all', 'hub_manager', 'mediator', 'admin', 'driver', 'owner'].map((r) => (
+            {ROLE_FILTER_CHIPS.map((chip) => (
               <button
-                key={r}
+                key={chip.id}
                 type="button"
-                onClick={() => setRoleFilter(r)}
-                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold capitalize whitespace-nowrap cursor-pointer ${
-                  roleFilter === r
+                onClick={() => setRoleFilter(chip.id)}
+                className={`h-8 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                  roleFilter === chip.id
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]'
                 }`}
               >
-                {r.replace(/_/g, ' ')}
+                {chip.label}
               </button>
             ))}
           </div>
@@ -357,7 +891,8 @@ export function UsersDriversManagersTab() {
             {/* Mobile stacked cards */}
             <div className="space-y-2.5 md:hidden">
               {filteredUsers.map((u) => {
-                const activePlan = userPlanMap[u.id];
+                const subKind = resolveSubscriptionDisplayKind(u);
+                const showAssignPlan = subKind === 'subscribable';
                 return (
                   <div
                     key={u.id}
@@ -372,54 +907,51 @@ export function UsersDriversManagersTab() {
                           {u.email || 'No email'}
                         </p>
                       </div>
-                      <span
-                        className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
-                          activePlan
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                        }`}
-                      >
-                        <Crown className="h-3 w-3 shrink-0" />
-                        <span>{activePlan ? activePlan.planTitle : 'Free Tier'}</span>
-                      </span>
                     </div>
 
-                    <div className="flex flex-col gap-2">
-                      {u.role === 'super_admin' ? (
+                    {/* Active Hats */}
+                    <div>{renderRoleHats(u)}</div>
+
+                    {/* Subscription Status */}
+                    <div>{renderSubscriptionCell(u)}</div>
+
+                    {/* Actions */}
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {u.isSuperAdmin ? (
                         <span
                           title="Managed via SQL migration only"
-                          className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
                         >
                           <Lock className="h-3.5 w-3.5 shrink-0" />
                           <span>Super Admin · Locked</span>
                         </span>
                       ) : (
-                        <CustomSelectModal
-                          options={ROLE_OPTIONS}
-                          value={u.role}
-                          onChange={(val) => void handleSetRole(u, val)}
-                          className="[&>button]:min-h-[36px] [&>button]:h-9 [&>button]:rounded-lg [&>button]:text-xs"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setManageRolesTarget(toManageRolesTarget(u))
+                          }
+                          data-testid={`manage-roles-mobile-${u.id}`}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <UserCog className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                          <span>Manage Roles</span>
+                        </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAssignTargetUser({
-                            id: u.id,
-                            name: u.full_name,
-                            email: u.email,
-                            role: u.role,
-                            currentPlanTitle: activePlan?.planTitle ?? null,
-                            currentPlanEndsAt: activePlan?.endsAt ?? null,
-                            currentStatus: activePlan?.status ?? null,
-                          })
-                        }
-                        data-testid={`assign-plan-user-mobile-${u.id}`}
-                        className="inline-flex h-8 sm:h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
-                      >
-                        <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                        <span>Assign Plan</span>
-                      </button>
+
+                      {showAssignPlan && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignTargetUser(toManualSubTarget(u))
+                          }
+                          data-testid={`assign-plan-user-mobile-${u.id}`}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                          <span>Assign Plan</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -429,75 +961,52 @@ export function UsersDriversManagersTab() {
             {/* Desktop table */}
             <div className="hidden md:block">
               <ResponsiveTableScroll>
-                <table className="w-full text-left border-collapse min-w-[700px]">
+                <table className="w-full text-left border-collapse min-w-[780px]">
                   <thead>
                     <tr className="border-b border-[var(--ps-border)] text-[10px] uppercase tracking-wider text-[var(--ps-text-muted)]">
                       <th className="py-2 px-3">User</th>
-                      <th className="py-2 px-3">Email</th>
-                      <th className="py-2 px-3">Active Plan</th>
-                      <th className="py-2 px-3 text-right">Role &amp; Subscription</th>
+                      <th className="py-2 px-3">Roles &amp; Hats</th>
+                      <th className="py-2 px-3">Subscription</th>
+                      <th className="py-2 px-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--ps-border)]/60">
                     {filteredUsers.map((u) => {
-                      const activePlan = userPlanMap[u.id];
+                      const subKind = resolveSubscriptionDisplayKind(u);
+                      const showAssignPlan = subKind === 'subscribable';
                       return (
-                        <tr key={u.id} className="text-xs">
-                          <td className="py-2 px-3 font-semibold text-[var(--ps-text)]">
-                            {u.full_name}
+                        <tr key={u.id} className="text-xs align-middle">
+                          <td className="py-2.5 px-3 max-w-[210px]">
+                            <p className="font-semibold text-[var(--ps-text)] truncate">
+                              {u.full_name}
+                            </p>
+                            <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                              {u.email || 'No email'}
+                            </p>
                           </td>
-                          <td className="py-2 px-3 text-[var(--ps-text-muted)]">
-                            {u.email}
+                          <td className="py-2.5 px-3 max-w-[250px]">
+                            {renderRoleHats(u)}
                           </td>
-                          <td className="py-2 px-3 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
-                                activePlan
-                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                              }`}
-                            >
-                              <Crown className="h-3 w-3 shrink-0" />
-                              <span>
-                                {activePlan
-                                  ? `${activePlan.planTitle}${
-                                      activePlan.endsAt
-                                        ? ` · Exp ${new Date(
-                                            activePlan.endsAt
-                                          ).toLocaleDateString('en-IN', {
-                                            day: '2-digit',
-                                            month: 'short',
-                                          })}`
-                                        : ''
-                                    }`
-                                  : 'Free Tier'}
-                              </span>
-                            </span>
+                          <td className="py-2.5 px-3">
+                            {renderSubscriptionCell(u)}
                           </td>
-                          <td className="py-2 px-3 text-right">
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setAssignTargetUser({
-                                    id: u.id,
-                                    name: u.full_name,
-                                    email: u.email,
-                                    role: u.role,
-                                    currentPlanTitle:
-                                      activePlan?.planTitle ?? null,
-                                    currentPlanEndsAt:
-                                      activePlan?.endsAt ?? null,
-                                    currentStatus: activePlan?.status ?? null,
-                                  })
-                                }
-                                data-testid={`assign-plan-user-${u.id}`}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
-                              >
-                                <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                                <span>Assign Plan</span>
-                              </button>
-                              {u.role === 'super_admin' ? (
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {showAssignPlan && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAssignTargetUser(toManualSubTarget(u))
+                                  }
+                                  data-testid={`assign-plan-user-${u.id}`}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
+                                >
+                                  <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                                  <span>Assign Plan</span>
+                                </button>
+                              )}
+
+                              {u.isSuperAdmin ? (
                                 <span
                                   data-testid={`locked-superadmin-badge-${u.id}`}
                                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 select-none"
@@ -507,14 +1016,17 @@ export function UsersDriversManagersTab() {
                                   <span>Super Admin · Locked</span>
                                 </span>
                               ) : (
-                                <div className="inline-block w-44 text-left">
-                                  <CustomSelectModal
-                                    options={ROLE_OPTIONS}
-                                    value={u.role}
-                                    onChange={(val) => void handleSetRole(u, val)}
-                                    className="[&>button]:min-h-[32px] [&>button]:h-8 [&>button]:rounded-lg [&>button]:text-xs"
-                                  />
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setManageRolesTarget(toManageRolesTarget(u))
+                                  }
+                                  data-testid={`manage-roles-btn-${u.id}`}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
+                                >
+                                  <UserCog className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                                  <span>Manage Roles</span>
+                                </button>
                               )}
                             </div>
                           </td>
@@ -621,22 +1133,41 @@ export function UsersDriversManagersTab() {
           </ResponsiveTableScroll>
         )}
       </section>
+
       {confirmDialog}
+
+      <ManageUserRolesModal
+        isOpen={Boolean(manageRolesTarget)}
+        user={manageRolesTarget}
+        onClose={() => setManageRolesTarget(null)}
+        onSaved={() => void loadData()}
+        onUnlockAndAssignPlan={(target, track) => {
+          const matchedUser = users.find((u) => u.id === target.id);
+          if (matchedUser) {
+            setAssignTargetUser(toManualSubTarget(matchedUser, track));
+          } else {
+            setAssignTargetUser({
+              id: target.id,
+              name: target.fullName,
+              email: target.email,
+              role: track,
+              activePartnerTrack: track,
+            });
+          }
+        }}
+      />
+
+      <ActiveAddonsInspectorModal
+        userName={inspectAddonsTarget?.userName ?? ''}
+        addons={inspectAddonsTarget?.addons ?? []}
+        onClose={() => setInspectAddonsTarget(null)}
+      />
+
       <ManualSubscriptionModal
         isOpen={Boolean(assignTargetUser)}
         targetUser={assignTargetUser}
         onClose={() => setAssignTargetUser(null)}
-        onAssigned={(res) => {
-          setUserPlanMap((prev) => ({
-            ...prev,
-            [res.userId]: {
-              planTitle: res.planTitle,
-              endsAt: res.endsAt,
-              status: 'active',
-            },
-          }));
-          void loadData();
-        }}
+        onAssigned={() => void loadData()}
       />
     </div>
   );

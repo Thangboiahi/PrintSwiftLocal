@@ -6,6 +6,11 @@ import {
   createServerSupabaseAdminClient,
   extractSupabaseAccessToken,
 } from '@/lib/pick-n-drop/fare';
+import {
+  isAddonPlanMeta,
+  resolvePlanRequiredPartnerHat,
+} from '@/lib/admin/user-roles-and-subs';
+import { resolveServiceHubByIdOrDefault } from '@/lib/config/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +40,8 @@ interface AssignSubscriptionBody {
   coTermWithBase?: unknown;
   parentSubscriptionId?: unknown;
   listingId?: unknown;
+  /** Default true for Base Plans: ensure matching Listing Owner / Advertiser partner role is active */
+  ensureMatchingRole?: unknown;
 }
 
 interface CallerContext {
@@ -258,6 +265,7 @@ export async function POST(req: NextRequest) {
     const requestedCoTerm = body.coTermWithBase === true;
     const requestedParentSubId = String(body.parentSubscriptionId || '').trim();
     const requestedListingId = String(body.listingId || '').trim();
+    const ensureMatchingRole = body.ensureMatchingRole !== false;
 
     if (!isUuid(targetUserId)) {
       return NextResponse.json(
@@ -295,7 +303,9 @@ export async function POST(req: NextRequest) {
     // 1. Verify target user exists
     const { data: targetProfile, error: targetErr } = await supabaseAdmin
       .from('profiles')
-      .select('id, full_name, username, email, role')
+      .select(
+        'id, full_name, username, email, phone, role, default_hub_id, preferred_locality'
+      )
       .eq('id', targetUserId)
       .maybeSingle();
 
@@ -306,11 +316,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Verify plan exists in live subscription_plans (including v40c add-on fields)
+    // 2. Verify plan exists in live subscription_plans (including v40c add-on & scope fields)
     const { data: plan, error: planErr } = await supabaseAdmin
       .from('subscription_plans')
       .select(
-        'id, slug, title, name, duration_days, price_inr, entitlements, is_active, is_addon, max_stack_qty, addon_duration_mode, addon_applies_to'
+        'id, slug, title, name, duration_days, price_inr, entitlements, is_active, is_addon, is_default_free, plan_scope, applicable_roles, max_stack_qty, addon_duration_mode, addon_applies_to'
       )
       .eq('id', planId)
       .maybeSingle();
@@ -327,7 +337,10 @@ export async function POST(req: NextRequest) {
     ).trim();
     const planSlug = String(plan.slug || '').trim() || null;
     const planDefaultDays = Number(plan.duration_days ?? 30);
-    const isAddon = plan.is_addon === true;
+    const isAddon = isAddonPlanMeta({
+      is_addon: plan.is_addon === true,
+      plan_scope: typeof plan.plan_scope === 'string' ? plan.plan_scope : null,
+    });
     const planKind: 'addon' | 'base_plan' = isAddon ? 'addon' : 'base_plan';
     const maxStackQty = Math.max(1, Math.floor(Number(plan.max_stack_qty ?? 1)));
     const addonAppliesTo =
@@ -414,13 +427,17 @@ export async function POST(req: NextRequest) {
     if (priorPlanIds.length > 0) {
       const { data: priorPlanRows } = await supabaseAdmin
         .from('subscription_plans')
-        .select('id, title, name, is_addon')
+        .select('id, title, name, is_addon, plan_scope')
         .in('id', priorPlanIds);
 
       for (const row of priorPlanRows ?? []) {
         priorPlanMeta.set(String(row.id), {
           title: String(row.title || row.name || '').trim() || null,
-          is_addon: row.is_addon === true,
+          is_addon: isAddonPlanMeta({
+            is_addon: row.is_addon === true,
+            plan_scope:
+              typeof row.plan_scope === 'string' ? row.plan_scope : null,
+          }),
         });
       }
     }
@@ -647,6 +664,106 @@ export async function POST(req: NextRequest) {
       // Non-blocking if helper RPC is unavailable
     }
 
+    // 6b. Optionally ensure matching partner role (Listing Owner / Advertiser) is active
+    //     Non-destructive: preserves drivers, admin, super_admin, hub_manager, mediator.
+    let ensuredPartnerHat: 'owner' | 'advertiser' | null = null;
+    if (!isAddon && ensureMatchingRole) {
+      const requiredHat = resolvePlanRequiredPartnerHat({
+        id: String(plan.id),
+        title: planTitle,
+        slug: planSlug,
+        is_addon: false,
+        plan_scope: typeof plan.plan_scope === 'string' ? plan.plan_scope : null,
+        applicable_roles: Array.isArray(plan.applicable_roles)
+          ? (plan.applicable_roles as string[])
+          : null,
+      });
+
+      if (requiredHat === 'owner' || requiredHat === 'advertiser') {
+        const appType =
+          requiredHat === 'advertiser' ? 'advertiser' : 'business_owner';
+        try {
+          const { data: existingApproved } = await supabaseAdmin
+            .from('partner_applications')
+            .select('id')
+            .eq('applicant_id', targetUserId)
+            .eq('application_type', appType)
+            .eq('status', 'approved')
+            .limit(1);
+
+          if (!Array.isArray(existingApproved) || existingApproved.length === 0) {
+            const candidateHubId =
+              targetProfile.default_hub_id &&
+              isUuid(String(targetProfile.default_hub_id))
+                ? String(targetProfile.default_hub_id)
+                : null;
+            const resolvedHub = await resolveServiceHubByIdOrDefault(
+              supabaseAdmin,
+              candidateHubId
+            );
+            const targetNameForApp =
+              String(
+                targetProfile.full_name ||
+                  targetProfile.username ||
+                  targetProfile.email ||
+                  'Partner'
+              ).trim() || 'Partner';
+            const targetPhoneForApp =
+              String(targetProfile.phone || '+910000000000').trim() ||
+              '+910000000000';
+
+            await supabaseAdmin.from('partner_applications').insert({
+              applicant_id: targetUserId,
+              hub_id: isUuid(resolvedHub.id) ? resolvedHub.id : null,
+              application_type: appType,
+              status: 'approved',
+              full_name: targetNameForApp,
+              phone: targetPhoneForApp,
+              whatsapp_number: targetPhoneForApp,
+              preferred_contact: 'whatsapp',
+              locality: targetProfile.preferred_locality
+                ? String(targetProfile.preferred_locality)
+                : null,
+              business_name:
+                appType === 'business_owner'
+                  ? `${targetNameForApp}'s Business`
+                  : null,
+              business_vertical: appType === 'business_owner' ? 'general' : null,
+              organization_name:
+                appType === 'advertiser' ? targetNameForApp : null,
+              registration_fee_inr: 0,
+              fee_acknowledged: true,
+              kyc_documents: [],
+              reviewer_notes: `Auto-activated on Base Plan assignment (${planTitle}) by ${caller.displayName}`,
+              reviewed_at: nowIso,
+            });
+          }
+
+          const currentProfileRole = String(targetProfile.role || '')
+            .trim()
+            .toLowerCase();
+          if (
+            currentProfileRole === '' ||
+            currentProfileRole === 'visitor' ||
+            currentProfileRole === 'customer' ||
+            currentProfileRole === 'user'
+          ) {
+            await supabaseAdmin
+              .from('profiles')
+              .update({
+                role: requiredHat,
+                updated_at: nowIso,
+              })
+              .eq('id', targetUserId);
+          }
+
+          ensuredPartnerHat = requiredHat;
+        } catch {
+          // Non-blocking if partner_applications insert encounters a schema difference
+        }
+      }
+    }
+
     // 7. Write immutable audit entry to public.audit_logs (13-column live contract)
     const targetDisplayName =
       String(targetProfile.full_name || '').trim() ||
@@ -697,6 +814,7 @@ export async function POST(req: NextRequest) {
       payment_reference: paymentReference || null,
       reason,
       restored_assets: restoredAssets,
+      ensured_partner_hat: ensuredPartnerHat,
       workspace: 'super_admin',
       target_name: targetDisplayName,
       details: detailsText,
@@ -812,6 +930,7 @@ export async function POST(req: NextRequest) {
         isAddon,
         stackAction,
         restoredAssets,
+        ensuredPartnerHat,
         endsAt: activeSub.ends_at,
       },
       {
