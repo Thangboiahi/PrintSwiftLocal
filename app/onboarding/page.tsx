@@ -105,19 +105,20 @@ function GuidedOnboardingInner() {
       : rawTrack === 'business' || rawTrack === 'driver' || rawTrack === 'advertiser'
         ? rawTrack
         : '';
+  const planParam = (searchParams.get('plan') || '').trim();
   const oauthParam = (searchParams.get('oauth') || '').trim().toLowerCase();
   const safeNext = sanitizeRelativeNextPath(searchParams.get('next'), '/explore');
 
-  // Preserve Partner KYC deep-links (?track=business|driver|advertiser or ?role=owner|driver|advertiser)
+  // Preserve Partner KYC deep-links (?track=business|driver|advertiser or ?role=owner|driver|advertiser or ?plan=...)
   const [showPartnerKyc, setShowPartnerKyc] = useState<boolean>(
-    Boolean(trackParam)
+    Boolean(trackParam || planParam)
   );
 
   useEffect(() => {
-    if (trackParam) {
+    if (trackParam || planParam) {
       setShowPartnerKyc(true);
     }
-  }, [trackParam]);
+  }, [trackParam, planParam]);
 
   // 2-Step Guided Onboarding state
   const [step, setStep] = useState<1 | 2>(1);

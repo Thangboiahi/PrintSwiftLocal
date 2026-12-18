@@ -29,6 +29,7 @@ import {
   Settings,
   Shield,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Ticket,
   Truck,
@@ -343,7 +344,28 @@ function ProfileContent() {
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [offlineOtpsCache, setOfflineOtpsCache] =
     useState<CachedCustomerOtpsRecord | null>(null);
+  const [activeDevicesCount, setActiveDevicesCount] = useState<number>(0);
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
+
+  useEffect(() => {
+    const uid = authUser?.id;
+    if (!uid || !isSupabaseConfigured()) {
+      setActiveDevicesCount(0);
+      return;
+    }
+    let active = true;
+    void Promise.resolve(supabase.rpc('get_my_active_sessions'))
+      .then(({ data, error }) => {
+        if (!active || error || !Array.isArray(data)) return;
+        setActiveDevicesCount(data.length);
+      })
+      .catch(() => {
+        // Non-fatal if session RPC is not yet migrated
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser?.id]);
 
   const [profileState, setProfileState] = useState<{
     fullName: string;
@@ -2508,6 +2530,38 @@ function ProfileContent() {
                   </p>
                   <p className="text-xs text-[var(--ps-text-muted)] truncate">
                     Theme, scale, language, locality &amp; notification alert toggles
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 text-[var(--ps-text-muted)] shrink-0" />
+            </Link>
+
+            {/* Connected Devices & Security */}
+            <Link
+              href="/settings#connected-devices"
+              data-testid="profile-connected-devices-link"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 hover:border-[var(--ps-accent)]/60 transition-colors"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-bold text-[var(--ps-text)]">
+                      Connected Devices &amp; Security
+                    </p>
+                    {activeDevicesCount > 1 && (
+                      <span
+                        data-testid="profile-connected-devices-count"
+                        className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-[var(--ps-accent)]"
+                      >
+                        {activeDevicesCount} devices
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--ps-text-muted)] truncate">
+                    Manage active logins &amp; sign out other devices
                   </p>
                 </div>
               </div>

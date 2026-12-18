@@ -37,6 +37,7 @@ import {
 import { LocationPickerModal } from '@/components/map/LocationPickerModal';
 import { UnifiedHubModal } from '@/components/hub/UnifiedHubModal';
 import { AccountDeactivationCard } from '@/components/settings/AccountDeactivationCard';
+import { ConnectedDevicesSection } from '@/components/settings/ConnectedDevicesSection';
 import {
   useAppConfig,
   useHub,
@@ -1889,6 +1890,8 @@ function SettingsContent() {
                   <span>Connected Accounts</span>
                 </Link>
               </div>
+
+              <ConnectedDevicesSection />
 
               <AccountDeactivationCard />
 

@@ -6,6 +6,7 @@ import {
   isEmbeddedHttpsRequest,
   sanitizeRelativeNextPath,
 } from '@/lib/env';
+import { syncEnvSuperAdminRole } from '@/lib/auth/super-admin-env';
 
 /**
  * Server-Side OAuth PKCE Callback (`GET /auth/callback`)
@@ -182,6 +183,17 @@ export async function GET(request: NextRequest) {
           patch.updated_at = new Date().toISOString();
           await supabase.from('profiles').update(patch).eq('id', authedUser.id);
         }
+      }
+
+      // Server-only email allowlist bootstrap (confirmed emails in SUPER_ADMIN_EMAILS only)
+      try {
+        await syncEnvSuperAdminRole({
+          id: authedUser.id,
+          email: authedUser.email,
+          email_confirmed_at: authedUser.email_confirmed_at,
+        });
+      } catch {
+        // Non-fatal: keep OAuth redirect flow intact
       }
 
       const completedAt =

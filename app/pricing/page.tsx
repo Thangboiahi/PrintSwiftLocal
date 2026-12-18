@@ -84,6 +84,9 @@ export default async function PricingPage({
   const initialFocusAddons =
     typeof params?.focus === 'string' &&
     params.focus.trim().toLowerCase() === 'addons';
+  const initialAutoCheckout =
+    typeof params?.checkout === 'string' &&
+    ['1', 'true', 'yes'].includes(params.checkout.trim().toLowerCase());
 
   const initialPlans = await fetchInitialPublicPlans();
   const rawPromo = typeof params?.promo === 'string' ? params.promo.trim().toUpperCase() : '';
@@ -96,6 +99,7 @@ export default async function PricingPage({
       initialPlanSlug={initialPlanSlug}
       initialBillingCycle={initialBillingCycle}
       initialFocusAddons={initialFocusAddons}
+      initialAutoCheckout={initialAutoCheckout}
     />
     </>
   );

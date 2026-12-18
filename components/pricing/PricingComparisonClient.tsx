@@ -1,7 +1,7 @@
 'use client';
 
 import FoundingPartnerPricingBanner from '@/components/pricing/FoundingPartnerPricingBanner';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -73,6 +73,13 @@ import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { isUuid, type PaymentIntentRecord } from '@/lib/payments/types';
+import {
+  ensureFastTrackPartnerWorkspace,
+  fetchPartnerKycEligibility,
+  resolvePlanFastTrackTarget,
+  resolvePlanOnboardingTrack,
+  type PartnerEligibilityState,
+} from '@/lib/subscriptions/partner-checkout-helpers';
 
 const UniversalPaymentModal = dynamic(
   () =>
@@ -146,6 +153,7 @@ export interface PricingComparisonClientProps {
   initialPlanSlug?: string | null;
   initialBillingCycle?: PricingBillingCycle;
   initialFocusAddons?: boolean;
+  initialAutoCheckout?: boolean;
 }
 
 function isRetiredStandaloneBulletinPlan(slug: string, name: string): boolean {
@@ -567,6 +575,7 @@ export function PricingComparisonClient({
   initialPlanSlug = null,
   initialBillingCycle,
   initialFocusAddons = false,
+  initialAutoCheckout = false,
 }: PricingComparisonClientProps) {
   const { user, role } = useAuth();
   const router = useRouter();
@@ -586,6 +595,16 @@ export function PricingComparisonClient({
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
   const [isTrialEligible, setIsTrialEligible] = useState<boolean>(false);
   const [foundingOptIn, setFoundingOptIn] = useState<boolean>(false);
+  const [partnerEligibility, setPartnerEligibility] =
+    useState<PartnerEligibilityState>({
+      isKycVerified: false,
+      hasOwnerHat: false,
+      hasDriverHat: false,
+      hasAdvertiserHat: false,
+    });
+  const [isEligibilityLoaded, setIsEligibilityLoaded] =
+    useState<boolean>(false);
+  const autoCheckoutTriggeredRef = useRef<boolean>(false);
   const [activeBasePlanMeta, setActiveBasePlanMeta] = useState<{
     planId: string;
     planSlug: string;
@@ -611,6 +630,7 @@ export function PricingComparisonClient({
     subtitle: string;
     upiId?: string;
     upiPayeeName?: string;
+    fastTrackTarget?: 'owner' | 'advertiser';
   } | null>(null);
   const [payPerConfigs, setPayPerConfigs] = useState<
     Record<PayPerModuleKey, PayPerPricingConfig>
@@ -651,10 +671,17 @@ export function PricingComparisonClient({
       setIsTrialEligible(false);
       setActiveBasePlanMeta(null);
       setOwnedAddonsMap(new Map());
+      setPartnerEligibility({
+        isKycVerified: false,
+        hasOwnerHat: false,
+        hasDriverHat: false,
+        hasAdvertiserHat: false,
+      });
+      setIsEligibilityLoaded(true);
       return;
     }
 
-    const [profileRes, subsRes] = await Promise.allSettled([
+    const [profileRes, subsRes, eligRes] = await Promise.allSettled([
       supabase
         .from('profiles')
         .select('trial_used_at')
@@ -668,7 +695,13 @@ export function PricingComparisonClient({
         .eq('user_id', userId)
         .in('status', ['active', 'trialing'])
         .limit(25),
+      fetchPartnerKycEligibility(userId, role),
     ]);
+
+    if (eligRes.status === 'fulfilled') {
+      setPartnerEligibility(eligRes.value);
+    }
+    setIsEligibilityLoaded(true);
 
     const trialUsed =
       profileRes.status === 'fulfilled'
@@ -784,7 +817,7 @@ export function PricingComparisonClient({
     );
     setOwnedAddonsMap(nextAddons);
     setIsTrialEligible(!trialUsed && !bestBase);
-  }, [userId]);
+  }, [userId, role]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -848,9 +881,27 @@ export function PricingComparisonClient({
 
   const handleStartFreeTrial = async (plan: PublicComparisonPlan) => {
     if (!user) {
-      router.push(`/login?next=${encodeURIComponent(`/pricing?plan=${plan.slug}`)}`);
+      router.push(
+        `/login?next=${encodeURIComponent(
+          `/pricing?plan=${plan.slug}&cycle=${billingCycle}&checkout=1`
+        )}`
+      );
       return;
     }
+
+    // Option A: Route signed-in unverified Visitors to /onboarding before starting a partner trial
+    if (isEligibilityLoaded && !partnerEligibility.isKycVerified) {
+      const track = resolvePlanOnboardingTrack(
+        plan.applicable_roles,
+        plan.roleVerticalBadge,
+        plan.slug
+      );
+      router.push(
+        `/onboarding?track=${track}&plan=${encodeURIComponent(plan.slug)}&cycle=${encodeURIComponent(billingCycle)}`
+      );
+      return;
+    }
+
     const accepted = await confirm({
       title: `Start ${plan.trial_days}-Day Free Trial on "${plan.title}"?`,
       description: `Unlock all "${plan.title}" quotas immediately for ${plan.trial_days} days at ₹0. Each account gets one free trial.`,
@@ -870,11 +921,29 @@ export function PricingComparisonClient({
       if (error) {
         throw new Error(error.message);
       }
+
+      // Option A: If verified partner (e.g. driver) lacks the plan's target hat, auto-unlock it immediately
+      const fastTrackTarget = resolvePlanFastTrackTarget(
+        plan.applicable_roles,
+        plan.roleVerticalBadge,
+        plan.slug
+      );
+      const needsFastTrack =
+        partnerEligibility.isKycVerified &&
+        ((fastTrackTarget === 'owner' && !partnerEligibility.hasOwnerHat) ||
+          (fastTrackTarget === 'advertiser' &&
+            !partnerEligibility.hasAdvertiserHat));
+      if (needsFastTrack) {
+        await ensureFastTrackPartnerWorkspace(fastTrackTarget);
+      }
+
       setIsTrialEligible(false);
       void loadUserSubscriptionState();
       setNotice({
         type: 'success',
-        text: `Activated ${plan.trial_days}-day free trial for "${plan.title}"!`,
+        text: needsFastTrack
+          ? `Activated ${plan.trial_days}-day free trial for "${plan.title}" & unlocked your ${fastTrackTarget === 'advertiser' ? 'Advertiser Desk' : 'Owner Workspace'}!`
+          : `Activated ${plan.trial_days}-day free trial for "${plan.title}"!`,
       });
     } catch (err) {
       setNotice({
@@ -889,111 +958,205 @@ export function PricingComparisonClient({
     }
   };
 
-  const handleSubscribeCheckout = async (
-    plan: PublicComparisonPlan,
-    overrideSlabId?: string | null
-  ) => {
-    const cycleMeta = resolvePriceForCycle(plan, billingCycle, overrideSlabId);
-    const checkoutCycle = cycleMeta.effectiveCycle;
+  const handleSubscribeCheckout = useCallback(
+    async (plan: PublicComparisonPlan, overrideSlabId?: string | null) => {
+      const cycleMeta = resolvePriceForCycle(plan, billingCycle, overrideSlabId);
+      const checkoutCycle = cycleMeta.effectiveCycle;
 
-    if (!user) {
-      router.push(
-        `/login?next=${encodeURIComponent(`/pricing?plan=${plan.slug}&cycle=${checkoutCycle}`)}`
-      );
-      return;
-    }
-    if (plan.is_default_free) {
-      router.push(
-        canOpenOwnerPlansDesk
-          ? '/workspace/owner?tab=plans_trials'
-          : '/onboarding?track=business'
-      );
-      return;
-    }
-
-    setCheckingOutPlanId(plan.id);
-    try {
-      let {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (
-        !session?.access_token ||
-        (typeof session.expires_at === 'number' && session.expires_at * 1000 < Date.now() + 30_000)
-      ) {
-        const refreshed = await supabase.auth.refreshSession().catch(() => null);
-        if (refreshed?.data?.session?.access_token) {
-          session = refreshed.data.session;
-        }
-      }
-      if (!session?.access_token) {
-        router.push(`/login?next=${encodeURIComponent('/pricing')}`);
+      if (!user) {
+        router.push(
+          `/login?next=${encodeURIComponent(
+            `/pricing?plan=${plan.slug}&cycle=${checkoutCycle}&checkout=1`
+          )}`
+        );
         return;
       }
 
-      const payloadBody = JSON.stringify({
-        purpose: 'bulletin_subscription',
-        planId: plan.id,
-        billingCycle: checkoutCycle,
-        founding_enrollment_requested:
-          foundingOptIn && (checkoutCycle === 'quarterly' || checkoutCycle === 'yearly'),
-      });
+      const onboardingTrack = resolvePlanOnboardingTrack(
+        plan.applicable_roles,
+        plan.roleVerticalBadge,
+        plan.slug
+      );
+      const fastTrackTarget = resolvePlanFastTrackTarget(
+        plan.applicable_roles,
+        plan.roleVerticalBadge,
+        plan.slug
+      );
 
-      let res = await fetch('/api/payments/create-intent', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: payloadBody,
-      });
-
-      if (res.status === 401) {
-        const refreshed = await supabase.auth.refreshSession().catch(() => null);
-        const freshToken = refreshed?.data?.session?.access_token;
-        if (freshToken) {
-          res = await fetch('/api/payments/create-intent', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${freshToken}`,
-            },
-            body: payloadBody,
-          });
-        }
-      }
-
-      const json = (await res.json().catch(() => ({}))) as {
-        intent?: PaymentIntentRecord;
-        upi_id?: string;
-        upi_payee_name?: string;
-        error?: string;
-      };
-
-      if (!res.ok || !json.intent) {
-        throw new Error(
-          json.error || 'Unable to start subscription checkout right now.'
+      if (plan.is_default_free) {
+        router.push(
+          canOpenOwnerPlansDesk
+            ? '/workspace/owner?tab=plans_trials'
+            : `/onboarding?track=${onboardingTrack}`
         );
+        return;
       }
 
-      setPaymentModalMeta({
-        title: `${plan.title} (${cycleMeta.shortPeriodTag})`,
-        subtitle: `₹${cycleMeta.priceInr.toLocaleString('en-IN')} · ${cycleMeta.durationDays} days`,
-        upiId: json.upi_id,
-        upiPayeeName: json.upi_payee_name,
-      });
-      setPaymentIntent(json.intent);
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Unable to start subscription checkout right now.',
-      });
-    } finally {
-      setCheckingOutPlanId(null);
+      // Option A: Unverified signed-in Visitors must complete 1-time KYC before partner checkout
+      if (isEligibilityLoaded && !partnerEligibility.isKycVerified) {
+        router.push(
+          `/onboarding?track=${onboardingTrack}&plan=${encodeURIComponent(plan.slug)}&cycle=${encodeURIComponent(checkoutCycle)}`
+        );
+        return;
+      }
+
+      setCheckingOutPlanId(plan.id);
+      try {
+        let {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (
+          !session?.access_token ||
+          (typeof session.expires_at === 'number' &&
+            session.expires_at * 1000 < Date.now() + 30_000)
+        ) {
+          const refreshed = await supabase.auth.refreshSession().catch(() => null);
+          if (refreshed?.data?.session?.access_token) {
+            session = refreshed.data.session;
+          }
+        }
+        if (!session?.access_token) {
+          router.push(`/login?next=${encodeURIComponent('/pricing')}`);
+          return;
+        }
+
+        const payloadBody = JSON.stringify({
+          purpose: 'bulletin_subscription',
+          planId: plan.id,
+          billingCycle: checkoutCycle,
+          founding_enrollment_requested:
+            foundingOptIn &&
+            (checkoutCycle === 'quarterly' || checkoutCycle === 'yearly'),
+        });
+
+        let res = await fetch('/api/payments/create-intent', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: payloadBody,
+        });
+
+        if (res.status === 401) {
+          const refreshed = await supabase.auth.refreshSession().catch(() => null);
+          const freshToken = refreshed?.data?.session?.access_token;
+          if (freshToken) {
+            res = await fetch('/api/payments/create-intent', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${freshToken}`,
+              },
+              body: payloadBody,
+            });
+          }
+        }
+
+        const json = (await res.json().catch(() => ({}))) as {
+          intent?: PaymentIntentRecord;
+          upi_id?: string;
+          upi_payee_name?: string;
+          error?: string;
+        };
+
+        if (!res.ok || !json.intent) {
+          throw new Error(
+            json.error || 'Unable to start subscription checkout right now.'
+          );
+        }
+
+        setPaymentModalMeta({
+          title: `${plan.title} (${cycleMeta.shortPeriodTag})`,
+          subtitle: `₹${cycleMeta.priceInr.toLocaleString('en-IN')} · ${cycleMeta.durationDays} days`,
+          upiId: json.upi_id,
+          upiPayeeName: json.upi_payee_name,
+          fastTrackTarget,
+        });
+        setPaymentIntent(json.intent);
+      } catch (err) {
+        setNotice({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Unable to start subscription checkout right now.',
+        });
+      } finally {
+        setCheckingOutPlanId(null);
+      }
+    },
+    [
+      billingCycle,
+      user,
+      router,
+      canOpenOwnerPlansDesk,
+      isEligibilityLoaded,
+      partnerEligibility.isKycVerified,
+      foundingOptIn,
+      setNotice,
+    ]
+  );
+
+  // Honor ?plan=<slug>&cycle=<cycle>&checkout=1 once on mount for verified signed-in users
+  useEffect(() => {
+    if (
+      autoCheckoutTriggeredRef.current ||
+      !initialAutoCheckout ||
+      !initialPlanSlug ||
+      !userId ||
+      !isEligibilityLoaded ||
+      isLoading ||
+      plans.length === 0
+    ) {
+      return;
     }
-  };
+
+    const matchedPlan = plans.find(
+      (p) =>
+        !p.is_default_free &&
+        !p.is_addon &&
+        p.slug.toLowerCase() === initialPlanSlug.toLowerCase()
+    );
+    if (!matchedPlan) return;
+
+    autoCheckoutTriggeredRef.current = true;
+
+    if (!partnerEligibility.isKycVerified) {
+      const track = resolvePlanOnboardingTrack(
+        matchedPlan.applicable_roles,
+        matchedPlan.roleVerticalBadge,
+        matchedPlan.slug
+      );
+      router.push(
+        `/onboarding?track=${track}&plan=${encodeURIComponent(matchedPlan.slug)}&cycle=${encodeURIComponent(billingCycle)}`
+      );
+      return;
+    }
+
+    // Do not auto-open checkout if the user is already subscribed to this exact active plan
+    if (
+      activeBasePlanMeta &&
+      activeBasePlanMeta.planId === matchedPlan.id &&
+      activeBasePlanMeta.daysLeft > 7
+    ) {
+      return;
+    }
+
+    void handleSubscribeCheckout(matchedPlan);
+  }, [
+    initialAutoCheckout,
+    initialPlanSlug,
+    userId,
+    isEligibilityLoaded,
+    isLoading,
+    plans,
+    partnerEligibility.isKycVerified,
+    activeBasePlanMeta,
+    billingCycle,
+    router,
+    handleSubscribeCheckout,
+  ]);
 
   useEffect(() => {
     if (initialPlans.length > 0) return;
@@ -1011,14 +1174,31 @@ export function PricingComparisonClient({
     []
   );
 
-  // Strictly isolated Base Plans (never leaks Add-Ons or archived plans)
-  const basePlans = useMemo(
-    () =>
-      plans
-        .filter((p) => isStrictPublicBasePlan(p) && p.is_public_comparison !== false)
-        .sort(sortPlansCanonical),
-    [plans]
-  );
+  // Strictly isolated Base Plans with dynamic ordering (shared identically by cards & comparison table):
+  // - Active paid plan subscriber: Current Active Plan FIRST -> other paid Base Plans (sort_order ASC, price_inr ASC) -> Default Free Tier LAST.
+  // - Otherwise: Default Free Tier first -> paid Base Plans (sort_order ASC, price_inr ASC).
+  const basePlans = useMemo(() => {
+    const eligible = plans.filter(
+      (p) => isStrictPublicBasePlan(p) && p.is_public_comparison !== false
+    );
+    const activePaidPlanId = activeBasePlanMeta?.planId ?? null;
+    if (!activePaidPlanId) {
+      return [...eligible].sort(sortPlansCanonical);
+    }
+    return [...eligible].sort((a, b) => {
+      const aIsCurrent = a.id === activePaidPlanId;
+      const bIsCurrent = b.id === activePaidPlanId;
+      if (aIsCurrent !== bIsCurrent) return aIsCurrent ? -1 : 1;
+
+      const aIsFree = Boolean(a.is_default_free);
+      const bIsFree = Boolean(b.is_default_free);
+      if (aIsFree !== bIsFree) return aIsFree ? 1 : -1;
+
+      const orderDiff = (a.sort_order ?? 999) - (b.sort_order ?? 999);
+      if (orderDiff !== 0) return orderDiff;
+      return (a.price_inr ?? 0) - (b.price_inr ?? 0);
+    });
+  }, [plans, activeBasePlanMeta?.planId]);
 
   const filteredPlans = useMemo(() => {
     if (selectedRoleFilter === 'all') return basePlans;
@@ -1347,7 +1527,7 @@ export function PricingComparisonClient({
               user &&
                 (activeBasePlanMeta
                   ? activeBasePlanMeta.planId === plan.id
-                  : plan.is_default_free)
+                  : partnerEligibility.isKycVerified && plan.is_default_free)
             );
             const isPopularPaid = !plan.is_default_free && plan.is_popular;
             const isPlanExpanded = Boolean(expandedPlanIds[plan.id]);
@@ -1403,8 +1583,8 @@ export function PricingComparisonClient({
                     <CheckCircle2 className="h-3 w-3" />
                     <span>
                       {activeBasePlanMeta
-                        ? `Current Plan · ${activeBasePlanMeta.daysLeft}d left`
-                        : 'Active Free Tier'}
+                        ? `Current Plan · Active (${activeBasePlanMeta.daysLeft}d left)`
+                        : 'Current Plan · Active'}
                     </span>
                   </div>
                 ) : (
@@ -1608,11 +1788,15 @@ export function PricingComparisonClient({
                           ? user
                             ? 'Included Free Baseline'
                             : 'Get Started Free'
-                          : user && hasActivePaidPlan
-                            ? isUpgradeOverCurrent
-                              ? `Upgrade Plan · ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`
-                              : `Switch Plan · ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`
-                            : `Subscribe ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`}
+                          : user &&
+                              isEligibilityLoaded &&
+                              !partnerEligibility.isKycVerified
+                            ? `Verify & Subscribe · ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`
+                            : user && hasActivePaidPlan
+                              ? isUpgradeOverCurrent
+                                ? `Upgrade Plan · ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`
+                                : `Switch Plan · ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`
+                              : `Subscribe ₹${cycleMeta.priceInr.toLocaleString('en-IN')}`}
                     </span>
                     {!isPlanCtaDisabled && <ArrowRight className="h-3.5 w-3.5" />}
                   </button>
@@ -1781,22 +1965,38 @@ export function PricingComparisonClient({
                     <th className="py-3.5 px-4 font-extrabold text-[var(--ps-text)] w-56">
                       Feature / Quota
                     </th>
-                    {filteredPlans.map((plan) => (
-                      <th
-                        key={plan.id}
-                        className="py-3.5 px-4 font-extrabold text-[var(--ps-text)]"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span>{plan.title}</span>
-                          {!plan.is_default_free && plan.is_popular && (
-                            <Star className="h-3.5 w-3.5 text-[var(--ps-accent)] fill-current" />
-                          )}
-                        </div>
-                        <div className="mt-0.5 text-[10.5px] font-medium text-[var(--ps-text-muted)]">
-                          {plan.roleVerticalBadge}
-                        </div>
-                      </th>
-                    ))}
+                    {filteredPlans.map((plan) => {
+                      const isTableCurrentPlan = Boolean(
+                        user &&
+                          (activeBasePlanMeta
+                            ? activeBasePlanMeta.planId === plan.id
+                            : partnerEligibility.isKycVerified &&
+                              plan.is_default_free)
+                      );
+                      return (
+                        <th
+                          key={plan.id}
+                          className="py-3.5 px-4 font-extrabold text-[var(--ps-text)]"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{plan.title}</span>
+                            {isTableCurrentPlan ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-600 px-2 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider text-white">
+                                Current Plan
+                              </span>
+                            ) : (
+                              !plan.is_default_free &&
+                              plan.is_popular && (
+                                <Star className="h-3.5 w-3.5 text-[var(--ps-accent)] fill-current" />
+                              )
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[10.5px] font-medium text-[var(--ps-text-muted)]">
+                            {plan.roleVerticalBadge}
+                          </div>
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--ps-border)]/70">
@@ -2593,12 +2793,31 @@ export function PricingComparisonClient({
           title={paymentModalMeta.title}
           subtitle={paymentModalMeta.subtitle}
           onSubmitted={() => {
+            const target = paymentModalMeta.fastTrackTarget ?? 'owner';
+            const needsFastTrack =
+              partnerEligibility.isKycVerified &&
+              ((target === 'owner' && !partnerEligibility.hasOwnerHat) ||
+                (target === 'advertiser' &&
+                  !partnerEligibility.hasAdvertiserHat));
+
             setPaymentIntent(null);
             setPaymentModalMeta(null);
-            setNotice({
-              type: 'success',
-              text: 'Payment proof submitted! Your subscription will activate once verified.',
-            });
+
+            if (needsFastTrack) {
+              void ensureFastTrackPartnerWorkspace(target).then(() => {
+                void loadUserSubscriptionState();
+              });
+              setNotice({
+                type: 'success',
+                text: `Payment proof submitted & your ${target === 'advertiser' ? 'Advertiser Desk' : 'Owner Workspace'} is unlocked!`,
+              });
+            } else {
+              void loadUserSubscriptionState();
+              setNotice({
+                type: 'success',
+                text: 'Payment proof submitted! Your subscription will activate once verified.',
+              });
+            }
           }}
           onClose={() => {
             setPaymentIntent(null);

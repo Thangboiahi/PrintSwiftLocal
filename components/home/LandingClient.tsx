@@ -20,6 +20,7 @@ import {
   Flame,
   KeyRound,
   Languages,
+  Loader2,
   Lock,
   MapPin,
   Megaphone,
@@ -86,6 +87,14 @@ const GetFeaturedModal = dynamic(
     ),
   { ssr: false }
 );
+const UniversalPaymentModal = dynamic(
+  () =>
+    import('@/components/payments/UniversalPaymentModal').then(
+      (m) => m.UniversalPaymentModal
+    ),
+  { ssr: false }
+);
+import { useHomepageDirectSubscribe } from '@/components/home/useHomepageDirectSubscribe';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import {
   formatStartingRateLabel,
@@ -493,6 +502,10 @@ export default function LandingClient({
   const [featuredModalOpen, setFeaturedModalOpen] = useState(false);
   const [featuredModalSection, setFeaturedModalSection] =
     useState<FeaturedSlotSection>('featured_places');
+  const homepageSubscribe = useHomepageDirectSubscribe(
+    authUser?.id ?? null,
+    authRole
+  );
 
   useEffect(() => {
     if (!authUser?.id || !isSupabaseConfigured()) {
@@ -2741,6 +2754,26 @@ export default function LandingClient({
               </div>
             </motion.div>
 
+            {homepageSubscribe.statusMessage && (
+              <div
+                role="status"
+                className={`mb-3 flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                  homepageSubscribe.statusMessage.type === 'success'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                <span>{homepageSubscribe.statusMessage.text}</span>
+                <button
+                  type="button"
+                  onClick={homepageSubscribe.clearStatusMessage}
+                  className="text-[11px] font-bold underline cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div
               ref={plansRailRef}
               className="flex flex-nowrap overflow-x-auto snap-x snap-mandatory gap-3.5 pb-3 -mx-1 px-1"
@@ -2987,21 +3020,83 @@ export default function LandingClient({
                     </div>
 
                     <div className="mt-4 pt-2">
-                      <Link
-                        href={
-                          isFree
-                            ? `/pricing?plan=${encodeURIComponent(plan.slug)}`
-                            : `/pricing?plan=${encodeURIComponent(plan.slug)}&cycle=${cycleQueryParam}`
-                        }
-                        className={`inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-opacity hover:opacity-92 ${
-                          showPopular
-                            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
-                            : 'border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]'
-                        }`}
-                      >
-                        <span>{isFree ? 'Get Started' : 'View Plan & Subscribe'}</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
+                      {(() => {
+                        const isSignedInUser = Boolean(authUser?.id);
+                        const isVerifiedUser = homepageSubscribe.eligibility.isKycVerified;
+                        const isCurrentUserPlan = Boolean(
+                          isSignedInUser &&
+                            isVerifiedUser &&
+                            homepageSubscribe.activeBasePlanId === plan.id
+                        );
+                        const isTrialAction = Boolean(
+                          isSignedInUser &&
+                            isVerifiedUser &&
+                            !isFree &&
+                            plan.trialDays > 0 &&
+                            homepageSubscribe.isTrialEligible &&
+                            !homepageSubscribe.activeBasePlanId
+                        );
+                        const isCardBusy = homepageSubscribe.busyPlanId === plan.id;
+
+                        const ctaLabel = !isSignedInUser
+                          ? isFree
+                            ? 'Get Started'
+                            : plan.trialDays > 0
+                              ? `Start ${plan.trialDays}d Trial`
+                              : `Subscribe ₹${activePriceInr.toLocaleString('en-IN')}`
+                          : !isVerifiedUser
+                            ? isFree
+                              ? 'Verify & Get Started'
+                              : 'Verify & Subscribe'
+                            : isCurrentUserPlan
+                              ? 'Current Plan ✓'
+                              : isFree
+                                ? homepageSubscribe.activeBasePlanId
+                                  ? 'Included Free'
+                                  : 'Open Workspace'
+                                : isTrialAction
+                                  ? `Start ${plan.trialDays}d Free Trial`
+                                  : `Subscribe ₹${activePriceInr.toLocaleString('en-IN')}`;
+
+                        return (
+                          <button
+                            type="button"
+                            disabled={isCardBusy}
+                            data-testid={`landing-plan-cta-${plan.slug}`}
+                            onClick={() =>
+                              void homepageSubscribe.handleDirectPlanAction(
+                                {
+                                  id: plan.id,
+                                  slug: plan.slug,
+                                  title: plan.title,
+                                  priceInr: plan.priceInr,
+                                  trialDays: plan.trialDays,
+                                  isDefaultFree: plan.isDefaultFree,
+                                  roleBadge: plan.roleBadge,
+                                },
+                                cycleQueryParam,
+                                activePriceInr,
+                                activeDurationDays
+                              )
+                            }
+                            className={`inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-opacity hover:opacity-92 cursor-pointer disabled:opacity-60 ${
+                              isCurrentUserPlan
+                                ? 'border border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                : showPopular
+                                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]'
+                                  : 'border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)]'
+                            }`}
+                          >
+                            {isCardBusy && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            )}
+                            <span>{ctaLabel}</span>
+                            {!isCurrentUserPlan && (
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        );
+                      })()}
                     </div>
                   </motion.div>
                 );
@@ -3174,6 +3269,21 @@ export default function LandingClient({
           hubName={activeHubName}
           defaultSection={featuredModalSection}
           onRequireSignIn={() => router.push('/login?next=/')}
+        />
+      )}
+
+      {homepageSubscribe.paymentIntent && homepageSubscribe.paymentModalMeta && (
+        <UniversalPaymentModal
+          open={Boolean(homepageSubscribe.paymentIntent)}
+          intent={homepageSubscribe.paymentIntent}
+          upiId={homepageSubscribe.paymentModalMeta.upiId}
+          upiPayeeName={homepageSubscribe.paymentModalMeta.upiPayeeName}
+          title={homepageSubscribe.paymentModalMeta.title}
+          subtitle={homepageSubscribe.paymentModalMeta.subtitle}
+          onSubmitted={() => {
+            void homepageSubscribe.handlePaymentSubmitted();
+          }}
+          onClose={homepageSubscribe.handleClosePaymentModal}
         />
       )}
     </div>

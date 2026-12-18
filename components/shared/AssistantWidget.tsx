@@ -500,7 +500,8 @@ function detectFloatingCartOpen(): boolean {
       window.location.pathname.startsWith('/bookings') ||
       window.location.pathname.startsWith('/marketplace') ||
       window.location.pathname.startsWith('/civic') ||
-      window.location.pathname.startsWith('/bulletin'));
+      window.location.pathname.startsWith('/bulletin') ||
+      window.location.pathname.startsWith('/onboarding'));
   return cartBarOpen || commerceOrBookingsMobileHidden;
 }
 

@@ -270,6 +270,7 @@ let hasResolvedInitialSession = false;
 let supabaseListenerInitialized = false;
 let inflightRoleSyncUserId: string | null = null;
 let lastDispatchedAuthUserId: string | null = null;
+let lastSuperAdminSyncedUserId: string | null = null;
 let isHandlingStaleTokenSignOut = false;
 const authListeners = new Set<() => void>();
 
@@ -971,6 +972,41 @@ export async function syncAuthenticatedProfileRole(
   });
 }
 
+async function syncSuperAdminRoleOnceForSession(
+  user: User | null,
+  session: Session | null
+): Promise<void> {
+  if (typeof window === 'undefined' || !user?.id || !isSupabaseConfigured()) {
+    return;
+  }
+  if (lastSuperAdminSyncedUserId === user.id) {
+    return;
+  }
+  lastSuperAdminSyncedUserId = user.id;
+
+  try {
+    const token = session?.access_token?.trim() || '';
+    const res = await fetch('/api/auth/sync-superadmin', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) return;
+    const payload = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      promoted?: boolean;
+    } | null;
+    if (payload?.promoted === true) {
+      await syncAuthenticatedProfileRole(user, session, true);
+    }
+  } catch {
+    // Non-fatal; keep auth flow uninterrupted
+  }
+}
+
 export async function checkUserNeedsOnboarding(
   userId: string
 ): Promise<boolean> {
@@ -1089,6 +1125,7 @@ export function useAuth(): UseAuthResult {
       isHandlingStaleTokenSignOut = true;
       hasResolvedInitialSession = true;
       lastDispatchedAuthUserId = null;
+      lastSuperAdminSyncedUserId = null;
       try {
         await purgeCustomerOfflineOtps();
       } catch {
@@ -1168,9 +1205,11 @@ export function useAuth(): UseAuthResult {
             };
           });
           void syncAuthenticatedProfileRole(nextUser, data.session, true);
+          void syncSuperAdminRoleOnceForSession(nextUser, data.session);
         } else {
           // No active @supabase/ssr cookie session — clear any stale localStorage snapshot cleanly
           lastDispatchedAuthUserId = null;
+          lastSuperAdminSyncedUserId = null;
           if (getAuthSnapshot().user) {
             void cleanOutStaleSessionOnce();
           } else {
@@ -1268,9 +1307,11 @@ export function useAuth(): UseAuthResult {
               );
             }
           });
+          void syncSuperAdminRoleOnceForSession(nextUser, session);
         } else {
           const hadUser = Boolean(getAuthSnapshot().user);
           lastDispatchedAuthUserId = null;
+          lastSuperAdminSyncedUserId = null;
           if (hadUser || event === 'SIGNED_OUT') {
             void cleanOutStaleSessionOnce().then(() => {
               if (typeof window === 'undefined') return;
@@ -1320,6 +1361,7 @@ export function useAuth(): UseAuthResult {
   const signOut = useCallback(async () => {
     const currentUserId = getAuthSnapshot().user?.id;
     lastDispatchedAuthUserId = null;
+    lastSuperAdminSyncedUserId = null;
     await purgeCustomerOfflineOtps(currentUserId);
     clearPersistedCart();
     clearUnauthorizedViewRoleState();

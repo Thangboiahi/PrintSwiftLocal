@@ -1125,25 +1125,39 @@ export function UniversalPaymentModal({
                 </div>
               )}
 
-              {activeIntent.expires_at && remainingMs >= 0 && (
-                <div
-                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${
-                    isExpired
-                      ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/30'
-                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 shrink-0" />
-                    {isExpired
-                      ? 'Hold expired — please re-book'
-                      : 'Slot locked while you pay'}
-                  </span>
-                  <span className="font-mono font-bold tabular-nums">
-                    {formatCountdown(remainingMs)}
-                  </span>
-                </div>
-              )}
+              {activeIntent.expires_at && remainingMs >= 0 && (() => {
+                const isBookingHoldPurpose = [
+                  'resource_booking',
+                  'bus_booking',
+                  'bus_ticket',
+                  'hotel_booking',
+                  'event_ticket',
+                  'vehicle_booking',
+                ].includes(String(activeIntent.purpose || ''));
+                return (
+                  <div
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${
+                      isExpired
+                        ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/30'
+                        : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      {isExpired
+                        ? isBookingHoldPurpose
+                          ? 'Hold expired — please re-book'
+                          : 'Session expired — please retry'
+                        : isBookingHoldPurpose
+                          ? 'Slot locked while you pay'
+                          : 'Offer & ref locked while you pay'}
+                    </span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {formatCountdown(remainingMs)}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             <LazyUniversalScannerModal

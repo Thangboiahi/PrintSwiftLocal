@@ -61,6 +61,7 @@ import { PHONE_REGEX } from '@/lib/validators';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { discardStagedStoragePaths } from '@/hooks/useStagedMedia';
 import { authedRpc } from '@/lib/supabase/authed-rpc';
+import { VerifiedPartnerFastTrackCard } from '@/components/onboarding/VerifiedPartnerFastTrackCard';
 
 export type OnboardingTrackId = 'business_owner' | 'driver' | 'advertiser';
 
@@ -373,6 +374,10 @@ export function PartnerOnboardingClient({
   const { confirm: confirmSubmitDialog, dialog: confirmSubmitDialogNode } =
     useConfirmDialogState();
   const isFeaturedIntent = searchParams.get('intent') === 'featured';
+  const pendingPlanSlug = (searchParams.get('plan') || '').trim() || null;
+  const pendingCycle = (searchParams.get('cycle') || '').trim() || null;
+  const [isAlreadyKycVerified, setIsAlreadyKycVerified] = useState<boolean>(false);
+  const [showDriverContactEditor, setShowDriverContactEditor] = useState<boolean>(false);
 
   // Pass V9-A: Client-memory staged files (zero Storage uploads until confirmed submission!)
   const [stagedFiles, setStagedFiles] = useState<
@@ -636,11 +641,24 @@ export function PartnerOnboardingClient({
       const driverProfileObj =
         hatsPayload?.driver_profile &&
         typeof hatsPayload.driver_profile === 'object'
-          ? (hatsPayload.driver_profile as { is_active?: boolean })
+          ? (hatsPayload.driver_profile as {
+              is_active?: boolean;
+              kyc_status?: string | null;
+              kyc_verified?: boolean | null;
+            })
           : null;
       const hasActiveDriverProfile = driverProfileObj
         ? driverProfileObj.is_active !== false
         : Boolean(hatsPayload?.driver_profile);
+      const hasVerifiedDriverProfile = Boolean(
+        approvedTracks.has('driver') ||
+          (driverProfileObj &&
+            driverProfileObj.is_active !== false &&
+            (driverProfileObj.kyc_verified === true ||
+              String(driverProfileObj.kyc_status || 'verified').toLowerCase() ===
+                'verified')) ||
+          platformRole === 'driver'
+      );
 
       const authoredBulletinsCount = Number(bulletinsCountRes.count ?? 0);
       const hasAdvertiserSub = Array.isArray(subsRes.data)
@@ -667,21 +685,36 @@ export function PartnerOnboardingClient({
           approvedTracks.has('business_owner')
       );
 
+      const hasDriverHat = Boolean(
+        hasActiveDriverProfile ||
+          platformRole === 'driver' ||
+          approvedTracks.has('driver')
+      );
+
+      const hasAdvertiserHat = Boolean(
+        hatsPayload?.is_advertiser ||
+          platformRole === 'advertiser' ||
+          approvedTracks.has('advertiser') ||
+          authoredBulletinsCount > 0 ||
+          hasAdvertiserSub
+      );
+
       setActiveHats({
         business_owner: hasOwnerHat,
-        driver: Boolean(
-          hasActiveDriverProfile ||
-            platformRole === 'driver' ||
-            approvedTracks.has('driver')
-        ),
-        advertiser: Boolean(
-          hatsPayload?.is_advertiser ||
-            platformRole === 'advertiser' ||
-            approvedTracks.has('advertiser') ||
-            authoredBulletinsCount > 0 ||
-            hasAdvertiserSub
-        ),
+        driver: hasDriverHat,
+        advertiser: hasAdvertiserHat,
       });
+
+      setIsAlreadyKycVerified(
+        Boolean(
+          hasVerifiedDriverProfile ||
+            approvedTracks.size > 0 ||
+            hasOwnerHat ||
+            hasAdvertiserHat ||
+            platformRole === 'admin' ||
+            platformRole === 'super_admin'
+        )
+      );
 
       // Compute optional PnD-eligible owned vehicle listings (strictly 5 PnD tiers)
       const vtMap = new Map<string, { slug: string | null; name: string | null }>();
@@ -833,6 +866,22 @@ export function PartnerOnboardingClient({
   ]);
 
   const selectedTrackActiveHat = activeHats[selectedTrack];
+  const canFastTrackSelectedTrack = Boolean(
+    user &&
+      !loadingApps &&
+      !editingApplicationId &&
+      isAlreadyKycVerified &&
+      !selectedTrackActiveHat &&
+      (selectedTrack === 'business_owner' || selectedTrack === 'advertiser')
+  );
+  const isStreamlinedDriverApply = Boolean(
+    user &&
+      !loadingApps &&
+      !editingApplicationId &&
+      isAlreadyKycVerified &&
+      !selectedTrackActiveHat &&
+      selectedTrack === 'driver'
+  );
   const selectedTrackPendingApp = useMemo(
     () =>
       appsByTrack[selectedTrack].find(
@@ -1232,6 +1281,7 @@ export function PartnerOnboardingClient({
     const missingRequired = trackMeta.kycDocs.filter(
       (req) =>
         req.required &&
+        !(isStreamlinedDriverApply && req.docType === 'gov_id') &&
         !stagedFiles[req.docType]?.file &&
         !uploadedDocs[req.docType]?.storage_path
     );
@@ -1503,10 +1553,14 @@ export function PartnerOnboardingClient({
 
         <div className="space-y-1">
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--ps-text)]">
-            Join DD oodle as a Verified Local Partner
+            {isAlreadyKycVerified
+              ? 'Partner Roles & Additional Workspaces'
+              : 'Join DD oodle as a Verified Local Partner'}
           </h1>
           <p className="text-xs sm:text-sm text-[var(--ps-text-muted)] leading-relaxed">
-            Submit your KYC documents securely below. Every application is manually reviewed by our local Hub Manager or Admin team before workspace activation.
+            {isAlreadyKycVerified
+              ? 'Your identity is already KYC verified — unlock Owner or Advertiser desks instantly, or submit vehicle documents to drive Pick N Drop.'
+              : 'Submit your KYC documents securely below. Every application is manually reviewed by our local Hub Manager or Admin team before workspace activation.'}
           </p>
         </div>
       </header>
@@ -1892,7 +1946,7 @@ export function PartnerOnboardingClient({
         </section>
       ) : (
         <>
-          {/* Track Selector Cards (Strictly Remaining Eligible Tracks Only) */}
+          {/* Track Selector Cards (All 3 tracks visible; held tracks show Active ✓ + direct console link) */}
           <section className="space-y-2.5" aria-label="Select onboarding track">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
@@ -1913,18 +1967,20 @@ export function PartnerOnboardingClient({
             </div>
             <div
               className={`grid grid-cols-1 gap-3 ${
-                eligibleTracks.length >= 3
-                  ? 'md:grid-cols-3'
-                  : eligibleTracks.length === 2
-                    ? 'sm:grid-cols-2'
-                    : ''
+                editingApplicationId ? '' : 'md:grid-cols-3'
               }`}
             >
-              {(editingApplicationId ? [selectedTrack] : eligibleTracks).map(
+              {(editingApplicationId ? [selectedTrack] : ALL_TRACK_IDS).map(
                 (trackId) => {
                   const cfg = TRACK_CONFIG[trackId];
                   const Icon = cfg.icon;
-                  const active = selectedTrack === trackId;
+                  const isTrackActive = Boolean(user && activeHats[trackId]);
+                  const active = !isTrackActive && selectedTrack === trackId;
+                  const isInstantUnlockTrack = Boolean(
+                    !isTrackActive &&
+                      isAlreadyKycVerified &&
+                      (trackId === 'business_owner' || trackId === 'advertiser')
+                  );
                   const fee =
                     trackId === 'driver'
                       ? Number(
@@ -1951,6 +2007,41 @@ export function PartnerOnboardingClient({
                         (a) => a.status === 'changes_requested'
                       )
                     : null;
+
+                  if (isTrackActive) {
+                    return (
+                      <div
+                        key={trackId}
+                        data-testid={`onboarding-track-card-${cfg.querySlug}`}
+                        className="text-left rounded-2xl border border-emerald-500/35 bg-emerald-500/6 p-4 flex flex-col justify-between gap-3 min-h-[44px]"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                              <Icon className="h-4 w-4" />
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>Active ✓</span>
+                            </span>
+                          </div>
+                          <div className="text-sm font-bold text-[var(--ps-text)] leading-snug">
+                            {cfg.title}
+                          </div>
+                          <p className="text-[11.5px] leading-relaxed text-[var(--ps-text-muted)]">
+                            {cfg.subtitle}
+                          </p>
+                        </div>
+                        <Link
+                          href={`/workspace/${cfg.workspaceHat}`}
+                          className="inline-flex min-h-[44px] items-center justify-between gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white transition-colors"
+                        >
+                          <span>Open {cfg.workspaceLabel}</span>
+                          <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                        </Link>
+                      </div>
+                    );
+                  }
 
                   return (
                     <button
@@ -1986,6 +2077,11 @@ export function PartnerOnboardingClient({
                               <AlertCircle className="h-3 w-3" />
                               <span>Changes</span>
                             </span>
+                          ) : isInstantUnlockTrack ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                              <Sparkles className="h-3 w-3" />
+                              <span>Instant Unlock</span>
+                            </span>
                           ) : (
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
@@ -2004,14 +2100,22 @@ export function PartnerOnboardingClient({
                         <p className="text-[11.5px] leading-relaxed text-[var(--ps-text-muted)]">
                           {cfg.subtitle}
                         </p>
-                        {trackId === 'advertiser' && (
+                        {trackId === 'advertiser' && !isInstantUnlockTrack && (
                           <p className="text-[11px] font-medium leading-snug text-emerald-700 dark:text-emerald-300">
                             Representing a school, church, or government office? Contact your local Hub Manager for a free verified institutional publishing account.
                           </p>
                         )}
                       </div>
                       <div className="text-[11px] font-bold text-[var(--ps-accent)] flex items-center gap-1">
-                        <span>{active ? 'Selected Track' : 'Select Track'}</span>
+                        <span>
+                          {active
+                            ? isInstantUnlockTrack
+                              ? 'Selected · Ready to Activate'
+                              : 'Selected Track'
+                            : isInstantUnlockTrack
+                              ? 'Unlock Instantly'
+                              : 'Select Track'}
+                        </span>
                         <ArrowRight className="h-3 w-3" />
                       </div>
                     </button>
@@ -2021,40 +2125,64 @@ export function PartnerOnboardingClient({
             </div>
           </section>
 
-          {/* Transparent Registration Charge & Manual Verification Banner */}
-          <section
-            data-testid="onboarding-fee-disclosure-banner"
-            className="rounded-2xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 p-4 sm:p-5 space-y-2"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
-                <h3 className="text-xs sm:text-sm font-bold text-[var(--ps-text)]">
-                  Transparent Registration Fee &amp; Manual Verification
-                </h3>
+          {/* Transparent Registration Charge & Manual Verification Banner (hidden for 1-Tap Fast-Track) */}
+          {!canFastTrackSelectedTrack && (
+            <section
+              data-testid="onboarding-fee-disclosure-banner"
+              className="rounded-2xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 p-4 sm:p-5 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-[var(--ps-accent)] shrink-0" />
+                  <h3 className="text-xs sm:text-sm font-bold text-[var(--ps-text)]">
+                    Transparent Registration Fee &amp; Manual Verification
+                  </h3>
+                </div>
+                <span className="rounded-full bg-[var(--ps-accent)] px-3 py-0.5 text-[11px] font-extrabold text-[var(--ps-accent-fg)]">
+                  {registrationFeeInr > 0
+                    ? `₹${registrationFeeInr} One-Time Fee`
+                    : 'Free / Introductory Waiver'}
+                </span>
               </div>
-              <span className="rounded-full bg-[var(--ps-accent)] px-3 py-0.5 text-[11px] font-extrabold text-[var(--ps-accent-fg)]">
-                {registrationFeeInr > 0
-                  ? `₹${registrationFeeInr} One-Time Fee`
-                  : 'Free / Introductory Waiver'}
-              </span>
-            </div>
-            <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
-              <strong className="text-[var(--ps-text)]">Manual Verification:</strong>{' '}
-              Our local{' '}
-              <strong className="text-[var(--ps-text)]">
-                {selectedHubRecord?.name || 'Service'}
-              </strong>{' '}
-              Hub Manager or Admin team will verify your documents and contact you
-              back via your preferred channel before activating your workspace.
-            </p>
-            <p className="text-[11px] text-[var(--ps-text-muted)]">
-              {registrationFeeNote}
-            </p>
-          </section>
+              <p className="text-xs text-[var(--ps-text-muted)] leading-relaxed">
+                <strong className="text-[var(--ps-text)]">Manual Verification:</strong>{' '}
+                Our local{' '}
+                <strong className="text-[var(--ps-text)]">
+                  {selectedHubRecord?.name || 'Service'}
+                </strong>{' '}
+                Hub Manager or Admin team will verify your documents and contact you
+                back via your preferred channel before activating your workspace.
+              </p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                {registrationFeeNote}
+              </p>
+            </section>
+          )}
 
-          {/* Main Application Form (Per-Track Guarded) */}
-          {user && !editingApplicationId && selectedTrackPendingApp ? (
+          {/* Main Application Form or 1-Tap Verified Partner Fast-Track Unlock */}
+          {canFastTrackSelectedTrack &&
+          (selectedTrack === 'business_owner' || selectedTrack === 'advertiser') ? (
+            <VerifiedPartnerFastTrackCard
+              track={selectedTrack}
+              verifiedName={fullName || authFullName || ''}
+              verifiedPhone={phone}
+              verifiedHubName={selectedHubRecord?.name || activeHub?.name || ''}
+              pendingPlanSlug={pendingPlanSlug}
+              pendingCycle={pendingCycle}
+              accessToken={session?.access_token}
+              onUnlocked={(destinationUrl) => {
+                setStatus(
+                  'success',
+                  selectedTrack === 'business_owner'
+                    ? 'Owner Workspace activated!'
+                    : 'Advertiser Desk activated!'
+                );
+                void loadApplicantData();
+                router.push(destinationUrl);
+                router.refresh();
+              }}
+            />
+          ) : user && !editingApplicationId && selectedTrackPendingApp ? (
             <section
               data-testid="selected-track-pending-guard"
               className="rounded-2xl border border-sky-500/35 bg-sky-500/8 p-5 sm:p-6 space-y-4"
@@ -2144,7 +2272,36 @@ export function PartnerOnboardingClient({
           </div>
         )}
 
-        {/* Section A: Common Contact & Hub Details */}
+        {/* Section A: Common Contact & Hub Details (collapsed summary row for verified partners applying as Driver) */}
+        {isStreamlinedDriverApply &&
+        !showDriverContactEditor &&
+        fullName.trim().length >= 2 &&
+        PHONE_REGEX.test(phone.trim()) &&
+        Boolean(selectedHubRecord?.id) ? (
+          <div
+            data-testid="driver-verified-identity-summary"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/6 px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="font-bold text-emerald-800 dark:text-emerald-300">
+                Verified Profile:
+              </span>
+              <span className="text-[var(--ps-text)] font-semibold truncate">
+                {[fullName.trim(), phone.trim(), selectedHubRecord?.name]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDriverContactEditor(true)}
+              className="inline-flex min-h-[44px] items-center px-2.5 rounded-lg text-[11px] font-bold text-[var(--ps-accent)] hover:underline cursor-pointer shrink-0"
+            >
+              Edit contact
+            </button>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label
@@ -2272,6 +2429,7 @@ export function PartnerOnboardingClient({
             </button>
           </div>
         </div>
+        )}
 
         {/* Section B: Dynamic Track-Specific Fields */}
         <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/60 p-4 space-y-4">
@@ -2468,8 +2626,20 @@ export function PartnerOnboardingClient({
             </span>
           </div>
 
+          {isStreamlinedDriverApply && (
+            <div
+              data-testid="driver-kyc-identity-verified-pill"
+              className="inline-flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>✓ Identity verified via existing partner KYC (Aadhaar / PAN skipped)</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {trackMeta.kycDocs.map((req) => {
+            {trackMeta.kycDocs
+              .filter((req) => !(isStreamlinedDriverApply && req.docType === 'gov_id'))
+              .map((req) => {
               const staged = stagedFiles[req.docType];
               const uploaded = uploadedDocs[req.docType];
               const hasDoc = Boolean(staged || uploaded);
