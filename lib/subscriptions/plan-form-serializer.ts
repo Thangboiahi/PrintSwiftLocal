@@ -52,6 +52,220 @@ export type PlanRootVerticalKey =
   | 'real_estate'
   | 'general';
 
+export type BookingSubModuleKey =
+  | 'turfs_courts'
+  | 'halls_venues'
+  | 'study_desks'
+  | 'hotel_rooms'
+  | 'fleet_routes'
+  | 'ticketed_events';
+
+export interface BookingSubModuleConfig {
+  enabled: boolean;
+  limit: number | null;
+}
+
+export interface BookingSubModuleQuotaState {
+  enabled: boolean;
+  quota: PlanQuotaField;
+}
+
+export type BookingSubModulesFormMap = Record<
+  BookingSubModuleKey,
+  BookingSubModuleQuotaState
+>;
+
+export interface BookingSubModuleMeta {
+  key: BookingSubModuleKey;
+  label: string;
+  shortLabel: string;
+  singularUnit: string;
+  pluralUnit: string;
+  description: string;
+  featureKey: string;
+  limitKey: string;
+  defaultOnLimit: number;
+  enablesSeatBuilder?: boolean;
+  enablesHotelMultiRoom?: boolean;
+}
+
+export const BOOKING_SUB_MODULE_KEYS: readonly BookingSubModuleKey[] = [
+  'turfs_courts',
+  'halls_venues',
+  'study_desks',
+  'hotel_rooms',
+  'fleet_routes',
+  'ticketed_events',
+] as const;
+
+export const BOOKING_SUB_MODULE_META: Record<
+  BookingSubModuleKey,
+  BookingSubModuleMeta
+> = {
+  turfs_courts: {
+    key: 'turfs_courts',
+    label: 'Turfs & Sports Courts',
+    shortLabel: 'Turfs / Courts',
+    singularUnit: 'Turf / Court',
+    pluralUnit: 'Turfs / Courts',
+    description: 'Hourly & recurring sports turfs, pitches & courts',
+    featureKey: 'booking_turfs_courts',
+    limitKey: 'max_turfs_courts',
+    defaultOnLimit: 2,
+  },
+  halls_venues: {
+    key: 'halls_venues',
+    label: 'Event Halls & Venues',
+    shortLabel: 'Event Halls / Venues',
+    singularUnit: 'Event Hall / Venue',
+    pluralUnit: 'Event Halls / Venues',
+    description: 'Half-day & full-day banquet halls, lawns & event spaces',
+    featureKey: 'booking_halls_venues',
+    limitKey: 'max_halls_venues',
+    defaultOnLimit: 2,
+  },
+  study_desks: {
+    key: 'study_desks',
+    label: 'Study Halls & Desk Seats',
+    shortLabel: 'Study Halls & Desk Maps',
+    singularUnit: 'Study Hall',
+    pluralUnit: 'Study Halls & Desk Maps',
+    description: 'Shifts, monthly study passes & optional 2D desk seat map',
+    featureKey: 'booking_study_desks',
+    limitKey: 'max_study_desks',
+    defaultOnLimit: 2,
+    enablesSeatBuilder: true,
+  },
+  hotel_rooms: {
+    key: 'hotel_rooms',
+    label: 'Hotel & Stay Multi-Room Inventory',
+    shortLabel: 'Hotel Room Types',
+    singularUnit: 'Hotel Room Type',
+    pluralUnit: 'Hotel Room Types',
+    description: 'Nightly & monthly room types, amenities & check-in OTP',
+    featureKey: 'hotel_multi_room',
+    limitKey: 'max_hotel_rooms',
+    defaultOnLimit: 4,
+    enablesHotelMultiRoom: true,
+  },
+  fleet_routes: {
+    key: 'fleet_routes',
+    label: 'Bus, Fleet Routes & 2D Seat Maps',
+    shortLabel: 'Fleet Routes & 2D Seat Maps',
+    singularUnit: 'Fleet Route',
+    pluralUnit: 'Fleet Routes & 2D Seat Maps',
+    description: 'Scheduled vehicles, charters & interactive 2D seat designer',
+    featureKey: 'booking_fleet_routes',
+    limitKey: 'max_fleet_routes',
+    defaultOnLimit: 2,
+    enablesSeatBuilder: true,
+  },
+  ticketed_events: {
+    key: 'ticketed_events',
+    label: 'Ticketed Events',
+    shortLabel: 'Ticketed Events',
+    singularUnit: 'Ticketed Event',
+    pluralUnit: 'Ticketed Events',
+    description: 'Ticket tiers, guest passes & gate QR check-in scanning',
+    featureKey: 'booking_ticketed_events',
+    limitKey: 'max_ticketed_events',
+    defaultOnLimit: 2,
+  },
+};
+
+export function createEmptyBookingModules(): BookingSubModulesFormMap {
+  return {
+    turfs_courts: { enabled: false, quota: { value: 0, unlimited: false } },
+    halls_venues: { enabled: false, quota: { value: 0, unlimited: false } },
+    study_desks: { enabled: false, quota: { value: 0, unlimited: false } },
+    hotel_rooms: { enabled: false, quota: { value: 0, unlimited: false } },
+    fleet_routes: { enabled: false, quota: { value: 0, unlimited: false } },
+    ticketed_events: { enabled: false, quota: { value: 0, unlimited: false } },
+  };
+}
+
+export function createDefaultBookingModules(): BookingSubModulesFormMap {
+  return {
+    turfs_courts: { enabled: true, quota: { value: 2, unlimited: false } },
+    halls_venues: { enabled: true, quota: { value: 2, unlimited: false } },
+    study_desks: { enabled: false, quota: { value: 0, unlimited: false } },
+    hotel_rooms: { enabled: true, quota: { value: 2, unlimited: false } },
+    fleet_routes: { enabled: false, quota: { value: 0, unlimited: false } },
+    ticketed_events: { enabled: false, quota: { value: 0, unlimited: false } },
+  };
+}
+
+export function deriveBookingAggregatesFromModules(
+  parentEnabled: boolean,
+  modules: BookingSubModulesFormMap,
+  isAddon = false
+): {
+  modules: BookingSubModulesFormMap;
+  can_accept_bookings: boolean;
+  can_use_seat_builder: boolean;
+  hotel_multi_room: boolean;
+  max_bookable_resources: PlanQuotaField;
+} {
+  if (!isAddon && !parentEnabled) {
+    return {
+      modules: createEmptyBookingModules(),
+      can_accept_bookings: false,
+      can_use_seat_builder: false,
+      hotel_multi_room: false,
+      max_bookable_resources: { value: 0, unlimited: false },
+    };
+  }
+
+  const normalized = createEmptyBookingModules();
+  let enabledCount = 0;
+  let anyUnlimited = false;
+  let totalFinite = 0;
+
+  for (const key of BOOKING_SUB_MODULE_KEYS) {
+    const raw = modules[key];
+    const hasPositiveDelta =
+      Boolean(raw?.quota?.unlimited) || (Number(raw?.quota?.value) || 0) > 0;
+    const isEnabled = isAddon
+      ? Boolean(raw?.enabled || hasPositiveDelta)
+      : Boolean(raw?.enabled);
+    if (!isEnabled) {
+      normalized[key] = { enabled: false, quota: { value: 0, unlimited: false } };
+      continue;
+    }
+    const unlimited = Boolean(raw?.quota?.unlimited);
+    const val = Math.max(0, Math.floor(Number(raw?.quota?.value) || 0));
+    normalized[key] = {
+      enabled: true,
+      quota: { value: unlimited ? Math.max(1, val) : val, unlimited },
+    };
+    enabledCount += 1;
+    if (unlimited) {
+      anyUnlimited = true;
+    } else {
+      totalFinite += val;
+    }
+  }
+
+  const canAcceptBookings = enabledCount > 0;
+  const canUseSeatBuilder = Boolean(
+    normalized.fleet_routes.enabled || normalized.study_desks.enabled
+  );
+  const hotelMultiRoom = Boolean(normalized.hotel_rooms.enabled);
+  const maxBookableResources: PlanQuotaField = !canAcceptBookings
+    ? { value: 0, unlimited: false }
+    : anyUnlimited
+      ? { value: Math.max(1, totalFinite), unlimited: true }
+      : { value: totalFinite, unlimited: false };
+
+  return {
+    modules: normalized,
+    can_accept_bookings: canAcceptBookings,
+    can_use_seat_builder: canUseSeatBuilder,
+    hotel_multi_room: hotelMultiRoom,
+    max_bookable_resources: maxBookableResources,
+  };
+}
+
 export type PlanQuotaKey =
   | 'max_listings'
   | 'max_real_estate_listings'
@@ -86,6 +300,7 @@ export type PlanCapabilityFieldKey =
   | 'hotel_multi_room'
   | 'max_bookable_resources'
   | 'can_use_seat_builder'
+  | 'booking_modules'
   | 'print_order'
   | 'print_custom_digital'
   | 'counter_qr_posters'
@@ -633,6 +848,7 @@ export interface PlanFormState {
   hotel_multi_room: boolean;
   max_bookable_resources: PlanQuotaField;
   can_use_seat_builder: boolean;
+  booking_modules: BookingSubModulesFormMap;
   print_order: boolean;
   print_custom_digital: boolean;
   counter_qr_posters: boolean;
@@ -896,8 +1112,9 @@ export function createDefaultPlanFormState(
     // Bookings & Print
     can_accept_bookings: true,
     hotel_multi_room: true,
-    max_bookable_resources: { value: 5, unlimited: false },
+    max_bookable_resources: { value: 6, unlimited: false },
     can_use_seat_builder: false,
+    booking_modules: createDefaultBookingModules(),
     print_order: true,
     print_custom_digital: true,
     counter_qr_posters: true,
@@ -954,6 +1171,7 @@ export function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState 
     hotel_multi_room: false,
     max_bookable_resources: { value: 0, unlimited: false },
     can_use_seat_builder: false,
+    booking_modules: createEmptyBookingModules(),
     print_order: false,
     print_custom_digital: false,
     counter_qr_posters: false,
@@ -1090,6 +1308,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       hotel_multi_room: false,
       max_bookable_resources: { value: 0, unlimited: false },
       can_use_seat_builder: false,
+      booking_modules: createEmptyBookingModules(),
       print_order: false,
       print_custom_digital: false,
       counter_qr_posters: true,
@@ -1164,6 +1383,10 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       hotel_multi_room: false,
       max_bookable_resources: { value: 12, unlimited: false },
       can_use_seat_builder: false,
+      booking_modules: {
+        ...createEmptyBookingModules(),
+        halls_venues: { enabled: true, quota: { value: 12, unlimited: false } },
+      },
       print_order: false,
       print_custom_digital: false,
       counter_qr_posters: true,
@@ -1240,6 +1463,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       hotel_multi_room: false,
       max_bookable_resources: { value: 0, unlimited: false },
       can_use_seat_builder: false,
+      booking_modules: createEmptyBookingModules(),
       print_order: true,
       print_custom_digital: true,
       counter_qr_posters: true,
@@ -1327,6 +1551,10 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       hotel_multi_room: false,
       max_bookable_resources: { value: 2, unlimited: false },
       can_use_seat_builder: false,
+      booking_modules: {
+        ...createEmptyBookingModules(),
+        halls_venues: { enabled: true, quota: { value: 2, unlimited: false } },
+      },
       print_order: false,
       print_custom_digital: false,
       counter_qr_posters: true,
@@ -1720,17 +1948,30 @@ export function hydratePlanFormState(
   );
 
   // Bookings & Print
-  const canAcceptBookings = readBoolFlag(
+  const rawEntBookingModules = asRecord(entBookings.modules);
+  const hasExplicitBookingModules = BOOKING_SUB_MODULE_KEYS.some((k) => {
+    const entry = rawEntBookingModules[k];
+    return Boolean(entry && typeof entry === 'object' && !Array.isArray(entry));
+  });
+  const hasAnyGranularBookingFlag = BOOKING_SUB_MODULE_KEYS.some((k) => {
+    const meta = BOOKING_SUB_MODULE_META[k];
+    return (
+      typeof feat[meta.featureKey] === 'boolean' ||
+      lim[meta.limitKey] !== undefined
+    );
+  });
+
+  const rawCanAcceptBookings = readBoolFlag(
     isAddon
       ? [ent.bookings, feat.booking_slots, feat.table_bookings]
       : [plan.can_accept_bookings, ent.bookings, feat.booking_slots, feat.table_bookings],
     false
   );
-  const hotelMultiRoom = readBoolFlag(
+  const rawHotelMultiRoom = readBoolFlag(
     [feat.hotel_multi_room, ent.hotel_stays],
     false
   );
-  const maxBookableResources = parseQuotaFromSources(
+  const rawMaxBookableResources = parseQuotaFromSources(
     [
       entBookings.limit,
       lim.max_bookable_resources,
@@ -1739,10 +1980,119 @@ export function hydratePlanFormState(
     ],
     fallbackBookable
   );
-  const canUseSeatBuilder = readBoolFlag(
+  const rawCanUseSeatBuilder = readBoolFlag(
     [plan.can_use_seat_builder, feat.seat_builder],
     false
   );
+
+  // Hydrate the 6 granular booking sub-modules (explicit JSONB first, smart legacy fallback otherwise)
+  const hydratedBookingModules = createEmptyBookingModules();
+  if (hasExplicitBookingModules || hasAnyGranularBookingFlag) {
+    for (const k of BOOKING_SUB_MODULE_KEYS) {
+      const meta = BOOKING_SUB_MODULE_META[k];
+      const modObj = asRecord(rawEntBookingModules[k]);
+      const limRaw = modObj.limit !== undefined ? modObj.limit : lim[meta.limitKey];
+      const parsedQuota = parseQuotaFromSources(
+        [limRaw],
+        isAddon ? 0 : meta.defaultOnLimit
+      );
+      const explicitEnabled =
+        typeof modObj.enabled === 'boolean'
+          ? modObj.enabled
+          : typeof feat[meta.featureKey] === 'boolean'
+            ? (feat[meta.featureKey] as boolean)
+            : limRaw !== undefined
+              ? parsedQuota.unlimited || parsedQuota.value > 0
+              : false;
+      const moduleEnabled = isAddon
+        ? Boolean(explicitEnabled || parsedQuota.unlimited || parsedQuota.value > 0)
+        : Boolean(explicitEnabled);
+      hydratedBookingModules[k] = moduleEnabled
+        ? { enabled: true, quota: parsedQuota }
+        : { enabled: false, quota: { value: 0, unlimited: false } };
+    }
+  } else if (
+    rawCanAcceptBookings ||
+    (isAddon && isPositiveQuota(rawMaxBookableResources))
+  ) {
+    // Smart Legacy Hydration: infer sub-modules from plan vertical/slug/flags
+    // without wiping existing quotas or turning on unrelated modules.
+    const legacyQuota: PlanQuotaField = isPositiveQuota(rawMaxBookableResources)
+      ? { ...rawMaxBookableResources }
+      : { value: Math.max(1, fallbackBookable || 2), unlimited: false };
+    const slugHints = `${slug} ${title} ${String(plan.plan_scope || '')}`.toLowerCase();
+    const isFleetPlan = /\b(bus|fleet|vehicle|transport|taxi|sumo|travel|charter)\b/.test(
+      slugHints
+    );
+    const isStudyPlan = /\b(study|library|desk|cowork|reading)\b/.test(slugHints);
+    const isEventPlan = /\b(event|concert|festival|ticket)\b/.test(slugHints);
+    const isHotelOnlyPlan =
+      (applicableRootKeys.length === 1 && applicableRootKeys[0] === 'hotel_stay') ||
+      (/\b(stay|hotel|homestay|lodge|resort|guesthouse)\b/.test(slugHints) &&
+        !applicableRootKeys.includes('booking_venue'));
+    const isTurfVenuePlan =
+      (applicableRootKeys.includes('booking_venue') && !isFleetPlan && !isHotelOnlyPlan) ||
+      /\b(turf|court|sport|venue|hall|booking)\b/.test(slugHints);
+
+    if (isFleetPlan) {
+      hydratedBookingModules.fleet_routes = { enabled: true, quota: { ...legacyQuota } };
+    } else if (isStudyPlan) {
+      hydratedBookingModules.study_desks = { enabled: true, quota: { ...legacyQuota } };
+    } else if (isEventPlan) {
+      hydratedBookingModules.ticketed_events = { enabled: true, quota: { ...legacyQuota } };
+    } else if (isHotelOnlyPlan) {
+      hydratedBookingModules.hotel_rooms = { enabled: true, quota: { ...legacyQuota } };
+    } else if (isTurfVenuePlan) {
+      hydratedBookingModules.turfs_courts = { enabled: true, quota: { ...legacyQuota } };
+      hydratedBookingModules.halls_venues = { enabled: true, quota: { ...legacyQuota } };
+      if (rawCanUseSeatBuilder) {
+        hydratedBookingModules.fleet_routes = { enabled: true, quota: { ...legacyQuota } };
+      }
+      if (rawHotelMultiRoom) {
+        hydratedBookingModules.hotel_rooms = { enabled: true, quota: { ...legacyQuota } };
+      }
+    } else {
+      if (rawHotelMultiRoom) {
+        hydratedBookingModules.hotel_rooms = { enabled: true, quota: { ...legacyQuota } };
+      }
+      if (rawCanUseSeatBuilder) {
+        hydratedBookingModules.fleet_routes = { enabled: true, quota: { ...legacyQuota } };
+      }
+      if (
+        (!rawHotelMultiRoom && !rawCanUseSeatBuilder) ||
+        applicableRootKeys.includes('*')
+      ) {
+        hydratedBookingModules.turfs_courts = { enabled: true, quota: { ...legacyQuota } };
+        hydratedBookingModules.halls_venues = { enabled: true, quota: { ...legacyQuota } };
+      }
+    }
+  }
+
+  const bookingParentAllowed = isAddon
+    ? true
+    : hasExplicitBookingModules
+      ? BOOKING_SUB_MODULE_KEYS.some((k) => hydratedBookingModules[k].enabled)
+      : rawCanAcceptBookings;
+  const derivedBookings = deriveBookingAggregatesFromModules(
+    bookingParentAllowed,
+    hydratedBookingModules,
+    isAddon
+  );
+  const canAcceptBookings = isAddon
+    ? Boolean(rawCanAcceptBookings || derivedBookings.can_accept_bookings)
+    : derivedBookings.can_accept_bookings;
+  const hotelMultiRoom = isAddon
+    ? Boolean(rawHotelMultiRoom || derivedBookings.hotel_multi_room)
+    : derivedBookings.hotel_multi_room;
+  const canUseSeatBuilder = isAddon
+    ? Boolean(rawCanUseSeatBuilder || derivedBookings.can_use_seat_builder)
+    : derivedBookings.can_use_seat_builder;
+  const maxBookableResources = isAddon
+    ? isPositiveQuota(derivedBookings.max_bookable_resources)
+      ? derivedBookings.max_bookable_resources
+      : rawMaxBookableResources
+    : derivedBookings.max_bookable_resources;
+  const bookingModules = derivedBookings.modules;
   const printOrder = readBoolFlag(
     [ent.print_order, feat.print_online_orders, ent.print_ordering],
     false
@@ -1953,6 +2303,7 @@ export function hydratePlanFormState(
     can_use_seat_builder: isAddon
       ? canUseSeatBuilder
       : Boolean(canAcceptBookings && canUseSeatBuilder),
+    booking_modules: bookingModules,
     print_order: printOrder,
     print_custom_digital: isAddon
       ? printCustomDigital
@@ -2328,25 +2679,58 @@ export function serializePlanFormState(
       features.pick_n_drop_merchant_dispatch = true;
     }
 
+    const addonDerivedBookings = deriveBookingAggregatesFromModules(
+      true,
+      state.booking_modules,
+      true
+    );
+    const addonEffectiveBookQuota = isPositiveQuota(
+      addonDerivedBookings.max_bookable_resources
+    )
+      ? addonDerivedBookings.max_bookable_resources
+      : state.max_bookable_resources;
     const addonGrantsBookings =
       Boolean(state.can_accept_bookings) ||
-      isPositiveQuota(state.max_bookable_resources);
+      addonDerivedBookings.can_accept_bookings ||
+      isPositiveQuota(addonEffectiveBookQuota);
     if (addonGrantsBookings) {
-      const bCap = isPositiveQuota(state.max_bookable_resources)
-        ? quotaToEnt(state.max_bookable_resources)
+      const bCap = isPositiveQuota(addonEffectiveBookQuota)
+        ? quotaToEnt(addonEffectiveBookQuota)
         : null;
-      entitlements.bookings = { enabled: true, limit: bCap };
+      const serializedAddonModules: Partial<
+        Record<BookingSubModuleKey, BookingSubModuleConfig>
+      > = {};
+      for (const k of BOOKING_SUB_MODULE_KEYS) {
+        const mod = addonDerivedBookings.modules[k];
+        if (!mod.enabled && !isPositiveQuota(mod.quota)) continue;
+        const meta = BOOKING_SUB_MODULE_META[k];
+        serializedAddonModules[k] = {
+          enabled: true,
+          limit: isPositiveQuota(mod.quota) ? quotaToEnt(mod.quota) : null,
+        };
+        features[meta.featureKey] = true;
+        if (isPositiveQuota(mod.quota)) {
+          limits[meta.limitKey] = quotaToLimit(mod.quota);
+        }
+      }
+      entitlements.bookings = {
+        enabled: true,
+        limit: bCap,
+        ...(Object.keys(serializedAddonModules).length > 0
+          ? { modules: serializedAddonModules }
+          : {}),
+      };
       features.booking_slots = true;
       features.table_bookings = true;
     }
-    if (isPositiveQuota(state.max_bookable_resources)) {
-      limits.max_bookable_resources = quotaToLimit(state.max_bookable_resources);
-      limits.max_booking_resources = quotaToLimit(state.max_bookable_resources);
+    if (isPositiveQuota(addonEffectiveBookQuota)) {
+      limits.max_bookable_resources = quotaToLimit(addonEffectiveBookQuota);
+      limits.max_booking_resources = quotaToLimit(addonEffectiveBookQuota);
     }
-    if (state.hotel_multi_room) {
+    if (state.hotel_multi_room || addonDerivedBookings.hotel_multi_room) {
       features.hotel_multi_room = true;
     }
-    if (state.can_use_seat_builder) {
+    if (state.can_use_seat_builder || addonDerivedBookings.can_use_seat_builder) {
       features.seat_builder = true;
     }
     if (state.print_order) {
@@ -2452,19 +2836,62 @@ export function serializePlanFormState(
       restaurantEnabled && state.restaurant_table_booking
     );
 
-    const bookingsEnabled = Boolean(state.can_accept_bookings);
+    const derivedBaseBookings = deriveBookingAggregatesFromModules(
+      Boolean(state.can_accept_bookings),
+      state.booking_modules,
+      false
+    );
+    const bookingsEnabled = derivedBaseBookings.can_accept_bookings;
     const bookEntQuota = bookingsEnabled
-      ? quotaToEnt(state.max_bookable_resources)
+      ? quotaToEnt(derivedBaseBookings.max_bookable_resources)
       : 0;
     const bookLimQuota = bookingsEnabled
-      ? quotaToLimit(state.max_bookable_resources)
+      ? quotaToLimit(derivedBaseBookings.max_bookable_resources)
       : 0;
-    const seatBuilderEnabled = Boolean(
-      bookingsEnabled && state.can_use_seat_builder
-    );
-    const hotelMultiRoomEnabled = Boolean(
-      bookingsEnabled && state.hotel_multi_room
-    );
+    const seatBuilderEnabled = derivedBaseBookings.can_use_seat_builder;
+    const hotelMultiRoomEnabled = derivedBaseBookings.hotel_multi_room;
+
+    const serializedBookingModules: Record<
+      BookingSubModuleKey,
+      BookingSubModuleConfig
+    > = {
+      turfs_courts: {
+        enabled: derivedBaseBookings.modules.turfs_courts.enabled,
+        limit: derivedBaseBookings.modules.turfs_courts.enabled
+          ? quotaToEnt(derivedBaseBookings.modules.turfs_courts.quota)
+          : 0,
+      },
+      halls_venues: {
+        enabled: derivedBaseBookings.modules.halls_venues.enabled,
+        limit: derivedBaseBookings.modules.halls_venues.enabled
+          ? quotaToEnt(derivedBaseBookings.modules.halls_venues.quota)
+          : 0,
+      },
+      study_desks: {
+        enabled: derivedBaseBookings.modules.study_desks.enabled,
+        limit: derivedBaseBookings.modules.study_desks.enabled
+          ? quotaToEnt(derivedBaseBookings.modules.study_desks.quota)
+          : 0,
+      },
+      hotel_rooms: {
+        enabled: derivedBaseBookings.modules.hotel_rooms.enabled,
+        limit: derivedBaseBookings.modules.hotel_rooms.enabled
+          ? quotaToEnt(derivedBaseBookings.modules.hotel_rooms.quota)
+          : 0,
+      },
+      fleet_routes: {
+        enabled: derivedBaseBookings.modules.fleet_routes.enabled,
+        limit: derivedBaseBookings.modules.fleet_routes.enabled
+          ? quotaToEnt(derivedBaseBookings.modules.fleet_routes.quota)
+          : 0,
+      },
+      ticketed_events: {
+        enabled: derivedBaseBookings.modules.ticketed_events.enabled,
+        limit: derivedBaseBookings.modules.ticketed_events.enabled
+          ? quotaToEnt(derivedBaseBookings.modules.ticketed_events.quota)
+          : 0,
+      },
+    };
 
     const printEnabled = Boolean(state.print_order);
     const printCustomDigitalEnabled = Boolean(
@@ -2556,6 +2983,7 @@ export function serializePlanFormState(
       bookings: {
         enabled: bookingsEnabled,
         limit: bookEntQuota,
+        modules: serializedBookingModules,
       },
       real_estate_poly: {
         enabled: realEstatePolyEnabled,
@@ -2599,8 +3027,13 @@ export function serializePlanFormState(
       print_custom_digital: printCustomDigitalEnabled,
       booking_slots: bookingsEnabled,
       table_bookings: bookingsEnabled,
+      booking_turfs_courts: serializedBookingModules.turfs_courts.enabled,
+      booking_halls_venues: serializedBookingModules.halls_venues.enabled,
+      booking_study_desks: serializedBookingModules.study_desks.enabled,
       hotel_multi_room: hotelMultiRoomEnabled,
+      booking_fleet_routes: serializedBookingModules.fleet_routes.enabled,
       seat_builder: seatBuilderEnabled,
+      booking_ticketed_events: serializedBookingModules.ticketed_events.enabled,
       pick_n_drop_dispatch: Boolean(state.pnd_dispatch),
       pick_n_drop_merchant_dispatch: Boolean(state.pnd_dispatch),
       real_estate_polygon: realEstatePolyEnabled,
@@ -2631,6 +3064,24 @@ export function serializePlanFormState(
       max_menu_items: menuLimQuota,
       max_bookable_resources: bookLimQuota,
       max_booking_resources: bookLimQuota,
+      max_turfs_courts: derivedBaseBookings.modules.turfs_courts.enabled
+        ? quotaToLimit(derivedBaseBookings.modules.turfs_courts.quota)
+        : 0,
+      max_halls_venues: derivedBaseBookings.modules.halls_venues.enabled
+        ? quotaToLimit(derivedBaseBookings.modules.halls_venues.quota)
+        : 0,
+      max_study_desks: derivedBaseBookings.modules.study_desks.enabled
+        ? quotaToLimit(derivedBaseBookings.modules.study_desks.quota)
+        : 0,
+      max_hotel_rooms: derivedBaseBookings.modules.hotel_rooms.enabled
+        ? quotaToLimit(derivedBaseBookings.modules.hotel_rooms.quota)
+        : 0,
+      max_fleet_routes: derivedBaseBookings.modules.fleet_routes.enabled
+        ? quotaToLimit(derivedBaseBookings.modules.fleet_routes.quota)
+        : 0,
+      max_ticketed_events: derivedBaseBookings.modules.ticketed_events.enabled
+        ? quotaToLimit(derivedBaseBookings.modules.ticketed_events.quota)
+        : 0,
       max_staff_members: staffLimQuota,
       max_monthly_bulletins: bulLimQuota,
       max_active_bulletins: activeBulLimQuota,
@@ -2645,6 +3096,26 @@ export function serializePlanFormState(
   }
 
   // Top-level mirrored columns (non-negative integers for DB CHECK compatibility)
+  const finalBookingSummary = deriveBookingAggregatesFromModules(
+    isAddon ? true : Boolean(state.can_accept_bookings),
+    state.booking_modules,
+    isAddon
+  );
+  const topCanAcceptBookings = isAddon
+    ? Boolean(
+        state.can_accept_bookings ||
+          finalBookingSummary.can_accept_bookings ||
+          isPositiveQuota(state.max_bookable_resources)
+      )
+    : finalBookingSummary.can_accept_bookings;
+  const topCanUseSeatBuilder = isAddon
+    ? Boolean(state.can_use_seat_builder || finalBookingSummary.can_use_seat_builder)
+    : finalBookingSummary.can_use_seat_builder;
+  const topBookingQuotaSource = isAddon
+    ? isPositiveQuota(finalBookingSummary.max_bookable_resources)
+      ? finalBookingSummary.max_bookable_resources
+      : state.max_bookable_resources
+    : finalBookingSummary.max_bookable_resources;
   const topMonthlyBulletins = state.can_post_bulletin
     ? quotaToNonNegativeColumn(state.monthly_bulletin_posts, 500)
     : 0;
@@ -2656,8 +3127,8 @@ export function serializePlanFormState(
         500
       )
     : 0;
-  const topBookableResources = state.can_accept_bookings
-    ? quotaToNonNegativeColumn(state.max_bookable_resources, 500)
+  const topBookableResources = topCanAcceptBookings
+    ? quotaToNonNegativeColumn(topBookingQuotaSource, 500)
     : 0;
   const topGalleryPhotos = isAddon
     ? quotaToNonNegativeColumn(state.max_gallery_photos, 50)
@@ -2728,10 +3199,8 @@ export function serializePlanFormState(
     max_youtube_videos_per_listing: topMaxYoutubeVideosPerListing,
     max_gallery_photos: topGalleryPhotos,
     max_360_views: top360Views,
-    can_accept_bookings: Boolean(state.can_accept_bookings),
-    can_use_seat_builder: Boolean(
-      (isAddon || state.can_accept_bookings) && state.can_use_seat_builder
-    ),
+    can_accept_bookings: topCanAcceptBookings,
+    can_use_seat_builder: topCanUseSeatBuilder,
     max_bookable_resources: topBookableResources,
     can_use_pos: Boolean(state.can_use_pos),
     entitlements,
@@ -2829,11 +3298,46 @@ export function computeStackedEntitlements(
     addonState.max_menu_items,
     safeQty
   );
-  const max_bookable_resources = addQuotaFields(
-    basePlanState.max_bookable_resources,
-    addonState.max_bookable_resources,
-    safeQty
+  const stackedBookingModules = createEmptyBookingModules();
+  for (const k of BOOKING_SUB_MODULE_KEYS) {
+    const baseMod = basePlanState.booking_modules?.[k] ?? {
+      enabled: false,
+      quota: { value: 0, unlimited: false },
+    };
+    const addonMod = addonState.booking_modules?.[k] ?? {
+      enabled: false,
+      quota: { value: 0, unlimited: false },
+    };
+    const modEnabled = Boolean(
+      baseMod.enabled || addonMod.enabled || isPositiveQuota(addonMod.quota)
+    );
+    const stackedQuota = addQuotaFields(
+      baseMod.enabled ? baseMod.quota : { value: 0, unlimited: false },
+      addonMod.enabled || isPositiveQuota(addonMod.quota)
+        ? addonMod.quota
+        : { value: 0, unlimited: false },
+      safeQty
+    );
+    stackedBookingModules[k] = modEnabled
+      ? { enabled: true, quota: stackedQuota }
+      : { enabled: false, quota: { value: 0, unlimited: false } };
+  }
+  const stackedBookingDerived = deriveBookingAggregatesFromModules(
+    true,
+    stackedBookingModules,
+    false
   );
+  const hasAddonGranularBooking = BOOKING_SUB_MODULE_KEYS.some((k) => {
+    const m = addonState.booking_modules?.[k];
+    return Boolean(m?.enabled || (m && isPositiveQuota(m.quota)));
+  });
+  const max_bookable_resources = hasAddonGranularBooking
+    ? stackedBookingDerived.max_bookable_resources
+    : addQuotaFields(
+        basePlanState.max_bookable_resources,
+        addonState.max_bookable_resources,
+        safeQty
+      );
   const max_staff = addQuotaFields(
     basePlanState.max_staff,
     addonState.max_staff,
@@ -2874,11 +3378,16 @@ export function computeStackedEntitlements(
   const can_accept_bookings =
     basePlanState.can_accept_bookings ||
     addonState.can_accept_bookings ||
+    stackedBookingDerived.can_accept_bookings ||
     isPositiveQuota(addonState.max_bookable_resources);
   const hotel_multi_room =
-    basePlanState.hotel_multi_room || addonState.hotel_multi_room;
+    basePlanState.hotel_multi_room ||
+    addonState.hotel_multi_room ||
+    stackedBookingDerived.hotel_multi_room;
   const can_use_seat_builder =
-    basePlanState.can_use_seat_builder || addonState.can_use_seat_builder;
+    basePlanState.can_use_seat_builder ||
+    addonState.can_use_seat_builder ||
+    stackedBookingDerived.can_use_seat_builder;
   const print_order = basePlanState.print_order || addonState.print_order;
   const print_custom_digital =
     basePlanState.print_custom_digital || addonState.print_custom_digital;
@@ -2943,6 +3452,7 @@ export function computeStackedEntitlements(
     hotel_multi_room,
     max_bookable_resources,
     can_use_seat_builder,
+    booking_modules: stackedBookingDerived.modules,
     print_order,
     print_custom_digital,
     counter_qr_posters,
@@ -3059,12 +3569,63 @@ export function computeStackedEntitlements(
     addonState.max_menu_items,
     max_menu_items
   );
-  pushQuotaDiff(
-    'max_bookable_resources',
-    basePlanState.max_bookable_resources,
-    addonState.max_bookable_resources,
-    max_bookable_resources
-  );
+  if (hasAddonGranularBooking) {
+    for (const k of BOOKING_SUB_MODULE_KEYS) {
+      const addonMod = addonState.booking_modules?.[k];
+      if (!addonMod || (!addonMod.enabled && !isPositiveQuota(addonMod.quota))) {
+        continue;
+      }
+      const meta = BOOKING_SUB_MODULE_META[k];
+      const baseMod = basePlanState.booking_modules?.[k] ?? {
+        enabled: false,
+        quota: { value: 0, unlimited: false },
+      };
+      const effMod = stackedBookingDerived.modules[k];
+      const baseQ = baseMod.enabled ? baseMod.quota : { value: 0, unlimited: false };
+      if (isPositiveQuota(addonMod.quota)) {
+        const baseStr = baseMod.enabled ? formatQuotaLabel(baseQ) : '0';
+        const addUnit = addonMod.quota.unlimited
+          ? 'Unlimited'
+          : safeQty > 1
+            ? `${addonMod.quota.value} × ${safeQty}`
+            : String(addonMod.quota.value);
+        const effStr = formatQuotaLabel(effMod.quota);
+        diffs.push({
+          key: meta.limitKey,
+          label: meta.label,
+          kind: 'quota',
+          scopeLabel: 'Per Listing',
+          baseDisplay: baseStr,
+          addonDisplay: addonMod.quota.unlimited ? '+Unlimited' : `+${addUnit}`,
+          effectiveDisplay: effStr,
+          formulaText: baseQ.unlimited
+            ? `${meta.label}: Unlimited (Base Plan already Unlimited)`
+            : addonMod.quota.unlimited
+              ? `${meta.label}: ${baseStr} + Unlimited = Unlimited`
+              : `${meta.label}: ${baseStr} + ${addUnit} = ${effStr}`,
+        });
+      } else {
+        diffs.push({
+          key: meta.featureKey,
+          label: meta.label,
+          kind: 'feature',
+          baseDisplay: baseMod.enabled ? 'Included' : 'Off',
+          addonDisplay: 'Unlock',
+          effectiveDisplay: 'Enabled',
+          formulaText: baseMod.enabled
+            ? `${meta.label}: Already included in Base Plan`
+            : `${meta.label}: Unlocked by Add-On`,
+        });
+      }
+    }
+  } else {
+    pushQuotaDiff(
+      'max_bookable_resources',
+      basePlanState.max_bookable_resources,
+      addonState.max_bookable_resources,
+      max_bookable_resources
+    );
+  }
 
   const pushFeatureDiff = (
     key: string,
@@ -3573,12 +4134,39 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
     lines.push('1-Tap Pick N Drop Courier Dispatch');
   }
   if (state.can_accept_bookings) {
-    const unitLabel = isPositiveQuota(state.max_bookable_resources)
-      ? ` (${prefix}${formatQuotaLabel(state.max_bookable_resources)} Units)`
-      : '';
-    lines.push(
-      `Online Bookings Engine${unitLabel}${state.can_use_seat_builder ? ' + 2D Seat Builder' : ''}`
+    const enabledSubKeys = BOOKING_SUB_MODULE_KEYS.filter(
+      (k) => state.booking_modules?.[k]?.enabled
     );
+    if (enabledSubKeys.length > 0) {
+      for (const k of enabledSubKeys) {
+        const mod = state.booking_modules[k];
+        const meta = BOOKING_SUB_MODULE_META[k];
+        if (mod.quota.unlimited) {
+          lines.push(
+            state.is_addon
+              ? `+Unlimited ${meta.pluralUnit}`
+              : `Unlimited ${meta.pluralUnit}`
+          );
+        } else if (mod.quota.value > 0) {
+          const unitNoun =
+            mod.quota.value === 1 ? meta.singularUnit : meta.pluralUnit;
+          lines.push(
+            state.is_addon
+              ? `+${mod.quota.value} ${unitNoun}`
+              : `Up to ${mod.quota.value} ${unitNoun}`
+          );
+        } else {
+          lines.push(meta.label);
+        }
+      }
+    } else {
+      const unitLabel = isPositiveQuota(state.max_bookable_resources)
+        ? ` (${prefix}${formatQuotaLabel(state.max_bookable_resources)} Units)`
+        : '';
+      lines.push(
+        `Online Bookings Engine${unitLabel}${state.can_use_seat_builder ? ' + 2D Seat Builder' : ''}`
+      );
+    }
   }
   if (state.print_order) {
     lines.push('Online Print & Digital Order Desk');

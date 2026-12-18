@@ -91,7 +91,17 @@ export interface ListingBookingResource {
   peak_end_hour?: number | null;
   base_hourly_rate_inr?: number | null;
   peak_hourly_rate_inr?: number | null;
-  resource_type?: 'turf_pitch' | 'venue_hall' | 'court' | 'studio' | 'equipment' | null;
+  resource_type?:
+    | 'turf_pitch'
+    | 'venue_hall'
+    | 'court'
+    | 'studio'
+    | 'equipment'
+    | 'study_desk'
+    | 'hotel_room'
+    | 'ticketed_event'
+    | string
+    | null;
   surface_type?: string | null;
   team_size_label?: string | null;
   deposit_percent?: number | null;

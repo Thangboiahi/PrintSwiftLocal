@@ -16,6 +16,8 @@ import {
   normalizeSubscribablePlanRoles,
 } from '@/lib/auth/role-registry';
 import {
+  BOOKING_SUB_MODULE_KEYS,
+  BOOKING_SUB_MODULE_META,
   PLAN_VERTICAL_OPTIONS,
   formatQuotaLabel,
   hydratePlanFormState,
@@ -423,22 +425,58 @@ export function extractPlanDisplayPerks(
   }
 
   if (state.can_accept_bookings) {
-    const hasResources = isPositiveQuotaField(state.max_bookable_resources);
-    const val = hasResources ? formatQuotaLabel(state.max_bookable_resources) : null;
-    const extras: string[] = [];
-    if (state.can_use_seat_builder) extras.push('2D Seat Map');
-    if (state.hotel_multi_room) extras.push('Multi-Room');
-    const extraSuffix = extras.length > 0 ? ` + ${extras.join(' & ')}` : '';
-    perks.push({
-      key: 'bookings',
-      label: 'Online Bookings',
-      valueLabel: val ? `${prefix}${val} / listing` : 'Enabled',
-      scope: 'per_listing',
-      category: 'bookings',
-      text: val
-        ? `Up to ${prefix}${val} Bookable Resources / listing${extraSuffix}`
-        : `Online Bookings Engine${extraSuffix}`,
-    });
+    const enabledSubKeys = BOOKING_SUB_MODULE_KEYS.filter((subKey) =>
+      Boolean(state.booking_modules?.[subKey]?.enabled)
+    );
+    if (enabledSubKeys.length > 0) {
+      for (const subKey of enabledSubKeys) {
+        const meta = BOOKING_SUB_MODULE_META[subKey];
+        const q = state.booking_modules[subKey].quota;
+        const val = formatQuotaLabel(q);
+        const unitName =
+          !q.unlimited && q.value === 1 ? meta.singularUnit : meta.pluralUnit;
+        const text = q.unlimited
+          ? state.is_addon
+            ? `+Unlimited ${meta.pluralUnit} / listing`
+            : `Unlimited ${meta.pluralUnit}`
+          : q.value > 0
+            ? state.is_addon
+              ? `+${val} ${unitName} / listing`
+              : `Up to ${val} ${unitName}`
+            : `${meta.label} Enabled`;
+
+        perks.push({
+          key: `booking_${subKey}`,
+          label: meta.label,
+          valueLabel:
+            q.unlimited || q.value > 0
+              ? `${prefix}${val} / listing`
+              : 'Enabled',
+          scope: 'per_listing',
+          category: 'bookings',
+          text,
+        });
+      }
+    } else {
+      const hasResources = isPositiveQuotaField(state.max_bookable_resources);
+      const val = hasResources
+        ? formatQuotaLabel(state.max_bookable_resources)
+        : null;
+      const extras: string[] = [];
+      if (state.can_use_seat_builder) extras.push('2D Seat Map');
+      if (state.hotel_multi_room) extras.push('Multi-Room');
+      const extraSuffix = extras.length > 0 ? ` + ${extras.join(' & ')}` : '';
+      perks.push({
+        key: 'bookings',
+        label: 'Online Bookings',
+        valueLabel: val ? `${prefix}${val} / listing` : 'Enabled',
+        scope: 'per_listing',
+        category: 'bookings',
+        text: val
+          ? `Up to ${prefix}${val} Bookable Resources / listing${extraSuffix}`
+          : `Online Bookings Engine${extraSuffix}`,
+      });
+    }
   }
 
   if (state.can_use_pos) {
@@ -644,4 +682,38 @@ export function getPlanRoleVerticalBadge(
   }
 
   return formatCanonicalRoleLabels(roles);
+}
+
+/**
+ * Returns exact per-module booking limit labels for comparison tables and summaries
+ * (e.g., ["Up to 2 Turfs / Courts", "Up to 4 Fleet Routes & 2D Seat Maps"]).
+ * Falls back cleanly to the legacy aggregate label only when no sub-modules are defined.
+ */
+export function formatBookingSubModuleChips(
+  input: PlanFormState | Record<string, unknown>
+): string[] {
+  const state = resolvePlanFormStateForDisplay(input);
+  if (!state.can_accept_bookings) return [];
+
+  const enabledSubKeys = BOOKING_SUB_MODULE_KEYS.filter((subKey) =>
+    Boolean(state.booking_modules?.[subKey]?.enabled)
+  );
+  if (enabledSubKeys.length > 0) {
+    return enabledSubKeys.map((subKey) => {
+      const meta = BOOKING_SUB_MODULE_META[subKey];
+      const q = state.booking_modules[subKey].quota;
+      if (q.unlimited) return `Unlimited ${meta.pluralUnit}`;
+      if (q.value > 0) {
+        const unitName = q.value === 1 ? meta.singularUnit : meta.pluralUnit;
+        return `Up to ${q.value} ${unitName}`;
+      }
+      return meta.shortLabel;
+    });
+  }
+
+  const extras: string[] = [];
+  if (state.can_use_seat_builder) extras.push('2D Seat Map');
+  if (state.hotel_multi_room) extras.push('Multi-Room');
+  const suffix = extras.length > 0 ? ` + ${extras.join(' & ')}` : '';
+  return [`${formatQuotaLabel(state.max_bookable_resources)} Units${suffix}`];
 }

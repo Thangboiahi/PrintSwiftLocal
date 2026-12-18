@@ -36,6 +36,7 @@ import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { toast } from '@/components/ui/ToastProvider';
 import { TargetUsersPicker } from '@/components/workspaces/superadmin/TargetUsersPicker';
+import { BookingSubModulesEditor } from '@/components/workspaces/superadmin/BookingSubModulesEditor';
 import {
   MULTI_ROLE_PARTNER_HELPER,
 } from '@/lib/auth/role-registry';
@@ -46,11 +47,15 @@ import {
   getPlanRoleVerticalBadge,
 } from '@/lib/subscriptions/plan-perks';
 import {
+  BOOKING_SUB_MODULE_KEYS,
+  BOOKING_SUB_MODULE_META,
   PLAN_QUICK_TEMPLATES,
   PLAN_ROLE_OPTIONS,
   PLAN_VERTICAL_OPTIONS,
   QUOTA_SCOPE_META,
   VERTICAL_CAPABILITY_MAP,
+  createEmptyBookingModules,
+  deriveBookingAggregatesFromModules,
   slugifyPlanTitle,
   type PlanCapabilityFieldKey,
   type PlanFormState,
@@ -160,6 +165,7 @@ const FIELD_TO_VERTICAL_CARD: Partial<Record<PlanCapabilityFieldKey, VerticalCar
   can_use_pos: 'pos_desk',
   pnd_dispatch: 'pnd_dispatch',
   can_accept_bookings: 'bookings_venues',
+  booking_modules: 'bookings_venues',
   hotel_multi_room: 'bookings_venues',
   max_bookable_resources: 'bookings_venues',
   can_use_seat_builder: 'bookings_venues',
@@ -179,6 +185,11 @@ function lockBasePlanState(state: PlanFormState): PlanFormState {
   const hasRealEstateSlots =
     state.max_real_estate_listings.unlimited ||
     state.max_real_estate_listings.value > 0;
+  const bookingAgg = deriveBookingAggregatesFromModules(
+    Boolean(state.can_accept_bookings),
+    state.booking_modules || createEmptyBookingModules(),
+    false
+  );
   return {
     ...state,
     is_addon: false,
@@ -186,10 +197,15 @@ function lockBasePlanState(state: PlanFormState): PlanFormState {
       state.plan_scope && state.plan_scope !== 'addon_pack'
         ? state.plan_scope
         : 'merchant_all_in_one',
+    booking_modules: bookingAgg.modules,
+    can_accept_bookings: bookingAgg.can_accept_bookings,
+    can_use_seat_builder: bookingAgg.can_use_seat_builder,
+    hotel_multi_room: bookingAgg.hotel_multi_room,
+    max_bookable_resources: bookingAgg.max_bookable_resources,
     pos_barcode_billing: Boolean(state.can_use_pos),
     inventory_sku_scan: Boolean(state.shop_basket_checkout),
     qr_checkin_gate: Boolean(
-      state.can_accept_bookings ||
+      bookingAgg.can_accept_bookings ||
         state.shop_basket_checkout ||
         state.restaurant_menu_ordering ||
         state.print_order ||
@@ -837,7 +853,11 @@ export function BasePlanEditorModal({
 
   const renderVerticalCard = (card: VerticalCardId) => {
     switch (card) {
-      case 'bookings_venues':
+      case 'bookings_venues': {
+        const modulesMap = state.booking_modules || createEmptyBookingModules();
+        const enabledSubCount = BOOKING_SUB_MODULE_KEYS.filter((k) =>
+          Boolean(modulesMap[k]?.enabled)
+        ).length;
         return (
           <div
             key={card}
@@ -845,55 +865,102 @@ export function BasePlanEditorModal({
           >
             <PillSwitch
               label="Online Bookings & Venues"
-              description="Powers /bookings slots, rooms, courts, bus seats & study desks"
-              badge="Bookings"
-              checked={state.can_accept_bookings}
-              onChange={(next) =>
-                setState((prev) => ({
-                  ...prev,
-                  can_accept_bookings: next,
-                  max_bookable_resources: next
-                    ? !prev.max_bookable_resources.unlimited &&
-                      prev.max_bookable_resources.value <= 0
-                      ? { value: 5, unlimited: false }
-                      : prev.max_bookable_resources
-                    : { value: 0, unlimited: false },
-                  can_use_seat_builder: next ? prev.can_use_seat_builder : false,
-                  hotel_multi_room: next ? prev.hotel_multi_room : false,
-                }))
+              description="Enable specific booking sub-modules and set exact per-listing unit limits below"
+              badge={
+                state.can_accept_bookings && enabledSubCount > 0
+                  ? `${enabledSubCount} / 6 Active`
+                  : 'Bookings'
               }
+              checked={Boolean(state.can_accept_bookings)}
+              onChange={(next) =>
+                setState((prev) => {
+                  if (!next) {
+                    const emptyAgg = deriveBookingAggregatesFromModules(
+                      false,
+                      createEmptyBookingModules(),
+                      false
+                    );
+                    return {
+                      ...prev,
+                      booking_modules: emptyAgg.modules,
+                      can_accept_bookings: false,
+                      can_use_seat_builder: false,
+                      hotel_multi_room: false,
+                      max_bookable_resources: emptyAgg.max_bookable_resources,
+                    };
+                  }
+                  const curMap =
+                    prev.booking_modules || createEmptyBookingModules();
+                  const alreadyAny = BOOKING_SUB_MODULE_KEYS.some((k) =>
+                    Boolean(curMap[k]?.enabled)
+                  );
+                  let nextMap = curMap;
+                  if (!alreadyAny) {
+                    const roots = prev.applicable_root_keys || [];
+                    const isHotelOnly =
+                      roots.includes('hotel_stay') &&
+                      !roots.includes('*') &&
+                      !roots.includes('booking_venue');
+                    nextMap = createEmptyBookingModules();
+                    if (isHotelOnly) {
+                      nextMap.hotel_rooms = {
+                        enabled: true,
+                        quota: {
+                          value: BOOKING_SUB_MODULE_META.hotel_rooms.defaultOnLimit,
+                          unlimited: false,
+                        },
+                      };
+                    } else {
+                      nextMap.turfs_courts = {
+                        enabled: true,
+                        quota: {
+                          value: BOOKING_SUB_MODULE_META.turfs_courts.defaultOnLimit,
+                          unlimited: false,
+                        },
+                      };
+                      nextMap.halls_venues = {
+                        enabled: true,
+                        quota: {
+                          value: BOOKING_SUB_MODULE_META.halls_venues.defaultOnLimit,
+                          unlimited: false,
+                        },
+                      };
+                    }
+                  }
+                  const agg = deriveBookingAggregatesFromModules(
+                    true,
+                    nextMap,
+                    false
+                  );
+                  return {
+                    ...prev,
+                    booking_modules: agg.modules,
+                    can_accept_bookings: agg.can_accept_bookings,
+                    can_use_seat_builder: agg.can_use_seat_builder,
+                    hotel_multi_room: agg.hotel_multi_room,
+                    max_bookable_resources: agg.max_bookable_resources,
+                  };
+                })
+              }
+              testId="plan-toggle-can-accept-bookings"
             />
             {state.can_accept_bookings && (
-              <div className="space-y-2 pl-2 border-l-2 border-[var(--ps-accent)]/30">
-                <QuotaCapRow
-                  quotaKey="max_bookable_resources"
-                  quota={state.max_bookable_resources}
-                  onChange={(q) =>
-                    setState((prev) => ({ ...prev, max_bookable_resources: q }))
-                  }
-                />
-                <PillSwitch
-                  label="2D Seat & Desk Map Builder"
-                  description="Interactive bus, coach & study-desk seat layout designer"
-                  badge="Sub-Module"
-                  checked={state.can_use_seat_builder}
-                  onChange={(next) =>
-                    setState((prev) => ({ ...prev, can_use_seat_builder: next }))
-                  }
-                />
-                <PillSwitch
-                  label="Hotel Multi-Room Inventory"
-                  description="Nightly stay availability, room types & check-in OTP desk"
-                  badge="Sub-Module"
-                  checked={state.hotel_multi_room}
-                  onChange={(next) =>
-                    setState((prev) => ({ ...prev, hotel_multi_room: next }))
+              <div className="pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                <BookingSubModulesEditor
+                  mode="base"
+                  modules={state.booking_modules}
+                  maxBookableResources={state.max_bookable_resources}
+                  canUseSeatBuilder={Boolean(state.can_use_seat_builder)}
+                  hotelMultiRoom={Boolean(state.hotel_multi_room)}
+                  onChange={(patch) =>
+                    setState((prev) => ({ ...prev, ...patch }))
                   }
                 />
               </div>
             )}
           </div>
         );
+      }
 
       case 'shop_catalogue':
         return (

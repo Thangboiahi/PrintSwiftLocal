@@ -58,6 +58,7 @@ import {
   computePerDayPrice,
   computeSavingsVsMonthlyPerDay,
   extractPlanDisplayPerks,
+  formatBookingSubModuleChips,
   formatPerDayPrice,
   formatPeriodCycleSuffix,
   getPlanRoleVerticalBadge,
@@ -2053,27 +2054,30 @@ export function PricingComparisonClient({
 
                   {anyBookings && (
                     <tr>
-                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)] align-top">
                         <div>Online Bookings &amp; Venues</div>
                         <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                          Per listing
+                          Per listing · granular modules
                         </div>
                       </td>
                       {filteredPlans.map((p) => {
-                        const extras: string[] = [];
-                        if (p.planState.can_use_seat_builder) extras.push('Seat Map');
-                        if (p.planState.hotel_multi_room) extras.push('Multi-Room');
+                        const bookingLabels = formatBookingSubModuleChips(
+                          p.planState
+                        );
                         return (
-                          <td key={p.id} className="py-3 px-4">
-                            {p.planState.can_accept_bookings ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
-                                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                                <span>
-                                  {formatQuotaLabel(p.planState.max_bookable_resources)}{' '}
-                                  Units
-                                  {extras.length > 0 ? ` + ${extras.join(' & ')}` : ''}
-                                </span>
-                              </span>
+                          <td key={p.id} className="py-3 px-4 align-top">
+                            {bookingLabels.length > 0 ? (
+                              <ul className="space-y-1">
+                                {bookingLabels.map((label) => (
+                                  <li
+                                    key={label}
+                                    className="inline-flex w-full items-start gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300 leading-snug"
+                                  >
+                                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                    <span>{label}</span>
+                                  </li>
+                                ))}
+                              </ul>
                             ) : (
                               <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
                                 <Minus className="h-4 w-4" />

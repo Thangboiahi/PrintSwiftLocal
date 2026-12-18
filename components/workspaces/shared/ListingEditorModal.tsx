@@ -72,10 +72,7 @@ import {
   normalizeDaywiseHours,
   type DaywiseHoursMap,
 } from '@/lib/hours/daywise';
-import {
-  LISTING_BOOKING_MODE_OPTIONS,
-  type ListingBookingMode,
-} from '@/lib/bookings/bus-types';
+import type { ListingBookingMode } from '@/lib/bookings/bus-types';
 import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
 import { RichTextEditor } from '@/components/ui/RichTextEditor';
 import { ScrollableTabRail } from '@/components/workspaces/superadmin/ScrollableTabRail';
@@ -155,9 +152,16 @@ import {
   resolveActiveCustomerModules,
   resolveListingCapabilities,
   resolvePrimaryCtaLabel,
+  type BookingSubModuleKey,
   type ListingFeatureConfig,
   type OwnerPlanEntitlementSnapshot,
 } from '@/lib/listings/resolve-capabilities';
+import {
+  BookingSubModulesStep3SetupCard,
+  deriveBookingModeFromSubModules,
+  getActiveBookingSubModuleKeys,
+  ListingBookingSubModulesCard,
+} from './ListingBookingSubModulesCard';
 
 export interface ListingEditorModalProps {
   isOpen: boolean;
@@ -995,6 +999,61 @@ export function ListingEditorModal({
       markDirty();
     },
     [bookingMode, markDirty, vertical]
+  );
+
+  const handleToggleBookingSubModule = useCallback(
+    (
+      key: BookingSubModuleKey,
+      nextEnabled: boolean,
+      planModules: ReturnType<typeof resolveListingCapabilities>['bookingModules']
+    ) => {
+      const currentActive = getActiveBookingSubModuleKeys(
+        featureConfig,
+        planModules,
+        vertical
+      );
+      const nextModules: Partial<Record<BookingSubModuleKey, boolean>> = {
+        ...(featureConfig.booking_modules || {}),
+      };
+      for (const k of currentActive) {
+        nextModules[k] = true;
+      }
+      nextModules[key] = nextEnabled;
+      const nextActiveKeys = (
+        Object.entries(nextModules) as Array<[BookingSubModuleKey, boolean | undefined]>
+      )
+        .filter(([, val]) => val === true)
+        .map(([k]) => k);
+
+      const derived = deriveBookingModeFromSubModules(
+        nextActiveKeys,
+        vertical,
+        bookingMode
+      );
+
+      setBookingEnabled(derived.bookingEnabled);
+      setBookingMode(derived.bookingMode);
+      setFeatureConfig((prev) => ({
+        ...prev,
+        bookings: derived.bookingEnabled,
+        booking_modules: nextModules,
+      }));
+      setBundle((prev) => ({
+        ...prev,
+        booking: {
+          ...prev.booking,
+          isActive: derived.bookingEnabled,
+        },
+        hotel: {
+          ...prev.hotel,
+          isAcceptingBookings: Boolean(
+            nextModules.hotel_rooms || (vertical === 'hotel_stay' && derived.bookingEnabled)
+          ),
+        },
+      }));
+      markDirty();
+    },
+    [bookingMode, featureConfig, markDirty, vertical]
   );
 
   // Keep Step 3 vertical switches bidirectionally synced with Step 2 Feature Switchboard.
@@ -2218,12 +2277,37 @@ export function ListingEditorModal({
       canDelegateStaff: allowedByType('staffing'),
       canDispatchPickNDrop: allowedByType('pick_n_drop'),
     };
+    const rawServerEnt = serverEffectiveEntitlements as unknown as Record<string, unknown> | null;
+    const rawV15bEnt = v15bEntitlements as unknown as Record<string, unknown> | null;
     return {
       isSuperAdminBypass:
         !formEntitlements &&
         (isPrivilegedOfficialRole || Boolean(v15bEntitlements.is_super_admin_bypass)),
       isOfficialBypass: vertical === 'public_civic' && isPrivilegedOfficialRole,
       planName: workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel,
+      bookings:
+        (rawServerEnt?.bookings as OwnerPlanEntitlementSnapshot['bookings']) ??
+        (rawV15bEnt?.bookings as OwnerPlanEntitlementSnapshot['bookings']) ??
+        null,
+      features:
+        (verticalMatrixInput.features as OwnerPlanEntitlementSnapshot['features']) ??
+        null,
+      limits:
+        (verticalMatrixInput.limits as OwnerPlanEntitlementSnapshot['limits']) ??
+        null,
+      can_accept_bookings:
+        bound.canAcceptBookings &&
+        (ownerCaps.canAcceptBookings ||
+          canCheck('booking_slots') ||
+          canCheck('hotel_multi_room') ||
+          canCheck('restaurant_table_booking')),
+      can_use_seat_builder: Boolean(
+        isPrivilegedOfficialRole || ownerCaps.canUseSeatBuilder || canCheck('seat_builder')
+      ),
+      max_bookable_resources:
+        typeof ownerCaps.maxBookableResources === 'number'
+          ? ownerCaps.maxBookableResources
+          : null,
       canShopCheckout:
         bound.canShopCheckout &&
         (canCheck('shop_basket_checkout') || canCheck('can_sell_products')),
@@ -2263,11 +2347,15 @@ export function ListingEditorModal({
     can,
     hasV15bFeature,
     v15bEntitlements,
+    serverEffectiveEntitlements,
+    verticalMatrixInput,
     vertical,
     workspaceQuotaSummary?.basePlanName,
     ownerPlanTierLabel,
     ownerCaps.canAcceptBookings,
     ownerCaps.canUsePos,
+    ownerCaps.canUseSeatBuilder,
+    ownerCaps.maxBookableResources,
   ]);
 
   const setupReadiness = useMemo(
@@ -3871,6 +3959,25 @@ export function ListingEditorModal({
                   disabled={isStaffMode}
                 />
               </div>
+
+              {vertical !== 'public_civic' && vertical !== 'real_estate' && (
+                <ListingBookingSubModulesCard
+                  vertical={vertical}
+                  featureConfig={featureConfig}
+                  planBookingModules={resolvedCapabilities.bookingModules}
+                  isSuperAdmin={isPrivilegedOfficialRole}
+                  isFreeDirectoryMode={isFreeDirectoryMode}
+                  planName={workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel}
+                  disabled={isStaffMode}
+                  onToggleSubModule={(key, nextEnabled) =>
+                    handleToggleBookingSubModule(
+                      key,
+                      nextEnabled,
+                      resolvedCapabilities.bookingModules
+                    )
+                  }
+                />
+              )}
             </div>
           )}
 
@@ -4045,137 +4152,40 @@ export function ListingEditorModal({
                 </div>
               ) : (
                 <>
-                  {/* Online Booking Mode Card (shown when bookings is toggled ON or primary vertical is booking/hotel) */}
-                  {(featureConfig.bookings ||
-                    bookingEnabled ||
-                    vertical === 'booking_venue' ||
-                    vertical === 'hotel_stay') &&
-                    vertical !== 'public_civic' &&
-                    vertical !== 'real_estate' && (
-                      <div
-                        data-testid="listing-wizard-booking-mode-card"
-                        className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
-                              <CalendarDays className="w-4 h-4 text-[var(--ps-accent)]" />
-                              <span>Online Booking Mode (Universal Book Now)</span>
-                            </h4>
-                            <p className="text-[11px] text-[var(--ps-text-muted)]">
-                              Configure whether customers can reserve slots, halls, stays, appointments, or seats directly from this listing.
-                            </p>
-                          </div>
-                          <label
-                            className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] ${
-                              !ownerCaps.isLoading &&
-                              !planEntitlementSnapshot.canAcceptBookings &&
-                              !bookingEnabled &&
-                              !isSuperAdmin
-                                ? 'opacity-60 cursor-not-allowed'
-                                : 'cursor-pointer'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={bookingEnabled}
-                              disabled={
-                                !ownerCaps.isLoading &&
-                                !planEntitlementSnapshot.canAcceptBookings &&
-                                !bookingEnabled &&
-                                !isSuperAdmin
-                              }
-                              onChange={(e) => {
-                                const next = e.target.checked;
-                                if (
-                                  next &&
-                                  !ownerCaps.isLoading &&
-                                  !planEntitlementSnapshot.canAcceptBookings &&
-                                  !isSuperAdmin
-                                ) {
-                                  toast.error(
-                                    isFreeDirectoryMode
-                                      ? 'Online Bookings are disabled in Free Directory Mode. Upgrade your plan on /pricing.'
-                                      : `Your active plan (${ownerCaps.planName}) does not include Online Bookings. Upgrade your plan on /pricing.`
-                                  );
-                                  return;
-                                }
-                                handleFeatureConfigChange({
-                                  ...featureConfig,
-                                  bookings: next,
-                                });
-                              }}
-                              className="h-4 w-4 accent-emerald-600"
-                            />
-                            <span>Enable Online Bookings</span>
-                          </label>
-                        </div>
-
-                        {!ownerCaps.isLoading &&
-                          !planEntitlementSnapshot.canAcceptBookings &&
-                          !isSuperAdmin && (
-                            <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
-                              <span>
-                                {isFreeDirectoryMode
-                                  ? 'Online Bookings are locked in Free Directory Mode for this business type.'
-                                  : `Online Bookings require a plan with Bookings & Stays enabled (active: ${ownerCaps.planName}).`}
-                              </span>
-                              <Link
-                                href="/pricing"
-                                className="font-extrabold text-[var(--ps-accent)] hover:underline"
-                              >
-                                Compare Plans →
-                              </Link>
-                            </div>
-                          )}
-
-                        {bookingEnabled && (
-                          <>
-                            <CustomSelectModal
-                              label="Booking Experience Type"
-                              value={bookingMode}
-                              onChange={(val) => {
-                                if (
-                                  val === 'per_seat_matrix' &&
-                                  !ownerCaps.isLoading &&
-                                  !ownerCaps.canUseSeatBuilder &&
-                                  !isSuperAdmin
-                                ) {
-                                  toast.error(
-                                    `2D Per-Seat Matrix requires Seat Builder entitlement (not active on ${ownerCaps.planName}).`
-                                  );
-                                  return;
-                                }
-                                setBookingMode(val as ListingBookingMode);
-                                markDirty();
-                              }}
-                              options={LISTING_BOOKING_MODE_OPTIONS.filter(
-                                (opt) => opt.value !== 'none'
-                              ).map((opt) => ({
-                                value: opt.value,
-                                label:
-                                  opt.value === 'per_seat_matrix' &&
-                                  !ownerCaps.isLoading &&
-                                  !ownerCaps.canUseSeatBuilder &&
-                                  !isSuperAdmin
-                                    ? `${opt.label} (Upgrade Required)`
-                                    : opt.label,
-                                description: opt.description,
-                              }))}
-                              testId="wizard-booking-mode-select"
-                            />
-                            {bookingMode === 'per_seat_matrix' &&
-                              !ownerCaps.isLoading &&
-                              !ownerCaps.canUseSeatBuilder &&
-                              !isSuperAdmin && (
-                                <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                                  Note: Custom 2D Seat Matrix editing is locked on {ownerCaps.planName}; upgrade to customize seat layouts.
-                                </p>
-                              )}
-                          </>
-                        )}
-                      </div>
-                    )}
+                  {/* Dynamic Booking Sub-Modules Setup Panel (renders ONLY for toggled-ON sub-modules) */}
+                  {vertical !== 'public_civic' && vertical !== 'real_estate' && (
+                    <BookingSubModulesStep3SetupCard
+                      vertical={vertical}
+                      featureConfig={featureConfig}
+                      planBookingModules={resolvedCapabilities.bookingModules}
+                      bookingEnabled={bookingEnabled}
+                      bookingMode={bookingMode}
+                      isSuperAdmin={isPrivilegedOfficialRole}
+                      isFreeDirectoryMode={isFreeDirectoryMode}
+                      planName={
+                        workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel
+                      }
+                      onChangeBookingMode={(nextMode) => {
+                        const seatBuilderAllowed =
+                          isSuperAdmin ||
+                          Boolean(resolvedCapabilities.bookingModules.fleet_routes.enabled) ||
+                          Boolean(resolvedCapabilities.bookingModules.study_desks.enabled);
+                        if (
+                          nextMode === 'per_seat_matrix' &&
+                          !ownerCaps.isLoading &&
+                          !seatBuilderAllowed
+                        ) {
+                          toast.error(
+                            `2D Per-Seat Matrix requires Fleet Routes or Study Desks entitlement (not active on ${ownerCaps.planName}).`
+                          );
+                          return;
+                        }
+                        setBookingMode(nextMode);
+                        markDirty();
+                      }}
+                      onJumpToStep2={() => setActiveStep('features')}
+                    />
+                  )}
 
                   {/* Primary Vertical Setup Panel */}
                   <ListingVerticalFieldsSection

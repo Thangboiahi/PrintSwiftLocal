@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -70,6 +71,9 @@ export interface OwnerBusRoutesManagerProps {
   hubId?: string | null;
   isStaffMode?: boolean;
   canUseSeatBuilder?: boolean;
+  fleetRoutesEnabled?: boolean;
+  fleetRoutesLimit?: number | null;
+  planName?: string;
   onNotice?: (notice: {
     type: 'success' | 'error' | 'info';
     text: string;
@@ -151,6 +155,9 @@ export function OwnerBusRoutesManager({
   hubId,
   isStaffMode = false,
   canUseSeatBuilder = true,
+  fleetRoutesEnabled = true,
+  fleetRoutesLimit = null,
+  planName = 'Current Plan',
   onNotice,
 }: OwnerBusRoutesManagerProps) {
   const isHydrated = useHydrated();
@@ -163,6 +170,18 @@ export function OwnerBusRoutesManager({
   const [tickets, setTickets] = useState<BusTicketBookingRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [migrationMissing, setMigrationMissing] = useState(false);
+
+  const effectiveFleetEnabled = Boolean(fleetRoutesEnabled);
+  const effectiveSeatBuilderEnabled = Boolean(
+    fleetRoutesEnabled && canUseSeatBuilder
+  );
+  const resolvedFleetLimit: number | null =
+    typeof fleetRoutesLimit === 'number' && Number.isFinite(fleetRoutesLimit)
+      ? Math.max(0, Math.floor(fleetRoutesLimit))
+      : null;
+  const isRouteCapReached =
+    !effectiveFleetEnabled ||
+    (resolvedFleetLimit !== null && routes.length >= resolvedFleetLimit);
 
   // Route Modal State
   const [isRouteModalOpen, setIsRouteModalOpen] = useState(false);
@@ -467,7 +486,7 @@ export function OwnerBusRoutesManager({
           ? route.seat_matrix_json
           : generatePresetSeatMatrix(presetKey, route.base_fare_inr).cells;
       const dims = getMatrixDimensions(existingCells);
-      const resolvedMode: SeatPricingMode = canUseSeatBuilder
+      const resolvedMode: SeatPricingMode = effectiveSeatBuilderEnabled
         ? route.seat_pricing_mode || 'per_seat'
         : 'per_person';
       setRouteForm({
@@ -489,6 +508,20 @@ export function OwnerBusRoutesManager({
         is_active: route.is_active,
       });
     } else {
+      if (!effectiveFleetEnabled) {
+        emitNotice(
+          'error',
+          `Fleet Routes & 2D Seat Maps are not enabled on ${planName}. Upgrade your plan to add routes.`
+        );
+        return;
+      }
+      if (resolvedFleetLimit !== null && routes.length >= resolvedFleetLimit) {
+        emitNotice(
+          'error',
+          `Route limit reached (${routes.length} / ${resolvedFleetLimit} on ${planName}). Upgrade your plan to add more routes.`
+        );
+        return;
+      }
       setEditingRouteId(null);
       const built = generatePresetSeatMatrix('2x2_32', 350);
       setRouteForm({
@@ -496,12 +529,12 @@ export function OwnerBusRoutesManager({
         origin_city: 'Churachandpur (Lamka)',
         destination_city: 'Imphal',
         vehicle_category: 'ac_bus',
-        seat_layout: canUseSeatBuilder ? '2x2_32' : 'counter_quota',
-        seat_pricing_mode: canUseSeatBuilder ? 'per_seat' : 'per_person',
+        seat_layout: effectiveSeatBuilderEnabled ? '2x2_32' : 'counter_quota',
+        seat_pricing_mode: effectiveSeatBuilderEnabled ? 'per_seat' : 'per_person',
         seat_matrix_rows: built.rows,
         seat_matrix_cols: built.cols,
         seat_matrix_json: built.cells,
-        total_seats: canUseSeatBuilder ? '32' : '10',
+        total_seats: effectiveSeatBuilderEnabled ? '32' : '10',
         base_fare_inr: '350',
         estimated_duration_mins: '150',
         boarding_points: [
@@ -550,6 +583,15 @@ export function OwnerBusRoutesManager({
   };
 
   const handleSaveRoute = async () => {
+    if (!editingRouteId && isRouteCapReached) {
+      emitNotice(
+        'error',
+        !effectiveFleetEnabled
+          ? `Fleet Routes are not enabled on ${planName}. Upgrade your plan to add routes.`
+          : `Route limit reached (${routes.length} / ${resolvedFleetLimit ?? 0} on ${planName}). Upgrade your plan to add more routes.`
+      );
+      return;
+    }
     if (routeForm.route_name.trim().length < 2) {
       emitNotice('error', 'Route name is required.');
       return;
@@ -562,7 +604,7 @@ export function OwnerBusRoutesManager({
         .filter(Boolean)
         .map((name) => ({ name }));
 
-      const effectivePricingMode: SeatPricingMode = canUseSeatBuilder
+      const effectivePricingMode: SeatPricingMode = effectiveSeatBuilderEnabled
         ? routeForm.seat_pricing_mode
         : 'per_person';
       const activeSeatsFromMatrix =
@@ -1041,12 +1083,33 @@ export function OwnerBusRoutesManager({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <span
+            data-testid="bus-routes-quota-pill"
+            className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold ${
+              isRouteCapReached
+                ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+            }`}
+          >
+            {!effectiveFleetEnabled ? (
+              <>
+                <Lock className="h-3 w-3" />
+                <span>Fleet Routes Locked</span>
+              </>
+            ) : (
+              <span>
+                Routes: {routes.length} /{' '}
+                {resolvedFleetLimit === null ? '∞' : resolvedFleetLimit}
+              </span>
+            )}
+          </span>
           {!isStaffMode && (
             <button
               type="button"
+              disabled={isRouteCapReached}
               onClick={() => openRouteModal()}
               data-testid="bus-add-route-btn"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               <span>New Bus Route</span>
@@ -1072,6 +1135,28 @@ export function OwnerBusRoutesManager({
           </button>
         </div>
       </div>
+
+      {isRouteCapReached && !isStaffMode && (
+        <div
+          data-testid="bus-routes-upgrade-banner"
+          className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {!effectiveFleetEnabled
+                ? `Fleet Routes & 2D Seat Maps are not enabled on ${planName}.`
+                : `Route cap reached (${routes.length} / ${resolvedFleetLimit ?? 0} routes on ${planName}). Upgrade your plan to add more routes.`}
+            </span>
+          </span>
+          <Link
+            href="/pricing"
+            className="inline-flex min-h-[36px] items-center rounded-lg bg-[var(--ps-accent)] px-3 text-[11px] font-extrabold text-[var(--ps-accent-fg)]"
+          >
+            Upgrade Plan →
+          </Link>
+        </div>
+      )}
 
       {/* SECTION 1: INTER-CITY BUS ROUTES */}
       <section className="space-y-2.5">
@@ -1529,7 +1614,7 @@ export function OwnerBusRoutesManager({
             cols={routeForm.seat_matrix_cols}
             cells={routeForm.seat_matrix_json}
             baseFareInr={Number(routeForm.base_fare_inr || 0)}
-            canUseSeatBuilder={canUseSeatBuilder}
+            canUseSeatBuilder={effectiveSeatBuilderEnabled}
             onMatrixChange={(next) =>
               setRouteForm((p) => ({
                 ...p,

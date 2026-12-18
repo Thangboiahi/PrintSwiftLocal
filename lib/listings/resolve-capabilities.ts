@@ -35,11 +35,40 @@ export type CapabilityBlockingGate =
   | 'minimum_setup'
   | null;
 
+export type BookingSubModuleKey =
+  | 'turfs_courts'
+  | 'halls_venues'
+  | 'study_desks'
+  | 'hotel_rooms'
+  | 'fleet_routes'
+  | 'ticketed_events';
+
+export interface ResolvedBookingSubModule {
+  enabled: boolean;
+  limit: number | null;
+  isUnlimited: boolean;
+}
+
+export type ResolvedBookingSubModulesMap = Record<
+  BookingSubModuleKey,
+  ResolvedBookingSubModule
+>;
+
+export const BOOKING_SUB_MODULE_KEYS_CAP: readonly BookingSubModuleKey[] = [
+  'turfs_courts',
+  'halls_venues',
+  'study_desks',
+  'hotel_rooms',
+  'fleet_routes',
+  'ticketed_events',
+] as const;
+
 export interface ListingFeatureConfig {
   shop_catalogue?: boolean;
   restaurant_food?: boolean;
   print_order?: boolean;
   bookings?: boolean;
+  booking_modules?: Partial<Record<BookingSubModuleKey, boolean>>;
   pick_n_drop?: boolean;
   enquiries?: boolean;
   pos_counter?: boolean;
@@ -84,8 +113,11 @@ export interface CapabilityEntitlementsInput {
   max_listings?: number | null;
   max_real_estate_listings?: number | null;
   max_marketplace_items?: number | null;
+  max_bookable_resources?: number | null;
   max_staff?: number | null;
   can_use_pos?: boolean | null;
+  can_accept_bookings?: boolean | null;
+  can_use_seat_builder?: boolean | null;
   canShopCheckout?: boolean | null;
   canKitchenOrdering?: boolean | null;
   canPrintOrders?: boolean | null;
@@ -98,7 +130,19 @@ export interface CapabilityEntitlementsInput {
   online_payment?: { enabled?: boolean } | boolean | null;
   print_order?: { enabled?: boolean } | boolean | null;
   real_estate_poly?: { enabled?: boolean } | boolean | null;
-  bookings?: { enabled?: boolean } | boolean | null;
+  bookings?:
+    | {
+        enabled?: boolean;
+        limit?: number | null;
+        modules?: Partial<
+          Record<
+            BookingSubModuleKey,
+            { enabled?: boolean | null; limit?: number | null } | null
+          >
+        > | null;
+      }
+    | boolean
+    | null;
   pos_counter?: { enabled?: boolean } | boolean | null;
   staffing?: { enabled?: boolean; max_staff?: number | null } | boolean | null;
   features?: {
@@ -108,6 +152,14 @@ export interface CapabilityEntitlementsInput {
     real_estate_polygon?: boolean | null;
     staff_delegation?: boolean | null;
     table_bookings?: boolean | null;
+    booking_slots?: boolean | null;
+    hotel_multi_room?: boolean | null;
+    seat_builder?: boolean | null;
+    booking_turfs_courts?: boolean | null;
+    booking_halls_venues?: boolean | null;
+    booking_study_desks?: boolean | null;
+    booking_fleet_routes?: boolean | null;
+    booking_ticketed_events?: boolean | null;
     pos_counter?: boolean | null;
     can_use_pos?: boolean | null;
     shop_catalogue?: boolean | null;
@@ -118,6 +170,14 @@ export interface CapabilityEntitlementsInput {
     max_listings?: number | null;
     max_real_estate_listings?: number | null;
     max_marketplace_items?: number | null;
+    max_bookable_resources?: number | null;
+    max_booking_resources?: number | null;
+    max_turfs_courts?: number | null;
+    max_halls_venues?: number | null;
+    max_study_desks?: number | null;
+    max_hotel_rooms?: number | null;
+    max_fleet_routes?: number | null;
+    max_ticketed_events?: number | null;
     max_staff_members?: number | null;
     [key: string]: number | null | undefined;
   } | null;
@@ -244,6 +304,7 @@ export interface ResolvedListingCapabilities {
   modules: Record<CapabilityModuleKey, CapabilityResolution>;
   customerModules: Record<CustomerCapabilityKey, CapabilityResolution>;
   deskModules: Record<DeskCapabilityKey, CapabilityResolution>;
+  bookingModules: ResolvedBookingSubModulesMap;
   liveCustomerKeys: CustomerCapabilityKey[];
   liveDeskKeys: DeskCapabilityKey[];
 }
@@ -582,16 +643,33 @@ function checkPlanEntitlement(
     case 'bookings': {
       if (typeof ent.canAcceptBookings === 'boolean')
         return ent.canAcceptBookings;
+      const bookingsObj =
+        ent.bookings && typeof ent.bookings === 'object' ? ent.bookings : null;
+      const rawModules =
+        bookingsObj &&
+        bookingsObj.modules &&
+        typeof bookingsObj.modules === 'object'
+          ? bookingsObj.modules
+          : null;
+      const anyModuleEnabled = rawModules
+        ? BOOKING_SUB_MODULE_KEYS_CAP.some((k) => Boolean(rawModules[k]?.enabled))
+        : false;
       // v40-Q2 (C7-02): booking-capable plans expose booking_slots /
-      // hotel_multi_room / restaurant_table_booking, not only table_bookings.
-      return (
-        readBoolFlag(ent.bookings) === true ||
-        readBoolFlag((ent as Record<string, unknown>).can_accept_bookings) === true ||
-        readBoolFlag((ent as Record<string, unknown>).booking_slots) === true ||
-        feat.table_bookings === true ||
-        feat.booking_slots === true ||
-        feat.hotel_multi_room === true ||
-        feat.restaurant_table_booking === true
+      // hotel_multi_room / restaurant_table_booking or granular booking_* keys.
+      return Boolean(
+        anyModuleEnabled ||
+          readBoolFlag(ent.bookings) === true ||
+          readBoolFlag((ent as Record<string, unknown>).can_accept_bookings) === true ||
+          readBoolFlag((ent as Record<string, unknown>).booking_slots) === true ||
+          feat.table_bookings === true ||
+          feat.booking_slots === true ||
+          feat.hotel_multi_room === true ||
+          feat.booking_turfs_courts === true ||
+          feat.booking_halls_venues === true ||
+          feat.booking_study_desks === true ||
+          feat.booking_fleet_routes === true ||
+          feat.booking_ticketed_events === true ||
+          feat.restaurant_table_booking === true
       );
     }
     case 'pick_n_drop': {
@@ -629,6 +707,213 @@ function checkPlanEntitlement(
       return maxStaff > 0;
     }
   }
+}
+
+const BOOKING_MODULE_FEATURE_AND_LIMIT: Record<
+  BookingSubModuleKey,
+  { featureKey: string; limitKey: string }
+> = {
+  turfs_courts: {
+    featureKey: 'booking_turfs_courts',
+    limitKey: 'max_turfs_courts',
+  },
+  halls_venues: {
+    featureKey: 'booking_halls_venues',
+    limitKey: 'max_halls_venues',
+  },
+  study_desks: {
+    featureKey: 'booking_study_desks',
+    limitKey: 'max_study_desks',
+  },
+  hotel_rooms: {
+    featureKey: 'hotel_multi_room',
+    limitKey: 'max_hotel_rooms',
+  },
+  fleet_routes: {
+    featureKey: 'booking_fleet_routes',
+    limitKey: 'max_fleet_routes',
+  },
+  ticketed_events: {
+    featureKey: 'booking_ticketed_events',
+    limitKey: 'max_ticketed_events',
+  },
+};
+
+function makeEmptyResolvedBookingModules(): ResolvedBookingSubModulesMap {
+  return {
+    turfs_courts: { enabled: false, limit: 0, isUnlimited: false },
+    halls_venues: { enabled: false, limit: 0, isUnlimited: false },
+    study_desks: { enabled: false, limit: 0, isUnlimited: false },
+    hotel_rooms: { enabled: false, limit: 0, isUnlimited: false },
+    fleet_routes: { enabled: false, limit: 0, isUnlimited: false },
+    ticketed_events: { enabled: false, limit: 0, isUnlimited: false },
+  };
+}
+
+function makeUnlimitedResolvedBookingModules(): ResolvedBookingSubModulesMap {
+  return {
+    turfs_courts: { enabled: true, limit: null, isUnlimited: true },
+    halls_venues: { enabled: true, limit: null, isUnlimited: true },
+    study_desks: { enabled: true, limit: null, isUnlimited: true },
+    hotel_rooms: { enabled: true, limit: null, isUnlimited: true },
+    fleet_routes: { enabled: true, limit: null, isUnlimited: true },
+    ticketed_events: { enabled: true, limit: null, isUnlimited: true },
+  };
+}
+
+function normalizeBookingLimitValue(raw: unknown): {
+  limit: number | null;
+  isUnlimited: boolean;
+} {
+  if (raw === null) return { limit: null, isUnlimited: true };
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (raw < 0) return { limit: null, isUnlimited: true };
+    return { limit: Math.max(0, Math.floor(raw)), isUnlimited: false };
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) {
+      if (parsed < 0) return { limit: null, isUnlimited: true };
+      return { limit: Math.max(0, Math.floor(parsed)), isUnlimited: false };
+    }
+  }
+  return { limit: null, isUnlimited: true };
+}
+
+/**
+ * Resolves the 6 granular Booking Sub-Modules (`turfs_courts`, `halls_venues`,
+ * `study_desks`, `hotel_rooms`, `fleet_routes`, `ticketed_events`) from plan
+ * entitlements with smart legacy fallback when `entitlements.bookings.modules`
+ * is absent on older plans.
+ */
+export function resolveBookingSubModules(
+  entitlements: CapabilityEntitlementsInput | null | undefined,
+  options?: { isOfficialBypass?: boolean; listingVertical?: string | null }
+): ResolvedBookingSubModulesMap {
+  const ent = entitlements ?? {};
+  const bypass = Boolean(
+    options?.isOfficialBypass ||
+      ent.is_super_admin_bypass ||
+      ent.isSuperAdminBypass ||
+      ent.isOfficialBypass
+  );
+  if (bypass) {
+    return makeUnlimitedResolvedBookingModules();
+  }
+
+  const feat = ent.features ?? {};
+  const lim = ent.limits ?? {};
+  const bookingsObj =
+    ent.bookings && typeof ent.bookings === 'object' ? ent.bookings : null;
+  const rawModules =
+    bookingsObj &&
+    bookingsObj.modules &&
+    typeof bookingsObj.modules === 'object'
+      ? bookingsObj.modules
+      : null;
+
+  const hasExplicitModules = Boolean(
+    rawModules &&
+      BOOKING_SUB_MODULE_KEYS_CAP.some((k) => {
+        const entry = rawModules[k];
+        return Boolean(entry && typeof entry === 'object');
+      })
+  );
+
+  const hasGranularKeys = BOOKING_SUB_MODULE_KEYS_CAP.some((k) => {
+    const { featureKey, limitKey } = BOOKING_MODULE_FEATURE_AND_LIMIT[k];
+    if (k === 'hotel_rooms') {
+      return lim[limitKey] !== undefined;
+    }
+    return typeof feat[featureKey] === 'boolean' || lim[limitKey] !== undefined;
+  });
+
+  const out = makeEmptyResolvedBookingModules();
+
+  if (hasExplicitModules || hasGranularKeys) {
+    for (const k of BOOKING_SUB_MODULE_KEYS_CAP) {
+      const { featureKey, limitKey } = BOOKING_MODULE_FEATURE_AND_LIMIT[k];
+      const modEntry = rawModules ? rawModules[k] : undefined;
+      const rawLim =
+        modEntry && modEntry.limit !== undefined
+          ? modEntry.limit
+          : lim[limitKey];
+      const enabled =
+        modEntry && typeof modEntry.enabled === 'boolean'
+          ? Boolean(modEntry.enabled)
+          : typeof feat[featureKey] === 'boolean'
+            ? Boolean(feat[featureKey])
+            : rawLim !== undefined
+              ? rawLim === null || Number(rawLim) !== 0
+              : false;
+
+      if (!enabled) {
+        out[k] = { enabled: false, limit: 0, isUnlimited: false };
+      } else {
+        const norm =
+          rawLim === undefined
+            ? { limit: null, isUnlimited: true }
+            : normalizeBookingLimitValue(rawLim);
+        out[k] = {
+          enabled: true,
+          limit: norm.limit,
+          isUnlimited: norm.isUnlimited,
+        };
+      }
+    }
+    return out;
+  }
+
+  // Legacy fallback when entitlements.bookings.modules is absent
+  const legacyBookingEnabled = Boolean(
+    ent.canAcceptBookings === true ||
+      readBoolFlag(ent.bookings) === true ||
+      ent.can_accept_bookings === true ||
+      feat.booking_slots === true ||
+      feat.table_bookings === true ||
+      feat.hotel_multi_room === true
+  );
+  if (!legacyBookingEnabled) {
+    return out;
+  }
+
+  const legacyRawCap =
+    bookingsObj && bookingsObj.limit !== undefined
+      ? bookingsObj.limit
+      : lim.max_bookable_resources !== undefined
+        ? lim.max_bookable_resources
+        : lim.max_booking_resources !== undefined
+          ? lim.max_booking_resources
+          : ent.max_bookable_resources;
+  const legacyNorm =
+    legacyRawCap === undefined
+      ? { limit: null, isUnlimited: true }
+      : normalizeBookingLimitValue(legacyRawCap);
+  const legacyEntry: ResolvedBookingSubModule = {
+    enabled: true,
+    limit: legacyNorm.limit,
+    isUnlimited: legacyNorm.isUnlimited,
+  };
+
+  const verticalLower = String(options?.listingVertical || '').toLowerCase();
+  const hasHotelFlag = Boolean(feat.hotel_multi_room);
+  const hasSeatFlag = Boolean(feat.seat_builder || ent.can_use_seat_builder);
+
+  if (verticalLower === 'hotel_stay') {
+    out.hotel_rooms = { ...legacyEntry };
+    return out;
+  }
+
+  out.turfs_courts = { ...legacyEntry };
+  out.halls_venues = { ...legacyEntry };
+  if (hasHotelFlag) {
+    out.hotel_rooms = { ...legacyEntry };
+  }
+  if (hasSeatFlag) {
+    out.fleet_routes = { ...legacyEntry };
+    out.study_desks = { ...legacyEntry };
+  }
+  return out;
 }
 
 /**
@@ -982,6 +1267,10 @@ export function resolveListingCapabilities(
     (k) => modules[k].isLive
   );
   const liveDeskKeys = DESK_CAPABILITY_KEYS.filter((k) => modules[k].isLive);
+  const bookingModules = resolveBookingSubModules(entitlements, {
+    isOfficialBypass,
+    listingVertical: listing.listing_vertical ?? listing.root_key ?? null,
+  });
 
   return {
     isOfficialBypass,
@@ -992,6 +1281,7 @@ export function resolveListingCapabilities(
     modules,
     customerModules,
     deskModules,
+    bookingModules,
     liveCustomerKeys,
     liveDeskKeys,
   };

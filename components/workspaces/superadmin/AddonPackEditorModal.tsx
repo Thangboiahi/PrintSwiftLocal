@@ -38,6 +38,7 @@ import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { toast } from '@/components/ui/ToastProvider';
 import { TargetUsersPicker } from '@/components/workspaces/superadmin/TargetUsersPicker';
+import { BookingSubModulesEditor } from '@/components/workspaces/superadmin/BookingSubModulesEditor';
 import type {
   ExistingPlanSlugRef,
   PlanCategoryOption,
@@ -50,6 +51,8 @@ import {
   ADDON_APPLIES_TO_OPTIONS,
   ADDON_DURATION_MODE_OPTIONS,
   ADDON_TYPE_OPTIONS,
+  BOOKING_SUB_MODULE_KEYS,
+  BOOKING_SUB_MODULE_META,
   ELIGIBLE_BASE_SCOPE_OPTIONS,
   PLAN_QUICK_TEMPLATES,
   PLAN_ROLE_OPTIONS,
@@ -58,7 +61,9 @@ import {
   computeCotermProration,
   computeStackedEntitlements,
   createDefaultPlanFormState,
+  createEmptyBookingModules,
   createZeroedAddonDraft,
+  deriveBookingAggregatesFromModules,
   deriveCoTermCyclesFromBasePlans,
   deriveInheritedAddonAudience,
   derivePlanHighlights,
@@ -172,9 +177,20 @@ function getBasePlanCapabilityChips(basePlan: PlanFormState): string[] {
     chips.push(`Menu Dishes: ${formatQuotaLabel(basePlan.max_menu_items)}`);
   }
   if (basePlan.can_accept_bookings) {
-    chips.push(
-      `Bookings: ${formatQuotaLabel(basePlan.max_bookable_resources)} units`
-    );
+    const enabledSubChips = BOOKING_SUB_MODULE_KEYS.filter((k) =>
+      Boolean(basePlan.booking_modules?.[k]?.enabled)
+    ).map((k) => {
+      const meta = BOOKING_SUB_MODULE_META[k];
+      const q = basePlan.booking_modules[k].quota;
+      return `${meta.shortLabel}: ${formatQuotaLabel(q)}`;
+    });
+    if (enabledSubChips.length > 0) {
+      chips.push(...enabledSubChips);
+    } else {
+      chips.push(
+        `Bookings: ${formatQuotaLabel(basePlan.max_bookable_resources)} units`
+      );
+    }
   }
   if (basePlan.print_order) chips.push('Online Print Desk');
   if (basePlan.pnd_dispatch) chips.push('Pick N Drop');
@@ -354,6 +370,41 @@ const ADDON_QUICK_PRESETS: readonly AddonQuickPreset[] = [
         ],
       }),
   },
+  {
+    id: 'addon_booking_modules_pack',
+    name: '+2 Booking Units',
+    description: 'Add granular booking sub-module capacity (turfs, halls, rooms, study desks or fleet routes).',
+    apply: (origin) => {
+      const bookingMods = createEmptyBookingModules();
+      bookingMods.turfs_courts = {
+        enabled: true,
+        quota: { value: 2, unlimited: false },
+      };
+      return lockAddonPackState({
+        ...createZeroedAddonDraft(origin.sort_order),
+        id: origin.id,
+        title: '+2 Turfs / Courts Booking Pack',
+        slug: 'addon-extra-booking-units',
+        tagline: 'Add +2 extra bookable units per listing to your selected booking module.',
+        info: 'Expand your per-listing booking capacity cleanly with granular sub-module limits. Stackable up to 5× and co-termed with your active plan.',
+        addon_type: 'custom',
+        max_stack_qty: 5,
+        booking_modules: bookingMods,
+        prices: [
+          {
+            localKey: 'tpl-addon-booking-30',
+            duration_label: 'Monthly',
+            duration_days: 30,
+            price_inr: 199,
+            compare_at_inr: 249,
+            is_default: true,
+            is_active: true,
+            sort_order: 10,
+          },
+        ],
+      });
+    },
+  },
 ];
 
 type ExtraComboFieldKey =
@@ -371,8 +422,7 @@ type ExtraComboFieldKey =
   | 'max_360_views'
   | 'allow_listing_youtube'
   | 'max_youtube_videos_per_listing'
-  | 'can_accept_bookings'
-  | 'max_bookable_resources'
+  | 'booking_modules'
   | 'online_payment'
   | 'pnd_dispatch'
   | 'monthly_bulletin_posts'
@@ -404,8 +454,7 @@ const ALL_COMBO_DELTA_KEYS: readonly ExtraComboFieldKey[] = [
   'max_360_views',
   'allow_listing_youtube',
   'max_youtube_videos_per_listing',
-  'can_accept_bookings',
-  'max_bookable_resources',
+  'booking_modules',
   'online_payment',
   'pnd_dispatch',
   'monthly_bulletin_posts',
@@ -464,13 +513,11 @@ function isDeltaKeyActive(
         state.max_youtube_videos_per_listing.unlimited ||
         state.max_youtube_videos_per_listing.value > 0
       );
-    case 'can_accept_bookings':
-      return state.can_accept_bookings;
-    case 'max_bookable_resources':
-      return (
-        state.max_bookable_resources.unlimited ||
-        state.max_bookable_resources.value > 0
-      );
+    case 'booking_modules':
+      return BOOKING_SUB_MODULE_KEYS.some((k) => {
+        const mod = state.booking_modules?.[k];
+        return Boolean(mod?.enabled || mod?.quota?.unlimited || (mod?.quota?.value ?? 0) > 0);
+      });
     case 'online_payment':
       return state.online_payment;
     case 'pnd_dispatch':
@@ -487,15 +534,20 @@ function isDeltaKeyActive(
 }
 
 function lockAddonPackState(state: PlanFormState): PlanFormState {
+  const bookingAgg = deriveBookingAggregatesFromModules(
+    true,
+    state.booking_modules || createEmptyBookingModules(),
+    true
+  );
   const grantsShop = Boolean(
     state.shop_basket_checkout ||
       state.max_marketplace_items.unlimited ||
       state.max_marketplace_items.value > 0
   );
   const grantsQr = Boolean(
-    state.can_accept_bookings ||
-      state.max_bookable_resources.unlimited ||
-      state.max_bookable_resources.value > 0 ||
+    bookingAgg.can_accept_bookings ||
+      bookingAgg.max_bookable_resources.unlimited ||
+      bookingAgg.max_bookable_resources.value > 0 ||
       grantsShop ||
       state.restaurant_menu_ordering ||
       state.max_menu_items.unlimited ||
@@ -514,6 +566,11 @@ function lockAddonPackState(state: PlanFormState): PlanFormState {
     grace_period_days: 0,
     is_featured: false,
     is_popular: false,
+    booking_modules: bookingAgg.modules,
+    can_accept_bookings: bookingAgg.can_accept_bookings,
+    can_use_seat_builder: bookingAgg.can_use_seat_builder,
+    hotel_multi_room: bookingAgg.hotel_multi_room,
+    max_bookable_resources: bookingAgg.max_bookable_resources,
     pos_barcode_billing: Boolean(state.can_use_pos),
     inventory_sku_scan: grantsShop,
     qr_checkin_gate: grantsQr,
@@ -561,6 +618,7 @@ function createFallbackFreeTierBaseline(): PlanFormState {
     hotel_multi_room: false,
     max_bookable_resources: { value: 0, unlimited: false },
     can_use_seat_builder: false,
+    booking_modules: createEmptyBookingModules(),
     print_order: false,
     print_custom_digital: false,
     counter_qr_posters: false,
@@ -855,22 +913,52 @@ export function AddonPackEditorModal({
   const [simStackQty, setSimStackQty] = useState<number>(1);
   const [simDaysRemaining, setSimDaysRemaining] = useState<number>(18);
 
-  const activeNumericDeltas = useMemo(
-    () =>
-      NUMERIC_DELTA_FIELDS.map((meta) => {
+  const activeNumericDeltas = useMemo(() => {
+    const subBookingDeltas: Array<{
+      key: string;
+      singular: string;
+      plural: string;
+      perPack: number;
+    }> = [];
+    for (const subKey of BOOKING_SUB_MODULE_KEYS) {
+      const mod = state.booking_modules?.[subKey];
+      if (mod?.enabled && !mod.quota.unlimited && mod.quota.value > 0) {
+        const meta = BOOKING_SUB_MODULE_META[subKey];
+        subBookingDeltas.push({
+          key: `booking_${subKey}`,
+          singular: meta.singularUnit,
+          plural: meta.pluralUnit,
+          perPack: Math.floor(mod.quota.value),
+        });
+      }
+    }
+    const baseDeltas = NUMERIC_DELTA_FIELDS.filter(
+      (meta) =>
+        !(meta.key === 'max_bookable_resources' && subBookingDeltas.length > 0)
+    )
+      .map((meta) => {
         const q = state[meta.key];
         return !q.unlimited && q.value > 0
-          ? { ...meta, perPack: Math.floor(q.value) }
+          ? {
+              key: meta.key,
+              singular: meta.singular,
+              plural: meta.plural,
+              perPack: Math.floor(q.value),
+            }
           : null;
-      }).filter(
+      })
+      .filter(
         (
           item
-        ): item is (typeof NUMERIC_DELTA_FIELDS)[number] & {
+        ): item is {
+          key: string;
+          singular: string;
+          plural: string;
           perPack: number;
         } => item !== null
-      ),
-    [state]
-  );
+      );
+    return [...baseDeltas, ...subBookingDeltas];
+  }, [state]);
 
   const hasNumericDelta = activeNumericDeltas.length > 0;
   const effectiveMaxStackQty = hasNumericDelta
@@ -1872,35 +1960,43 @@ export function AddonPackEditorModal({
             }
           />
         );
-      case 'can_accept_bookings':
+      case 'booking_modules': {
+        const activeBookingCount = BOOKING_SUB_MODULE_KEYS.filter((k) =>
+          Boolean(state.booking_modules?.[k]?.enabled)
+        ).length;
         return (
-          <PillSwitch
+          <div
             key={key}
-            label="Unlock Online Bookings / Slots / Rooms"
-            description="Powers /bookings turfs, halls, clinics & rooms"
-            badge="Bookings"
-            checked={state.can_accept_bookings}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, can_accept_bookings: next }))
-            }
-          />
+            className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+              <div>
+                <div className="text-xs font-bold text-[var(--ps-text)]">
+                  Online Bookings Sub-Modules (+Delta)
+                </div>
+                <div className="text-[10.5px] text-[var(--ps-text-muted)]">
+                  Toggle individual booking modules to unlock or add extra per-listing units
+                </div>
+              </div>
+              {activeBookingCount > 0 && (
+                <span className="rounded-md border border-indigo-500/35 bg-indigo-500/12 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                  {activeBookingCount} / 6 Active
+                </span>
+              )}
+            </div>
+            <BookingSubModulesEditor
+              mode="addon"
+              modules={state.booking_modules}
+              maxBookableResources={state.max_bookable_resources}
+              canUseSeatBuilder={Boolean(state.can_use_seat_builder)}
+              hotelMultiRoom={Boolean(state.hotel_multi_room)}
+              onChange={(patch) =>
+                setState((prev) => ({ ...prev, ...patch }))
+              }
+            />
+          </div>
         );
-      case 'max_bookable_resources':
-        return (
-          <AddonDeltaQuotaRow
-            key={key}
-            quotaKey="max_bookable_resources"
-            quota={state.max_bookable_resources}
-            onChange={(q) =>
-              setState((prev) => ({
-                ...prev,
-                max_bookable_resources: q,
-                can_accept_bookings:
-                  q.unlimited || q.value > 0 ? true : prev.can_accept_bookings,
-              }))
-            }
-          />
-        );
+      }
       case 'online_payment':
         return (
           <PillSwitch

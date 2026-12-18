@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { useHydrated } from '@/hooks/useHydrated';
 import { getActiveModalLockCount, useModalLock } from '@/hooks/useModalLock';
@@ -49,6 +50,28 @@ import {
   type ScrollableTabItem,
 } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBusRoutesManager';
+import {
+  LockedBookingSubModulesNote,
+  StudyDeskConfigSection,
+  countResourcesByBookingModule,
+  createDefaultStudyDeskConfig,
+  getAllowedAndLockedResourceTypes,
+  getSubModuleQuotaStatus,
+  hasAnyAvailableResourceCapacity,
+  hydrateStudyDeskConfig,
+  isTurfStyleResourceType,
+  loadStudyDeskConfigCache,
+  resolveResourceTypeSubModule,
+  saveStudyDeskConfigCache,
+  type StudyDeskConfig,
+} from '@/components/workspaces/bookings/booking-submodule-helpers';
+import {
+  BOOKING_SUB_MODULE_KEYS_CAP,
+  resolveBookingSubModules,
+  type BookingSubModuleKey,
+  type CapabilityEntitlementsInput,
+} from '@/lib/listings/resolve-capabilities';
+import { BOOKING_SUB_MODULE_META } from '@/lib/subscriptions/plan-form-serializer';
 import {
   ConsoleLivePreviewModal,
   type ConsolePreviewBookingResource,
@@ -370,11 +393,17 @@ export function OwnerBookingManager({
     canUseSeatBuilder: boolean;
     maxBookableResources: number | null;
     planName: string;
+    rawEntitlements?: Record<string, unknown> | null;
+    rawFeatures?: Record<string, unknown> | null;
+    rawLimits?: Record<string, unknown> | null;
   }>({
     canAcceptBookings: true,
     canUseSeatBuilder: true,
     maxBookableResources: null,
     planName: 'Active Plan',
+    rawEntitlements: null,
+    rawFeatures: null,
+    rawLimits: null,
   });
   const [upgradePlans, setUpgradePlans] = useState<SubscriptionPlanRow[]>([]);
   const [listingBookingEnabled, setListingBookingEnabled] = useState<boolean>(true);
@@ -478,6 +507,9 @@ export function OwnerBookingManager({
   });
   const [isSavingResource, setIsSavingResource] = useState(false);
   const [resourceStagedFile, setResourceStagedFile] = useState<File | null>(null);
+  const [studyDeskConfig, setStudyDeskConfig] = useState<StudyDeskConfig>(() =>
+    createDefaultStudyDeskConfig(800)
+  );
 
   // Sub-Tab 2: Hotel Profile Editor
   const [isStayTypePickerOpen, setIsStayTypePickerOpen] = useState(false);
@@ -635,6 +667,9 @@ export function OwnerBookingManager({
         hub_id: String(r.hub_id || selectedListing.hubId || ''),
         resource_vertical:
           r.resource_vertical === 'hotel_stay' ? 'hotel_stay' : 'booking_venue',
+        resource_type: r.resource_type ? String(r.resource_type) : undefined,
+        surface_type: r.surface_type ? String(r.surface_type) : null,
+        team_size_label: r.team_size_label ? String(r.team_size_label) : null,
         name: String(r.name || 'Space'),
         description: r.description ? String(r.description) : null,
         booking_unit: (r.booking_unit as BookingUnit) || 'hourly',
@@ -652,7 +687,19 @@ export function OwnerBookingManager({
           r.peak_start_hour !== null && r.peak_start_hour !== undefined
             ? Number(r.peak_start_hour)
             : null,
+        peak_end_hour:
+          r.peak_end_hour !== null && r.peak_end_hour !== undefined
+            ? Number(r.peak_end_hour)
+            : null,
         advance_percent: Number(r.advance_percent ?? 30),
+        floodlight_included:
+          typeof r.floodlight_included === 'boolean' ? r.floodlight_included : undefined,
+        weekly_off_days: Array.isArray(r.weekly_off_days)
+          ? (r.weekly_off_days as number[])
+          : undefined,
+        blackout_dates: Array.isArray(r.blackout_dates)
+          ? (r.blackout_dates as string[])
+          : undefined,
         addons: Array.isArray(r.addons) ? (r.addons as ResourceAddon[]) : [],
         photos: Array.isArray(r.photos) ? (r.photos as string[]) : [],
         is_active: r.is_active !== false,
@@ -735,7 +782,7 @@ export function OwnerBookingManager({
           const { data: activeSub, error: subGateErr } = await supabase
             .from('user_subscriptions')
             .select(
-              'id, plan:subscription_plans(id, name, is_default_free, can_accept_bookings, can_use_seat_builder, max_bookable_resources)'
+              'id, plan:subscription_plans(id, name, is_default_free, can_accept_bookings, can_use_seat_builder, max_bookable_resources, entitlements, features, limits)'
             )
             .eq('user_id', currentUserId)
             .in('status', ['active', 'trialing'])
@@ -754,7 +801,7 @@ export function OwnerBookingManager({
               const { data: freePlan } = await supabase
                 .from('subscription_plans')
                 .select(
-                  'id, name, is_default_free, can_accept_bookings, can_use_seat_builder, max_bookable_resources'
+                  'id, name, is_default_free, can_accept_bookings, can_use_seat_builder, max_bookable_resources, entitlements, features, limits'
                 )
                 .eq('is_default_free', true)
                 .limit(1)
@@ -783,6 +830,18 @@ export function OwnerBookingManager({
                 canUseSeatBuilder: canSeat,
                 maxBookableResources: maxRes,
                 planName: String(planObj.name || 'Current Plan'),
+                rawEntitlements:
+                  planObj.entitlements && typeof planObj.entitlements === 'object'
+                    ? (planObj.entitlements as Record<string, unknown>)
+                    : null,
+                rawFeatures:
+                  planObj.features && typeof planObj.features === 'object'
+                    ? (planObj.features as Record<string, unknown>)
+                    : null,
+                rawLimits:
+                  planObj.limits && typeof planObj.limits === 'object'
+                    ? (planObj.limits as Record<string, unknown>)
+                    : null,
               });
             }
           }
@@ -1094,6 +1153,107 @@ export function OwnerBookingManager({
         ? planGates.maxBookableResources
         : baseResourceQuotaLimit;
 
+  const resolvedBookingModules = useMemo(() => {
+    const activeEntSource = (
+      isStaffMode ? parentOwnerEntitlements : entitlements
+    ) as unknown as Record<string, unknown> | null;
+    const rawEntObj = planGates.rawEntitlements || null;
+    const mergedFeatures: Record<string, boolean | null | undefined> = {
+      ...((planGates.rawFeatures || {}) as Record<string, boolean | null | undefined>),
+      ...(((activeEntSource?.features as Record<string, boolean | null | undefined>) || {})),
+    };
+    const mergedLimits: Record<string, number | null | undefined> = {
+      ...((planGates.rawLimits || {}) as Record<string, number | null | undefined>),
+      ...(((activeEntSource?.limits as Record<string, number | null | undefined>) || {})),
+    };
+    const input: CapabilityEntitlementsInput = {
+      is_super_admin_bypass: isSuperAdminBypass,
+      can_accept_bookings: Boolean(planGates.canAcceptBookings || hasEntitlement),
+      can_use_seat_builder: Boolean(planGates.canUseSeatBuilder),
+      max_bookable_resources:
+        resourceQuotaLimit < 0 ? null : resourceQuotaLimit,
+      bookings:
+        (rawEntObj?.bookings as CapabilityEntitlementsInput['bookings']) ??
+        (activeEntSource?.bookings as CapabilityEntitlementsInput['bookings']) ??
+        null,
+      features: mergedFeatures,
+      limits: mergedLimits,
+    };
+    return resolveBookingSubModules(input, {
+      isOfficialBypass: isSuperAdminBypass,
+      listingVertical: selectedListing?.listingVertical || null,
+    });
+  }, [
+    isStaffMode,
+    parentOwnerEntitlements,
+    entitlements,
+    planGates,
+    isSuperAdminBypass,
+    hasEntitlement,
+    resourceQuotaLimit,
+    selectedListing?.listingVertical,
+  ]);
+
+  const resourceCountsByModule = useMemo(
+    () => countResourcesByBookingModule(resources, isHotel),
+    [resources, isHotel]
+  );
+
+  const partitionedResourceTypes = useMemo(
+    () =>
+      getAllowedAndLockedResourceTypes(
+        resolvedBookingModules,
+        isHotel,
+        isSuperAdminBypass
+      ),
+    [resolvedBookingModules, isHotel, isSuperAdminBypass]
+  );
+
+  const canAddAnyResource = useMemo(
+    () =>
+      hasAnyAvailableResourceCapacity(
+        resolvedBookingModules,
+        resourceCountsByModule,
+        isHotel,
+        resourceQuotaLimit,
+        resources.length,
+        isSuperAdminBypass
+      ),
+    [
+      resolvedBookingModules,
+      resourceCountsByModule,
+      isHotel,
+      resourceQuotaLimit,
+      resources.length,
+      isSuperAdminBypass,
+    ]
+  );
+
+  const selectedFormSubModule: BookingSubModuleKey = useMemo(
+    () => resolveResourceTypeSubModule(resForm.resource_type, isHotel),
+    [resForm.resource_type, isHotel]
+  );
+
+  const selectedFormQuota = useMemo(
+    () =>
+      getSubModuleQuotaStatus(
+        selectedFormSubModule,
+        resolvedBookingModules,
+        resourceCountsByModule,
+        resourceQuotaLimit,
+        resources.length,
+        isSuperAdminBypass
+      ),
+    [
+      selectedFormSubModule,
+      resolvedBookingModules,
+      resourceCountsByModule,
+      resourceQuotaLimit,
+      resources.length,
+      isSuperAdminBypass,
+    ]
+  );
+
   const handleCancelResourceModal = useCallback(() => {
     setResourceStagedFile(null);
     setIsResourceModalOpen(false);
@@ -1171,6 +1331,17 @@ export function OwnerBookingManager({
               )
             : '',
       });
+      const cachedDeskCfg = loadStudyDeskConfigCache(
+        res.id,
+        Number(res.base_rate_inr || 500)
+      );
+      const rawDeskCfg = (res as unknown as Record<string, unknown>).study_desk_config;
+      setStudyDeskConfig(
+        rawDeskCfg
+          ? hydrateStudyDeskConfig(rawDeskCfg, Number(res.base_rate_inr || 500))
+          : cachedDeskCfg ||
+              createDefaultStudyDeskConfig(Number(res.base_rate_inr || 500))
+      );
     } else {
       if (staffQuotaState !== 'ready') {
         emitNotice(
@@ -1181,25 +1352,40 @@ export function OwnerBookingManager({
         );
         return;
       }
-      if (resourceQuotaLimit >= 0 && resources.length >= resourceQuotaLimit) {
+      if (!canAddAnyResource) {
         emitNotice(
           'error',
-          `Quota reached (${resourceQuotaLimit} ${
-            isHotel ? 'room types' : 'booking resources'
-          }). ${
+          `Booking resource cap reached on ${planGates.planName}. ${
             isStaffMode
               ? 'Ask the business owner to upgrade their plan.'
-              : 'Upgrade your plan or contact admin.'
+              : 'Upgrade your plan on /pricing to add more bookable units.'
           }`
         );
         return;
       }
+      const firstAvailableType = partitionedResourceTypes.selectable.find((item) => {
+        const st = getSubModuleQuotaStatus(
+          item.subModule,
+          resolvedBookingModules,
+          resourceCountsByModule,
+          resourceQuotaLimit,
+          resources.length,
+          isSuperAdminBypass
+        );
+        return st.enabled && !st.isAtCap;
+      });
+      const defaultResourceType = isHotel
+        ? 'venue_hall'
+        : firstAvailableType?.value ||
+          partitionedResourceTypes.selectable[0]?.value ||
+          'turf_pitch';
       setEditingResourceId(null);
+      setStudyDeskConfig(createDefaultStudyDeskConfig(isHotel ? 1800 : 800));
       setResForm({
         name: '',
         description: '',
         booking_unit: isHotel ? 'nightly' : 'hourly',
-        resource_type: isHotel ? 'venue_hall' : 'turf_pitch',
+        resource_type: defaultResourceType,
         surface_type: 'FIFA Artificial Grass',
         team_size_label: '5v5',
         slot_duration_mins: '60',
@@ -1231,6 +1417,22 @@ export function OwnerBookingManager({
     if (resForm.name.trim().length < 2) {
       emitNotice('error', 'Resource name is required.');
       return;
+    }
+    if (!editingResourceId) {
+      if (!selectedFormQuota.enabled) {
+        emitNotice(
+          'error',
+          `${BOOKING_SUB_MODULE_META[selectedFormSubModule].label} is not enabled on ${planGates.planName}. Upgrade your plan to add this type.`
+        );
+        return;
+      }
+      if (selectedFormQuota.isAtCap) {
+        emitNotice(
+          'error',
+          `${BOOKING_SUB_MODULE_META[selectedFormSubModule].shortLabel} cap reached (${selectedFormQuota.label} on ${planGates.planName}). Upgrade your plan to add more.`
+        );
+        return;
+      }
     }
     const ok = await confirm({
       title: editingResourceId
@@ -1326,14 +1528,20 @@ export function OwnerBookingManager({
         payment_refund_policy: resForm.use_custom_refund_policy
           ? resForm.payment_refund_policy.trim() || null
           : null,
+        ...(!isHotel &&
+        resForm.resource_type === 'study_desk' &&
+        (isSuperAdminBypass || resolvedBookingModules.study_desks.enabled)
+          ? { study_desk_config: studyDeskConfig }
+          : {}),
       };
 
       const stripRefundPolicy = () => {
         const {
           use_custom_refund_policy: _ucrp,
           payment_refund_policy: _prp,
+          study_desk_config: _sdc,
           ...rest
-        } = payload;
+        } = payload as Record<string, unknown>;
         return rest;
       };
 
@@ -1344,7 +1552,7 @@ export function OwnerBookingManager({
           .eq('id', editingResourceId).select(), 'Listing booking resources');
         if (
           error &&
-          /payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
+          /payment_refund_policy|use_custom_refund_policy|study_desk_config|PGRST204|42703/i.test(
             error.message || ''
           )
         ) {
@@ -1363,7 +1571,7 @@ export function OwnerBookingManager({
           .single();
         if (
           error &&
-          /payment_refund_policy|use_custom_refund_policy|PGRST204|42703/i.test(
+          /payment_refund_policy|use_custom_refund_policy|study_desk_config|PGRST204|42703/i.test(
             error.message || ''
           )
         ) {
@@ -1377,6 +1585,13 @@ export function OwnerBookingManager({
         }
         if (error) throw error;
         savedResourceId = (inserted as { id?: string } | null)?.id ?? null;
+      }
+      if (
+        !isHotel &&
+        resForm.resource_type === 'study_desk' &&
+        (isSuperAdminBypass || resolvedBookingModules.study_desks.enabled)
+      ) {
+        saveStudyDeskConfigCache(savedResourceId, studyDeskConfig);
       }
       // v38b (MEDIA-X2): promote the upload so the daily purge-media cron keeps it
       await bindSavedEntityImage(
@@ -2163,34 +2378,56 @@ export function OwnerBookingManager({
               onResetFilters={() => setResourceSearch('')}
               actions={
                 <div className="flex flex-wrap items-center gap-2">
-                  <span
+                  <div
                     data-testid="resource-quota-badge"
                     aria-live="polite"
-                    className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)]"
+                    className="flex flex-wrap items-center gap-1.5"
                   >
                     {staffQuotaState === 'loading' ? (
-                      <span className="inline-flex items-center gap-1">
+                      <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)] inline-flex items-center gap-1">
                         <Loader2 className="h-3 w-3 animate-spin" />
                         Checking plan limits…
                       </span>
                     ) : staffQuotaState === 'unavailable' ? (
-                      'Plan limits unavailable — ask the owner to add spaces'
+                      <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)]">
+                        Plan limits unavailable — ask the owner to add spaces
+                      </span>
                     ) : (
-                      <>
-                        Quota: {resources.length} /{' '}
-                        {resourceQuotaLimit < 0
-                          ? 'Unlimited'
-                          : resourceQuotaLimit}
-                      </>
+                      (isHotel
+                        ? (['hotel_rooms'] as BookingSubModuleKey[])
+                        : BOOKING_SUB_MODULE_KEYS_CAP.filter(
+                            (k) =>
+                              k !== 'hotel_rooms' &&
+                              k !== 'fleet_routes' &&
+                              (isSuperAdminBypass || resolvedBookingModules[k].enabled)
+                          )
+                      ).map((modKey) => {
+                        const st = getSubModuleQuotaStatus(
+                          modKey,
+                          resolvedBookingModules,
+                          resourceCountsByModule,
+                          resourceQuotaLimit,
+                          resources.length,
+                          isSuperAdminBypass
+                        );
+                        return (
+                          <span
+                            key={modKey}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                              st.isAtCap
+                                ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {BOOKING_SUB_MODULE_META[modKey].shortLabel}: {st.label}
+                          </span>
+                        );
+                      })
                     )}
-                  </span>
+                  </div>
                   <button
                     type="button"
-                    disabled={
-                      staffQuotaState !== 'ready' ||
-                      (resourceQuotaLimit >= 0 &&
-                        resources.length >= resourceQuotaLimit)
-                    }
+                    disabled={staffQuotaState !== 'ready' || !canAddAnyResource}
                     onClick={() => openResourceModal()}
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-theme-primary px-3 text-xs font-bold text-[hsl(var(--color-primary-foreground))] disabled:opacity-50"
                   >
@@ -2200,6 +2437,26 @@ export function OwnerBookingManager({
                 </div>
               }
             />
+
+            {staffQuotaState === 'ready' && !canAddAnyResource && !isStaffMode && (
+              <div
+                data-testid="resource-cap-upgrade-banner"
+                className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200"
+              >
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Lock className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    All enabled {isHotel ? 'room' : 'space'} module caps are reached on {planGates.planName}. Upgrade your plan to add more units or unlock new booking types.
+                  </span>
+                </span>
+                <Link
+                  href="/pricing"
+                  className="inline-flex min-h-[36px] items-center rounded-lg bg-[var(--ps-accent)] px-3 text-[11px] font-extrabold text-[var(--ps-accent-fg)]"
+                >
+                  Upgrade Plan →
+                </Link>
+              </div>
+            )}
 
             <ResponsiveTableScroll minWidthClass="min-w-[740px]">
               <table className="w-full text-left text-xs">
@@ -2714,7 +2971,16 @@ export function OwnerBookingManager({
           listingTitle={selectedListing.title}
           hubId={selectedListing.hubId}
           isStaffMode={isStaffMode}
-          canUseSeatBuilder={isSuperAdminBypass || planGates.canUseSeatBuilder}
+          canUseSeatBuilder={
+            isSuperAdminBypass || Boolean(resolvedBookingModules.fleet_routes.enabled)
+          }
+          fleetRoutesEnabled={
+            isSuperAdminBypass || Boolean(resolvedBookingModules.fleet_routes.enabled)
+          }
+          fleetRoutesLimit={
+            isSuperAdminBypass ? null : resolvedBookingModules.fleet_routes.limit
+          }
+          planName={planGates.planName}
           onNotice={onNotice}
         />
       )}
@@ -3029,72 +3295,139 @@ export function OwnerBookingManager({
                 {!isHotel && (
                   <>
                     <div className="space-y-1">
-                      <span className="font-bold text-[var(--ps-text-muted)]">
-                        Venue / Pitch Type
-                      </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--ps-text-muted)]">
+                          Space / Resource Type
+                        </span>
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            selectedFormQuota.isAtCap && !editingResourceId
+                              ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                              : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          {BOOKING_SUB_MODULE_META[selectedFormSubModule].shortLabel}:{' '}
+                          {selectedFormQuota.label}
+                        </span>
+                      </div>
                       <CustomSelectModal
-                        options={TURF_RESOURCE_TYPES.map((t) => ({
-                          value: t.value,
-                          label: t.label,
-                        }))}
+                        options={(() => {
+                          const opts = partitionedResourceTypes.selectable.map((t) => ({
+                            value: t.value,
+                            label: t.label,
+                          }));
+                          if (
+                            editingResourceId &&
+                            resForm.resource_type &&
+                            !opts.some((o) => o.value === resForm.resource_type)
+                          ) {
+                            const legacyHit = TURF_RESOURCE_TYPES.find(
+                              (t) => t.value === resForm.resource_type
+                            );
+                            opts.unshift({
+                              value: resForm.resource_type,
+                              label: legacyHit?.label || resForm.resource_type,
+                            });
+                          }
+                          return opts;
+                        })()}
                         value={resForm.resource_type}
                         onChange={(val) =>
                           setResForm((p) => ({ ...p, resource_type: val }))
                         }
-                        label="Select Venue Type"
+                        label="Select Space Type"
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <span className="font-bold text-[var(--ps-text-muted)]">
-                        Turf Surface
-                      </span>
-                      <CustomSelectModal
-                        options={TURF_SURFACE_OPTIONS.map((s) => ({
-                          value: s.value,
-                          label: s.label,
-                        }))}
-                        value={resForm.surface_type}
-                        onChange={(val) =>
-                          setResForm((p) => ({ ...p, surface_type: val }))
-                        }
-                        label="Select Turf Surface"
-                      />
-                    </div>
+                    {!editingResourceId && selectedFormQuota.isAtCap && (
+                      <div className="sm:col-span-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          {BOOKING_SUB_MODULE_META[selectedFormSubModule].shortLabel} cap reached ({selectedFormQuota.label} on {planGates.planName}). Switch to another enabled type or upgrade.
+                        </span>
+                        <Link
+                          href="/pricing"
+                          className="font-extrabold text-[var(--ps-accent)] hover:underline"
+                        >
+                          Upgrade Plan →
+                        </Link>
+                      </div>
+                    )}
 
-                    <div className="space-y-1">
-                      <span className="font-bold text-[var(--ps-text-muted)]">
-                        Team Format
-                      </span>
-                      <CustomSelectModal
-                        options={TURF_TEAM_SIZE_OPTIONS.map((t) => ({
-                          value: t.value,
-                          label: t.label,
-                        }))}
-                        value={resForm.team_size_label}
-                        onChange={(val) =>
-                          setResForm((p) => ({ ...p, team_size_label: val }))
-                        }
-                        label="Select Team Size"
-                      />
-                    </div>
+                    <LockedBookingSubModulesNote
+                      locked={partitionedResourceTypes.locked}
+                      planName={planGates.planName}
+                    />
 
-                    <label className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 cursor-pointer self-end">
-                      <input
-                        type="checkbox"
-                        checked={resForm.floodlight_included}
-                        onChange={(e) =>
-                          setResForm((p) => ({
-                            ...p,
-                            floodlight_included: e.target.checked,
-                          }))
-                        }
-                        className="h-4 w-4 rounded"
-                      />
-                      <span className="text-xs font-bold text-[var(--ps-text)]">
-                        Floodlights Included
-                      </span>
-                    </label>
+                    {isTurfStyleResourceType(resForm.resource_type) && (
+                      <>
+                        <div className="space-y-1">
+                          <span className="font-bold text-[var(--ps-text-muted)]">
+                            Turf Surface
+                          </span>
+                          <CustomSelectModal
+                            options={TURF_SURFACE_OPTIONS.map((s) => ({
+                              value: s.value,
+                              label: s.label,
+                            }))}
+                            value={resForm.surface_type}
+                            onChange={(val) =>
+                              setResForm((p) => ({ ...p, surface_type: val }))
+                            }
+                            label="Select Turf Surface"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="font-bold text-[var(--ps-text-muted)]">
+                            Team Format
+                          </span>
+                          <CustomSelectModal
+                            options={TURF_TEAM_SIZE_OPTIONS.map((t) => ({
+                              value: t.value,
+                              label: t.label,
+                            }))}
+                            value={resForm.team_size_label}
+                            onChange={(val) =>
+                              setResForm((p) => ({ ...p, team_size_label: val }))
+                            }
+                            label="Select Team Size"
+                          />
+                        </div>
+
+                        <label className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 cursor-pointer self-end">
+                          <input
+                            type="checkbox"
+                            checked={resForm.floodlight_included}
+                            onChange={(e) =>
+                              setResForm((p) => ({
+                                ...p,
+                                floodlight_included: e.target.checked,
+                              }))
+                            }
+                            className="h-4 w-4 rounded"
+                          />
+                          <span className="text-xs font-bold text-[var(--ps-text)]">
+                            Floodlights Included
+                          </span>
+                        </label>
+                      </>
+                    )}
+
+                    {resForm.resource_type === 'study_desk' &&
+                      (isSuperAdminBypass ||
+                        Boolean(resolvedBookingModules.study_desks.enabled)) && (
+                        <StudyDeskConfigSection
+                          config={studyDeskConfig}
+                          baseRateInr={Number(resForm.base_rate_inr || 0)}
+                          onChange={setStudyDeskConfig}
+                          onTotalDesksChange={(count) =>
+                            setResForm((p) => ({
+                              ...p,
+                              total_units: String(count),
+                            }))
+                          }
+                        />
+                      )}
                   </>
                 )}
 
