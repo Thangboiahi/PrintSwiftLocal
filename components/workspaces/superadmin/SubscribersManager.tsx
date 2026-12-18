@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   CalendarPlus,
   Clock,
   Crown,
+  ExternalLink,
   Layers,
   Loader2,
   PauseCircle,
@@ -38,8 +40,12 @@ import {
   formatShortExpiryDate,
   HAT_DISPLAY_META,
   isAddonPlanMeta,
+  isPendingPaymentIntentStatus,
+  isSubscriptionPaymentPurpose,
   resolvePlanRequiredPartnerHat,
   summarizeUserSubscriptions,
+  type NormalizedPendingSubscription,
+  type RawPendingPaymentIntentRecord,
   type RawUserSubscriptionRecord as SharedRawSubRecord,
   type SubscriptionPlanLite,
   type UserHatsSummary,
@@ -105,6 +111,7 @@ interface RawSubscriptionRecord {
   raw_overrides: Record<string, unknown>;
   override_expires_at: string | null;
   admin_notes: string;
+  created_at: string | null;
   updated_at: string | null;
   plan_entitlements: Record<string, unknown>;
   plan_limits: Record<string, unknown>;
@@ -122,9 +129,11 @@ interface GroupedCustomerCard {
   missingPartnerRole: 'owner' | 'advertiser' | null;
   activePartnerTrack: 'owner' | 'advertiser' | null;
   baseSub: RawSubscriptionRecord | null;
+  activeBasePlans: RawSubscriptionRecord[];
   activeAddons: RawSubscriptionRecord[];
+  pendingSubscriptions: NormalizedPendingSubscription[];
   allSubs: RawSubscriptionRecord[];
-  primaryStatus: 'active' | 'trialing' | 'expiring_soon' | 'suspended' | 'expired';
+  primaryStatus: 'active' | 'trialing' | 'expiring_soon' | 'pending' | 'suspended' | 'expired';
   daysRemaining: number | null;
   vipSummaryChips: string[];
   vipExpiresAt: string | null;
@@ -492,6 +501,11 @@ function statusPillMeta(
         label: 'Expiring Soon',
         cls: 'border-amber-500/40 bg-amber-500/14 text-amber-800 dark:text-amber-300',
       };
+    case 'pending':
+      return {
+        label: 'Pending',
+        cls: 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300',
+      };
     case 'suspended':
       return {
         label: 'Suspended',
@@ -567,6 +581,7 @@ function CompactSwitch({
 interface CustomerManageModalProps {
   open: boolean;
   customer: GroupedCustomerCard;
+  selectedSub?: RawSubscriptionRecord | null;
   saving: boolean;
   onClose: () => void;
   onSwitchBasePlan: () => void;
@@ -586,6 +601,7 @@ interface CustomerManageModalProps {
 function CustomerManageModal({
   open,
   customer,
+  selectedSub,
   saving,
   onClose,
   onSwitchBasePlan,
@@ -595,7 +611,7 @@ function CustomerManageModal({
   onResetTrial,
   onSaveLimits,
 }: CustomerManageModalProps) {
-  const targetSub = customer.baseSub ?? customer.allSubs[0] ?? null;
+  const targetSub = selectedSub ?? customer.baseSub ?? customer.allSubs[0] ?? null;
   const initialHasOverrides = targetSub
     ? hasActiveCustomOverrides(targetSub)
     : false;
@@ -1032,8 +1048,10 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     useState<ManualSubscriptionTargetUser | null>(null);
 
   // Customer lifecycle & VIP limits modal state
-  const [manageCustomer, setManageCustomer] =
-    useState<GroupedCustomerCard | null>(null);
+  const [manageTarget, setManageTarget] = useState<{
+    customer: GroupedCustomerCard;
+    sub: RawSubscriptionRecord | null;
+  } | null>(null);
   const [modalSeq, setModalSeq] = useState(0);
   const [isSavingModal, setIsSavingModal] = useState(false);
 
@@ -1074,6 +1092,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         partnerAppsSettled,
         listingsSettled,
         hubManagersSettled,
+        pendingIntentsSettled,
       ] = await Promise.all([
         supabase
           .from('user_subscriptions')
@@ -1121,6 +1140,22 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
             .select('profile_id, is_active')
             .eq('is_active', true)
             .limit(200)
+        ).catch(() => ({ data: null, error: null })),
+        Promise.resolve(
+          supabase
+            .from('payment_intents')
+            .select(
+              'id, user_id, purpose, status, intent_code, upi_utr_ref, reference_id, amount_inr, created_at'
+            )
+            .in('status', [
+              'pending',
+              'pending_manual',
+              'submitted',
+              'pending_verification',
+              'awaiting_payment',
+            ])
+            .order('created_at', { ascending: false })
+            .limit(400)
         ).catch(() => ({ data: null, error: null })),
       ]);
 
@@ -1382,6 +1417,8 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
               ? raw.override_expires_at
               : null,
           admin_notes: String(raw.admin_notes || raw.override_reason || ''),
+          created_at:
+            typeof raw.created_at === 'string' ? raw.created_at : null,
           updated_at:
             typeof raw.updated_at === 'string' ? raw.updated_at : null,
           plan_entitlements: plan?.entitlements ?? {},
@@ -1390,43 +1427,118 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         };
       });
 
-      // Group by user_id
+      // Group subscriptions by user_id
       const byUser = new Map<string, RawSubscriptionRecord[]>();
+      const globalSubById = new Map<string, RawSubscriptionRecord>();
       for (const s of normalizedSubs) {
+        if (s.id) globalSubById.set(s.id, s);
         if (!s.user_id) continue;
         const arr = byUser.get(s.user_id) ?? [];
         arr.push(s);
         byUser.set(s.user_id, arr);
       }
 
+      // Group unapproved subscription payment_intents by user_id
+      const pendingIntentsByUser = new Map<
+        string,
+        RawPendingPaymentIntentRecord[]
+      >();
+      if (Array.isArray(pendingIntentsSettled.data)) {
+        for (const row of pendingIntentsSettled.data as Array<
+          Record<string, unknown>
+        >) {
+          const uid = String(row.user_id || '');
+          const purpose =
+            typeof row.purpose === 'string' ? row.purpose : null;
+          const status =
+            typeof row.status === 'string' ? row.status : null;
+          if (
+            !uid ||
+            !isSubscriptionPaymentPurpose(purpose) ||
+            !isPendingPaymentIntentStatus(status)
+          ) {
+            continue;
+          }
+          const refId =
+            typeof row.reference_id === 'string' ? row.reference_id : null;
+          const matchedSub = refId ? globalSubById.get(refId) : undefined;
+          const matchedPlan = refId
+            ? (planMap.get(refId) ??
+              (matchedSub?.plan_id
+                ? planMap.get(matchedSub.plan_id)
+                : undefined))
+            : undefined;
+          const intentRec: RawPendingPaymentIntentRecord = {
+            id: String(row.id || ''),
+            user_id: uid,
+            purpose,
+            status,
+            intent_code:
+              typeof row.intent_code === 'string' ? row.intent_code : null,
+            upi_utr_ref:
+              typeof row.upi_utr_ref === 'string' ? row.upi_utr_ref : null,
+            reference_id: refId,
+            plan_id: matchedPlan?.id ?? matchedSub?.plan_id ?? null,
+            plan_title: matchedPlan?.title ?? matchedSub?.plan_title ?? null,
+            amount_inr:
+              typeof row.amount_inr === 'number'
+                ? row.amount_inr
+                : row.amount_inr != null
+                  ? Number(row.amount_inr)
+                  : null,
+            created_at:
+              typeof row.created_at === 'string' ? row.created_at : null,
+          };
+          const list = pendingIntentsByUser.get(uid) ?? [];
+          list.push(intentRec);
+          pendingIntentsByUser.set(uid, list);
+        }
+      }
+
+      const allUserIds = new Set<string>([
+        ...byUser.keys(),
+        ...pendingIntentsByUser.keys(),
+      ]);
+
       const now = new Date();
       const grouped: GroupedCustomerCard[] = [];
-      for (const [uid, userSubs] of byUser.entries()) {
+      for (const uid of allUserIds) {
+        const userSubs = byUser.get(uid) ?? [];
+        const userPendingIntents = pendingIntentsByUser.get(uid) ?? [];
         const prof = profileMap.get(uid);
         const subById = new Map<string, RawSubscriptionRecord>(
           userSubs.map((s) => [s.id, s])
         );
 
-        // Normalize via shared summarizeUserSubscriptions so Base vs Add-Ons match Users & Roles 100%
+        // Normalize via shared summarizeUserSubscriptions so multi-active Base Plans,
+        // pending intents, and Add-Ons match Users & Roles and Partners 100%
         const sharedRows: SharedRawSubRecord[] = userSubs.map((s) => ({
           id: s.id,
           user_id: s.user_id,
           plan_id: s.plan_id,
           status: s.status,
           starts_at: s.starts_at,
+          created_at: s.created_at,
           ends_at: s.ends_at,
           stack_quantity: s.stack_quantity,
           parent_subscription_id: s.parent_subscription_id,
           listing_id: s.listing_id,
           plan: s.plan_id ? (planLiteMap.get(s.plan_id) ?? null) : null,
         }));
-        const sharedSummary = summarizeUserSubscriptions(sharedRows, now);
+        const sharedSummary = summarizeUserSubscriptions(
+          sharedRows,
+          now,
+          userPendingIntents
+        );
+
+        const activeBasePlans: RawSubscriptionRecord[] =
+          sharedSummary.activeBasePlans
+            .map((b) => subById.get(b.id))
+            .filter((s): s is RawSubscriptionRecord => Boolean(s));
 
         const baseCandidates = userSubs.filter((s) => !s.is_addon);
         const activeBase =
-          (sharedSummary.activeBasePlan
-            ? subById.get(sharedSummary.activeBasePlan.id) ?? null
-            : null) ||
+          activeBasePlans[0] ||
           baseCandidates.find((s) => isLiveSubscription(s)) ||
           baseCandidates[0] ||
           null;
@@ -1434,6 +1546,8 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         const activeAddons: RawSubscriptionRecord[] = sharedSummary.activeAddons
           .map((a) => subById.get(a.id))
           .filter((s): s is RawSubscriptionRecord => Boolean(s));
+
+        const pendingSubscriptions = sharedSummary.pendingSubscriptions;
 
         // Derive actual operational hats (without auto-fabricating advertiser hat from sub)
         // so missing partner role mismatches are surfaced cleanly with 1-tap fix.
@@ -1448,40 +1562,67 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
           activeHubManagerCount: hubManagerCountByUser.get(uid) ?? 0,
         });
 
-        const requiredHatFromActiveBase =
-          activeBase && isLiveSubscription(activeBase) && !activeBase.is_default_free
-            ? resolvePlanRequiredPartnerHat({
-                slug: activeBase.plan_slug,
-                title: activeBase.plan_title,
-                is_default_free: activeBase.is_default_free,
-                applicable_roles: activeBase.plan_applicable_roles,
-              })
-            : null;
-
+        // Inspect all active Base Plans for any missing required partner hat
         const isSuperAdminUser = hatsSummary.hats.includes('super_admin');
-        const missingPartnerRole: 'owner' | 'advertiser' | null =
-          !isSuperAdminUser &&
-          requiredHatFromActiveBase &&
-          !hatsSummary.hats.includes(requiredHatFromActiveBase)
-            ? requiredHatFromActiveBase
-            : null;
+        let missingPartnerRole: 'owner' | 'advertiser' | null = null;
+        let firstRequiredTrack: 'owner' | 'advertiser' | null = null;
+        for (const planSub of activeBasePlans) {
+          if (planSub.is_default_free) continue;
+          const reqHat = resolvePlanRequiredPartnerHat({
+            slug: planSub.plan_slug,
+            title: planSub.plan_title,
+            is_default_free: planSub.is_default_free,
+            applicable_roles: planSub.plan_applicable_roles,
+          });
+          if (reqHat && !firstRequiredTrack) {
+            firstRequiredTrack = reqHat;
+          }
+          if (
+            !isSuperAdminUser &&
+            reqHat &&
+            !hatsSummary.hats.includes(reqHat) &&
+            !missingPartnerRole
+          ) {
+            missingPartnerRole = reqHat;
+          }
+        }
 
         const activePartnerTrack: 'owner' | 'advertiser' | null =
-          requiredHatFromActiveBase ??
+          firstRequiredTrack ??
           (hatsSummary.hats.includes('owner')
             ? 'owner'
             : hatsSummary.hats.includes('advertiser')
               ? 'advertiser'
               : null);
 
-        // Compute primary customer status
-        const referenceSub = activeBase || activeAddons[0] || userSubs[0];
+        // Compute primary customer status across all active Base Plans & pending items
+        const referenceSub =
+          activeBasePlans[0] || activeBase || activeAddons[0] || userSubs[0];
         let primaryStatus: GroupedCustomerCard['primaryStatus'] = 'expired';
         const daysLeft = referenceSub?.ends_at
           ? getDaysRemaining(referenceSub.ends_at)
           : null;
 
-        if (referenceSub) {
+        if (activeBasePlans.length > 0) {
+          const soonestEndMs = activeBasePlans.reduce<number | null>(
+            (acc, s) => {
+              const ms = s.ends_at ? Date.parse(s.ends_at) : Number.NaN;
+              if (!Number.isFinite(ms)) return acc;
+              return acc === null ? ms : Math.min(acc, ms);
+            },
+            null
+          );
+          if (
+            soonestEndMs !== null &&
+            soonestEndMs - Date.now() <= THREE_DAYS_MS
+          ) {
+            primaryStatus = 'expiring_soon';
+          } else if (activeBasePlans.every((s) => s.status === 'trialing')) {
+            primaryStatus = 'trialing';
+          } else {
+            primaryStatus = 'active';
+          }
+        } else if (referenceSub) {
           if (
             referenceSub.status === 'suspended' ||
             referenceSub.status === 'paused'
@@ -1501,16 +1642,22 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
             } else {
               primaryStatus = 'active';
             }
+          } else if (pendingSubscriptions.length > 0) {
+            primaryStatus = 'pending';
           } else {
             primaryStatus = 'expired';
           }
+        } else if (pendingSubscriptions.length > 0) {
+          primaryStatus = 'pending';
         }
 
         // VIP custom limits summary from active base or any active row
         const overrideSource =
+          activeBasePlans.find((s) => hasActiveCustomOverrides(s)) ||
           (activeBase && hasActiveCustomOverrides(activeBase)
             ? activeBase
-            : userSubs.find((s) => hasActiveCustomOverrides(s))) || null;
+            : userSubs.find((s) => hasActiveCustomOverrides(s))) ||
+          null;
 
         grouped.push({
           userId: uid,
@@ -1523,7 +1670,9 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
           missingPartnerRole,
           activePartnerTrack,
           baseSub: activeBase,
+          activeBasePlans,
           activeAddons,
+          pendingSubscriptions,
           allSubs: userSubs,
           primaryStatus,
           daysRemaining:
@@ -1541,13 +1690,14 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         });
       }
 
-      // Sort: Expiring Soon first, then Active/Trialing, then Suspended/Expired
+      // Sort: Expiring Soon first, then Active/Trialing, then Pending, then Suspended/Expired
       const statusWeight: Record<GroupedCustomerCard['primaryStatus'], number> = {
         expiring_soon: 0,
         active: 1,
         trialing: 2,
-        suspended: 3,
-        expired: 4,
+        pending: 3,
+        suspended: 4,
+        expired: 5,
       };
       grouped.sort((a, b) => {
         const diff =
@@ -1581,16 +1731,13 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     let suspendedOrExpired = 0;
 
     for (const c of customers) {
-      if (
-        c.baseSub &&
-        isLiveSubscription(c.baseSub) &&
-        !c.baseSub.is_default_free &&
-        c.baseSub.status === 'active'
-      ) {
-        paidBase += 1;
-      }
-      if (c.baseSub && isLiveSubscription(c.baseSub) && c.baseSub.status === 'trialing') {
-        activeTrials += 1;
+      for (const basePlan of c.activeBasePlans) {
+        if (!basePlan.is_default_free && basePlan.status === 'active') {
+          paidBase += 1;
+        }
+        if (basePlan.status === 'trialing') {
+          activeTrials += 1;
+        }
       }
       stackableAddons += c.activeAddons.length;
       if (c.primaryStatus === 'expiring_soon') {
@@ -1634,7 +1781,11 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         c.email,
         c.phone,
         c.baseSub?.plan_title || '',
+        ...c.activeBasePlans.map((s) => s.plan_title),
         ...c.activeAddons.map((a) => a.plan_title),
+        ...c.pendingSubscriptions.map((p) =>
+          [p.planTitle, p.paymentRefCode || '', p.utrRef || ''].join(' ')
+        ),
       ]
         .join(' ')
         .toLowerCase();
@@ -1715,9 +1866,12 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     }
   };
 
-  const openManageCustomer = (customer: GroupedCustomerCard) => {
+  const openManageCustomer = (
+    customer: GroupedCustomerCard,
+    sub: RawSubscriptionRecord | null = null
+  ) => {
     setModalSeq((s) => s + 1);
-    setManageCustomer(customer);
+    setManageTarget({ customer, sub: sub ?? customer.baseSub ?? null });
   };
 
   const handleExtendDays = async (
@@ -1773,7 +1927,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
       const msg = `Extended ${customer.name}’s "${sub.plan_title}" by +${days} days (until ${formatDateShort(nextEndsIso)}).`;
       setAppStatus('success', msg);
       notify('success', msg);
-      setManageCustomer(null);
+      setManageTarget(null);
       await loadData();
     } catch (err) {
       const msg =
@@ -1837,7 +1991,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
         ? `Suspended ${customer.name}’s "${sub.plan_title}" plan.`
         : `Reactivated ${customer.name}’s "${sub.plan_title}" plan.`;
       notify('success', msg);
-      setManageCustomer(null);
+      setManageTarget(null);
       await loadData();
     } catch (err) {
       notify(
@@ -1923,7 +2077,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
       });
       if (error) throw new Error(error.message);
       notify('success', `Reset free trial eligibility for ${customer.name}.`);
-      setManageCustomer(null);
+      setManageTarget(null);
       await loadData();
     } catch (err) {
       notify(
@@ -1944,7 +2098,8 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     overrideExpiresAt: string | null;
     adminNote: string | null;
   }) => {
-    if (!manageCustomer) return;
+    if (!manageTarget) return;
+    const targetCustomer = manageTarget.customer;
     setIsSavingModal(true);
     try {
       const updateBody: Record<string, unknown> = {
@@ -1967,7 +2122,7 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
       if (error) throw new Error(error.message);
 
       await sendCustomerNotification(
-        manageCustomer.userId,
+        targetCustomer.userId,
         payload.hasOverrides
           ? 'Custom Account Limits Updated'
           : 'Account Limits Reset to Plan Defaults',
@@ -1978,9 +2133,9 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
 
       notify(
         'success',
-        `Saved custom limits for ${manageCustomer.name}.`
+        `Saved custom limits for ${targetCustomer.name}.`
       );
-      setManageCustomer(null);
+      setManageTarget(null);
       await loadData();
     } catch (err) {
       notify(
@@ -1999,30 +2154,31 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
     >
       {dialog}
 
-      {manageCustomer && (
+      {manageTarget && (
         <CustomerManageModal
-          key={`manage-${manageCustomer.userId}-${modalSeq}`}
-          open={Boolean(manageCustomer)}
-          customer={manageCustomer}
+          key={`manage-${manageTarget.customer.userId}-${manageTarget.sub?.id || 'none'}-${modalSeq}`}
+          open={Boolean(manageTarget)}
+          customer={manageTarget.customer}
+          selectedSub={manageTarget.sub}
           saving={isSavingModal}
-          onClose={() => setManageCustomer(null)}
+          onClose={() => setManageTarget(null)}
           onSwitchBasePlan={() => {
-            const target = manageCustomer;
-            setManageCustomer(null);
+            const target = manageTarget.customer;
+            setManageTarget(null);
             openAssignModal(target, 'base');
           }}
           onAttachAddon={() => {
-            const target = manageCustomer;
-            setManageCustomer(null);
+            const target = manageTarget.customer;
+            setManageTarget(null);
             openAssignModal(target, 'addon');
           }}
           onExtendDays={(sub, days) =>
-            void handleExtendDays(manageCustomer, sub, days)
+            void handleExtendDays(manageTarget.customer, sub, days)
           }
           onToggleSuspend={(sub, nextSuspended) =>
-            void handleToggleSuspend(manageCustomer, sub, nextSuspended)
+            void handleToggleSuspend(manageTarget.customer, sub, nextSuspended)
           }
-          onResetTrial={() => void handleResetTrial(manageCustomer)}
+          onResetTrial={() => void handleResetTrial(manageTarget.customer)}
           onSaveLimits={handleSaveVipLimits}
         />
       )}
@@ -2276,48 +2432,186 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
                   </div>
                 </div>
 
-                {/* Active Base Plan Row — clean non-wrapping desktop controls */}
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
-                      <span className="text-xs font-bold text-[var(--ps-text)] truncate">
-                        {baseSub ? baseSub.plan_title : 'Default Free Tier'}
-                      </span>
-                      {baseSub && (
-                        <span className="shrink-0 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
-                          {baseSub.plan_billing_cycle}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5 truncate">
-                      {baseSub
-                        ? `Valid until ${formatDateShort(baseSub.ends_at)}`
-                        : 'No paid Base Plan active'}
-                    </p>
-                  </div>
+                {/* Active Base Plans — render every active Base Plan without silently dropping secondary tracks */}
+                {customer.activeBasePlans.length > 0 ? (
+                  <div className="space-y-2">
+                    {customer.activeBasePlans.map((planSub, idx) => {
+                      const planDays = getDaysRemaining(planSub.ends_at);
+                      const planEndMs = planSub.ends_at
+                        ? Date.parse(planSub.ends_at)
+                        : Number.NaN;
+                      const isPlanExpiringSoon =
+                        Number.isFinite(planEndMs) &&
+                        planEndMs - Date.now() <= THREE_DAYS_MS;
+                      const planStatusBadge = isPlanExpiringSoon
+                        ? statusPillMeta('expiring_soon')
+                        : planSub.status === 'trialing'
+                          ? statusPillMeta('trialing')
+                          : statusPillMeta('active');
+                      const rowBusy =
+                        mutatingId === customer.userId ||
+                        mutatingId === planSub.id;
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={Boolean(isBusy)}
-                      onClick={() => openAssignModal(customer, 'addon')}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Layers className="h-3.5 w-3.5 shrink-0" />
-                      <span>+ Add-On</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(isBusy)}
-                      onClick={() => openManageCustomer(customer)}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-                      <span>Manage</span>
-                    </button>
+                      return (
+                        <div
+                          key={planSub.id}
+                          className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                              <span className="text-xs font-bold text-[var(--ps-text)] truncate">
+                                {planSub.plan_title}
+                              </span>
+                              <span className="shrink-0 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
+                                {planSub.plan_billing_cycle}
+                              </span>
+                              {customer.activeBasePlans.length > 1 && (
+                                <>
+                                  {planDays !== null && (
+                                    <span className="shrink-0 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[var(--ps-text)] whitespace-nowrap">
+                                      {planDays <= 0
+                                        ? 'Expires today'
+                                        : `${planDays}d left`}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`shrink-0 rounded-full border px-2 py-0.25 text-[10px] font-bold whitespace-nowrap ${planStatusBadge.cls}`}
+                                  >
+                                    {planStatusBadge.label}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5 truncate">
+                              Valid until {formatDateShort(planSub.ends_at)}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {idx === 0 && (
+                              <button
+                                type="button"
+                                disabled={Boolean(rowBusy)}
+                                onClick={() =>
+                                  openAssignModal(customer, 'addon')
+                                }
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <Layers className="h-3.5 w-3.5 shrink-0" />
+                                <span>+ Add-On</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={Boolean(rowBusy)}
+                              onClick={() =>
+                                openManageCustomer(customer, planSub)
+                              }
+                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                              <span>Manage</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
+                ) : (
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Crown className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                        <span className="text-xs font-bold text-[var(--ps-text)] truncate">
+                          {baseSub ? baseSub.plan_title : 'Default Free Tier'}
+                        </span>
+                        {baseSub && (
+                          <span className="shrink-0 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
+                            {baseSub.plan_billing_cycle}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[var(--ps-text-muted)] mt-0.5 truncate">
+                        {baseSub
+                          ? `Valid until ${formatDateShort(baseSub.ends_at)}`
+                          : 'No paid Base Plan active'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={Boolean(isBusy)}
+                        onClick={() => openAssignModal(customer, 'addon')}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Layers className="h-3.5 w-3.5 shrink-0" />
+                        <span>+ Add-On</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(isBusy)}
+                        onClick={() => openManageCustomer(customer, baseSub)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                        <span>Manage</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Pending / In-Process Subscription Intents Strip */}
+                {customer.pendingSubscriptions.length > 0 && (
+                  <div className="rounded-xl border border-amber-500/35 bg-amber-500/[0.08] px-3 py-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                        In Process / Pending Approval (
+                        {customer.pendingSubscriptions.length})
+                      </p>
+                      <Link
+                        href="/workspace?tab=payments"
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
+                      >
+                        <span>Treasury / Verify</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </Link>
+                    </div>
+                    <div className="space-y-1">
+                      {customer.pendingSubscriptions.map((pending) => {
+                        const refText = [
+                          pending.paymentRefCode
+                            ? `Ref ${pending.paymentRefCode}`
+                            : null,
+                          pending.utrRef ? `UTR ${pending.utrRef}` : null,
+                          typeof pending.amountInr === 'number' &&
+                          pending.amountInr > 0
+                            ? `₹${pending.amountInr.toLocaleString('en-IN')}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
+
+                        return (
+                          <div
+                            key={pending.id}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-bold text-amber-950 dark:text-amber-200 truncate">
+                              {pending.planTitle}
+                            </span>
+                            {refText && (
+                              <span className="font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300 truncate shrink-0">
+                                {refText}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Attached Stackable Add-Ons Nested Underneath */}
                 {customer.activeAddons.length > 0 && (

@@ -237,6 +237,32 @@ export interface RawUserSubscriptionRecord {
   matched_price_duration_days?: number | null;
 }
 
+export interface RawPendingPaymentIntentRecord {
+  id: string;
+  user_id?: string | null;
+  purpose?: string | null;
+  status?: string | null;
+  intent_code?: string | null;
+  upi_utr_ref?: string | null;
+  reference_id?: string | null;
+  plan_id?: string | null;
+  plan_title?: string | null;
+  amount_inr?: number | null;
+  created_at?: string | null;
+}
+
+export interface NormalizedPendingSubscription {
+  id: string;
+  planId: string | null;
+  planTitle: string;
+  status: string;
+  paymentRefCode: string | null;
+  utrRef: string | null;
+  amountInr: number | null;
+  source: 'user_subscription' | 'payment_intent';
+  createdAt: string | null;
+}
+
 export interface NormalizedSubscriptionSummaryRow {
   id: string;
   planId: string;
@@ -245,6 +271,7 @@ export interface NormalizedSubscriptionSummaryRow {
   planSubtitle: string | null;
   status: string;
   startsAt: string | null;
+  createdAt: string | null;
   effectiveEndsAt: string | null;
   isAddon: boolean;
   isDefaultFree: boolean;
@@ -258,10 +285,42 @@ export interface NormalizedSubscriptionSummaryRow {
   raw: RawUserSubscriptionRecord;
 }
 
+export type NormalizedSubscription = NormalizedSubscriptionSummaryRow;
+
 export interface UserSubscriptionsSummary {
+  /** All currently active/trialing non-addon Base Plans, sorted consistently */
+  activeBasePlans: NormalizedSubscriptionSummaryRow[];
+  /** Backward-compatible alias for `activeBasePlans[0] ?? null` */
   activeBasePlan: NormalizedSubscriptionSummaryRow | null;
   activeAddons: NormalizedSubscriptionSummaryRow[];
+  pendingSubscriptions: NormalizedPendingSubscription[];
   lastExpiredPlan: NormalizedSubscriptionSummaryRow | null;
+}
+
+export function isSubscriptionPaymentPurpose(
+  purpose: string | null | undefined
+): boolean {
+  const norm = String(purpose || '').trim().toLowerCase();
+  if (!norm) return false;
+  return (
+    norm.includes('subscription') ||
+    norm.includes('plan') ||
+    norm.includes('addon') ||
+    norm.includes('add_on')
+  );
+}
+
+export function isPendingPaymentIntentStatus(
+  status: string | null | undefined
+): boolean {
+  const norm = String(status || '').trim().toLowerCase();
+  return (
+    norm === 'pending' ||
+    norm === 'pending_manual' ||
+    norm === 'submitted' ||
+    norm === 'pending_verification' ||
+    norm === 'awaiting_payment'
+  );
 }
 
 export function isAddonPlanMeta(
@@ -348,19 +407,25 @@ export function formatShortExpiryDate(iso?: string | null): string {
 }
 
 /**
- * Normalizes and separates a user's subscription rows into:
- * - `activeBasePlan` (non-addon base plan currently active/trialing and unexpired)
- * - `activeAddons` (all currently active/trialing and unexpired stackable add-ons)
- * - `lastExpiredPlan` (most recent expired non-addon base plan when `activeBasePlan` is null)
+ * Normalizes and separates a user's subscription rows (and optional pending payment intents) into:
+ * - `activeBasePlans`: ALL currently active/trialing non-addon paid Base Plans, sorted consistently by
+ *   `is_default_free ASC`, `ends_at DESC NULLS FIRST`, `created_at DESC`
+ * - `activeBasePlan`: backward-compatible alias for `activeBasePlans[0] ?? null`
+ * - `activeAddons`: all currently active/trialing and unexpired stackable add-ons
+ * - `pendingSubscriptions`: pending `user_subscriptions` + unapproved subscription `payment_intents`, deduplicated by `plan_id`
+ * - `lastExpiredPlan`: most recent expired non-addon Base Plan when `activeBasePlans` is empty
  */
 export function summarizeUserSubscriptions(
   rows: readonly RawUserSubscriptionRecord[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  pendingIntents: readonly RawPendingPaymentIntentRecord[] = []
 ): UserSubscriptionsSummary {
   const nowMs = now.getTime();
   const activeBaseCandidates: NormalizedSubscriptionSummaryRow[] = [];
   const activeAddons: NormalizedSubscriptionSummaryRow[] = [];
   const expiredBaseCandidates: NormalizedSubscriptionSummaryRow[] = [];
+  const pendingSubRows: NormalizedSubscriptionSummaryRow[] = [];
+  const rowById = new Map<string, NormalizedSubscriptionSummaryRow>();
 
   for (const row of rows) {
     const plan = unwrapPlanMeta(row);
@@ -370,7 +435,8 @@ export function summarizeUserSubscriptions(
       (typeof row.expires_at === 'string' && row.expires_at.trim()) ||
       null;
     const endMs = effectiveEndsAt ? Date.parse(effectiveEndsAt) : Number.NaN;
-    const isUnexpired = !effectiveEndsAt || (Number.isFinite(endMs) && endMs > nowMs);
+    const isUnexpired =
+      !effectiveEndsAt || (Number.isFinite(endMs) && endMs > nowMs);
     const isActive =
       (status === 'active' || status === 'trialing') && isUnexpired;
 
@@ -401,6 +467,13 @@ export function summarizeUserSubscriptions(
           ? plan.duration_days
           : null;
 
+    const createdAt =
+      typeof row.created_at === 'string' && row.created_at.trim()
+        ? row.created_at
+        : typeof row.starts_at === 'string' && row.starts_at.trim()
+          ? row.starts_at
+          : null;
+
     const normalized: NormalizedSubscriptionSummaryRow = {
       id: String(row.id),
       planId: String(plan?.id || row.plan_id || ''),
@@ -409,6 +482,7 @@ export function summarizeUserSubscriptions(
       planSubtitle,
       status,
       startsAt: typeof row.starts_at === 'string' ? row.starts_at : null,
+      createdAt,
       effectiveEndsAt,
       isAddon,
       isDefaultFree,
@@ -428,12 +502,16 @@ export function summarizeUserSubscriptions(
       raw: row,
     };
 
+    rowById.set(normalized.id, normalized);
+
     if (isActive) {
       if (isAddon) {
         activeAddons.push(normalized);
       } else {
         activeBaseCandidates.push(normalized);
       }
+    } else if (status === 'pending' || status === 'pending_payment') {
+      pendingSubRows.push(normalized);
     } else if (
       !isAddon &&
       !isDefaultFree &&
@@ -444,17 +522,31 @@ export function summarizeUserSubscriptions(
     }
   }
 
-  // Prefer paid active base plan over default_free, then furthest expiry
+  // Sort active Base Plans consistently:
+  // 1) is_default_free ASC (paid plans first)
+  // 2) ends_at DESC NULLS FIRST
+  // 3) created_at DESC
   activeBaseCandidates.sort((a, b) => {
     if (a.isDefaultFree !== b.isDefaultFree) {
       return a.isDefaultFree ? 1 : -1;
     }
-    const ta = a.effectiveEndsAt ? Date.parse(a.effectiveEndsAt) : Number.MAX_SAFE_INTEGER;
-    const tb = b.effectiveEndsAt ? Date.parse(b.effectiveEndsAt) : Number.MAX_SAFE_INTEGER;
-    return tb - ta;
+    const ta = a.effectiveEndsAt
+      ? Date.parse(a.effectiveEndsAt)
+      : Number.POSITIVE_INFINITY;
+    const tb = b.effectiveEndsAt
+      ? Date.parse(b.effectiveEndsAt)
+      : Number.POSITIVE_INFINITY;
+    if (ta !== tb) {
+      if (tb === Number.POSITIVE_INFINITY) return 1;
+      if (ta === Number.POSITIVE_INFINITY) return -1;
+      return tb - ta;
+    }
+    const ca = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const cb = b.createdAt ? Date.parse(b.createdAt) : 0;
+    return cb - ca;
   });
 
-  // Sort active add-ons soonest/latest cleanly by title then expiry
+  // Sort active add-ons by expiry descending
   activeAddons.sort((a, b) => {
     const ta = a.effectiveEndsAt ? Date.parse(a.effectiveEndsAt) : 0;
     const tb = b.effectiveEndsAt ? Date.parse(b.effectiveEndsAt) : 0;
@@ -467,15 +559,128 @@ export function summarizeUserSubscriptions(
     return tb - ta;
   });
 
-  const paidOrFreeActive = activeBaseCandidates[0] ?? null;
-  const activeBasePlan =
-    paidOrFreeActive && !paidOrFreeActive.isDefaultFree
-      ? paidOrFreeActive
-      : null;
+  // Keep ALL active paid Base Plans (never silently drop a 2nd active Base Plan).
+  const activeBasePlans = activeBaseCandidates.filter((p) => !p.isDefaultFree);
+  const activeBasePlan = activeBasePlans[0] ?? null;
+
+  // Build deduplicated pendingSubscriptions from both pending user_subscriptions
+  // and unapproved subscription payment_intents.
+  const intentByReferenceId = new Map<string, RawPendingPaymentIntentRecord>();
+  const validPendingIntents: RawPendingPaymentIntentRecord[] = [];
+  for (const intent of pendingIntents) {
+    if (
+      !isSubscriptionPaymentPurpose(intent.purpose) ||
+      !isPendingPaymentIntentStatus(intent.status)
+    ) {
+      continue;
+    }
+    validPendingIntents.push(intent);
+    const refId = String(intent.reference_id || '').trim();
+    if (refId && !intentByReferenceId.has(refId)) {
+      intentByReferenceId.set(refId, intent);
+    }
+  }
+
+  const pendingByKey = new Map<string, NormalizedPendingSubscription>();
+  const registerPending = (item: NormalizedPendingSubscription) => {
+    const dedupeKey = item.planId ? `plan:${item.planId}` : `id:${item.id}`;
+    const existing = pendingByKey.get(dedupeKey);
+    if (!existing) {
+      pendingByKey.set(dedupeKey, item);
+      return;
+    }
+    const existingHasRef = Boolean(existing.paymentRefCode || existing.utrRef);
+    const nextHasRef = Boolean(item.paymentRefCode || item.utrRef);
+    if (nextHasRef && !existingHasRef) {
+      pendingByKey.set(dedupeKey, {
+        ...item,
+        planTitle:
+          item.planTitle && item.planTitle !== 'Plan Subscription'
+            ? item.planTitle
+            : existing.planTitle,
+      });
+      return;
+    }
+    const existingTs = existing.createdAt ? Date.parse(existing.createdAt) : 0;
+    const nextTs = item.createdAt ? Date.parse(item.createdAt) : 0;
+    if (nextTs > existingTs) {
+      pendingByKey.set(dedupeKey, {
+        ...item,
+        paymentRefCode: item.paymentRefCode || existing.paymentRefCode,
+        utrRef: item.utrRef || existing.utrRef,
+        amountInr: item.amountInr ?? existing.amountInr,
+      });
+    }
+  };
+
+  for (const subRow of pendingSubRows) {
+    const matchedIntent = intentByReferenceId.get(subRow.id);
+    registerPending({
+      id: matchedIntent?.id ? String(matchedIntent.id) : subRow.id,
+      planId: subRow.planId || null,
+      planTitle: subRow.planTitle,
+      status: matchedIntent?.status
+        ? String(matchedIntent.status).toLowerCase()
+        : subRow.status,
+      paymentRefCode: matchedIntent?.intent_code
+        ? String(matchedIntent.intent_code).trim()
+        : null,
+      utrRef: matchedIntent?.upi_utr_ref
+        ? String(matchedIntent.upi_utr_ref).trim()
+        : null,
+      amountInr:
+        typeof matchedIntent?.amount_inr === 'number' &&
+        Number.isFinite(matchedIntent.amount_inr)
+          ? matchedIntent.amount_inr
+          : null,
+      source: 'user_subscription',
+      createdAt: matchedIntent?.created_at || subRow.createdAt,
+    });
+  }
+
+  for (const intent of validPendingIntents) {
+    const refId = String(intent.reference_id || '').trim();
+    const matchedSub = refId ? rowById.get(refId) : undefined;
+    const resolvedPlanId =
+      (typeof intent.plan_id === 'string' && intent.plan_id.trim()) ||
+      matchedSub?.planId ||
+      null;
+    const resolvedPlanTitle =
+      (typeof intent.plan_title === 'string' && intent.plan_title.trim()) ||
+      matchedSub?.planTitle ||
+      'Plan Subscription';
+
+    registerPending({
+      id: String(intent.id),
+      planId: resolvedPlanId,
+      planTitle: resolvedPlanTitle,
+      status: String(intent.status || 'pending_manual').toLowerCase(),
+      paymentRefCode: intent.intent_code
+        ? String(intent.intent_code).trim()
+        : null,
+      utrRef: intent.upi_utr_ref ? String(intent.upi_utr_ref).trim() : null,
+      amountInr:
+        typeof intent.amount_inr === 'number' &&
+        Number.isFinite(intent.amount_inr)
+          ? intent.amount_inr
+          : null,
+      source: 'payment_intent',
+      createdAt:
+        typeof intent.created_at === 'string' ? intent.created_at : null,
+    });
+  }
+
+  const pendingSubscriptions = Array.from(pendingByKey.values()).sort((a, b) => {
+    const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
+    return tb - ta;
+  });
 
   return {
+    activeBasePlans,
     activeBasePlan,
     activeAddons,
+    pendingSubscriptions,
     lastExpiredPlan: activeBasePlan ? null : (expiredBaseCandidates[0] ?? null),
   };
 }

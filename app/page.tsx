@@ -1,9 +1,16 @@
 import type { Metadata } from 'next';
+import { cookies } from 'next/headers';
+import { createServerClient } from '@supabase/ssr';
 import {
   ACTIVE_BULLETIN_STATUSES,
   buildActiveBulletinOrFilter,
 } from '@/lib/bulletins/active-filter';
 import { createClient } from '@supabase/supabase-js';
+import {
+  EMPTY_PUBLIC_USER_PLAN_SNAPSHOT,
+  fetchPublicUserPlanSnapshot,
+  type PublicUserPlanSnapshot,
+} from '@/lib/subscriptions/public-plan-state';
 import LandingClient, {
   type LandingBulletinPreview,
   type LandingFeaturedPlanPreview,
@@ -1560,7 +1567,54 @@ async function fetchLiveDistrictSnapshot(): Promise<LandingSnapshot> {
   }
 }
 
+async function fetchInitialHomeUserPlanSnapshot(
+  featuredPlans: LandingFeaturedPlanPreview[]
+): Promise<PublicUserPlanSnapshot> {
+  const { url, anonKey } = getPublicSupabaseConfig();
+  if (!url || !anonKey) return EMPTY_PUBLIC_USER_PLAN_SNAPSHOT;
+
+  try {
+    const cookieStore = await cookies();
+    const ssrClient = createServerClient(url, anonKey, {
+      cookies: {
+        getAll() {
+          return cookieStore.getAll();
+        },
+        setAll() {
+          // Read-only inside Server Component render
+        },
+      },
+    });
+    const {
+      data: { user },
+    } = await ssrClient.auth.getUser();
+    if (!user?.id) return EMPTY_PUBLIC_USER_PLAN_SNAPSHOT;
+
+    return await fetchPublicUserPlanSnapshot(
+      ssrClient,
+      user.id,
+      featuredPlans.map((p) => ({
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        isAddon: Boolean(p.isAddon),
+        isDefaultFree: Boolean(p.isDefaultFree),
+      }))
+    );
+  } catch {
+    return EMPTY_PUBLIC_USER_PLAN_SNAPSHOT;
+  }
+}
+
 export default async function HomePage() {
   const snapshot = await fetchLiveDistrictSnapshot();
-  return <LandingClient snapshot={snapshot} />;
+  const initialUserPlanSnapshot = await fetchInitialHomeUserPlanSnapshot(
+    snapshot.featuredPlans ?? []
+  );
+  return (
+    <LandingClient
+      snapshot={snapshot}
+      initialUserPlanSnapshot={initialUserPlanSnapshot}
+    />
+  );
 }

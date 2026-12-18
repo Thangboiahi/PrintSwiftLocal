@@ -6,13 +6,14 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   Lock,
   MessageSquare,
+  Plus,
   Printer,
   Receipt,
   ShoppingBag,
-  Sparkles,
   Truck,
   Users,
   UtensilsCrossed,
@@ -21,17 +22,24 @@ import { FormModal } from '@/components/ui/FormModal';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useEffectiveEntitlements } from '@/lib/subscriptions/useEffectiveEntitlements';
 import {
+  BOOKING_SUB_MODULE_KEYS_CAP,
   CUSTOMER_CAPABILITY_KEYS,
   DESK_CAPABILITY_KEYS,
   normalizeFeatureConfig,
   resolveListingCapabilities,
+  type BookingSubModuleKey,
   type CapabilityEntitlementsInput,
   type CapabilityModuleKey,
   type CapabilityResolutionItem,
   type HubModuleSwitches,
   type ListingFeatureConfig,
   type MinimumSetupReadinessInput,
+  type ResolvedBookingSubModulesMap,
 } from '@/lib/listings/resolve-capabilities';
+import {
+  ListingBookingSubModulesCard,
+  getDefaultBookingSubModuleForVertical,
+} from '@/components/workspaces/shared/ListingBookingSubModulesCard';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { showToast } from '@/components/ui/ToastProvider';
@@ -62,6 +70,17 @@ export interface FeatureSwitchboardGridProps {
   setupReadiness?: MinimumSetupReadinessInput | null;
   /** v40-N1 business-type × plan binding. When present it is the final word on what can be switched ON. */
   formEntitlements?: ListingFormEntitlements | null;
+  /** Optional resolved booking sub-module limits from the owner's plan to render nested inside Online Bookings. */
+  planBookingModules?: ResolvedBookingSubModulesMap;
+  /** Active plan label shown in nested booking sub-module hints. */
+  planName?: string;
+  /** Optional external handler when toggling a nested booking sub-module switch. */
+  onToggleBookingSubModule?: (
+    key: BookingSubModuleKey,
+    nextEnabled: boolean
+  ) => void;
+  /** Hide nested booking sub-modules (e.g. for public_civic or real_estate). */
+  hideBookingSubModules?: boolean;
   disabled?: boolean;
 }
 
@@ -79,6 +98,52 @@ const MODULE_ICONS: Record<
   staffing: Users,
 };
 
+function getPrimaryCustomerModulesForVertical(
+  vertical: string,
+  hasOrderableFulfillmentEnabled: boolean
+): CapabilityModuleKey[] {
+  const v = String(vertical || '').trim().toLowerCase();
+  if (v === 'shop_catalogue') {
+    return hasOrderableFulfillmentEnabled
+      ? ['shop_catalogue', 'pick_n_drop']
+      : ['shop_catalogue'];
+  }
+  if (v === 'restaurant_food') {
+    return hasOrderableFulfillmentEnabled
+      ? ['restaurant_food', 'pick_n_drop']
+      : ['restaurant_food'];
+  }
+  if (v === 'print_digital') {
+    return hasOrderableFulfillmentEnabled
+      ? ['print_order', 'pick_n_drop']
+      : ['print_order'];
+  }
+  if (
+    v === 'booking_venue' ||
+    v === 'hotel_stay' ||
+    v === 'vehicle_fleet' ||
+    v === 'transport' ||
+    v === 'bus_travel'
+  ) {
+    return ['bookings'];
+  }
+  if (v === 'real_estate' || v === 'public_civic') {
+    return [];
+  }
+  return ['bookings'];
+}
+
+function buildEmptyBookingModulesMap(): Record<BookingSubModuleKey, boolean> {
+  return {
+    turfs_courts: false,
+    halls_venues: false,
+    study_desks: false,
+    hotel_rooms: false,
+    fleet_routes: false,
+    ticketed_events: false,
+  };
+}
+
 function renderStatusBadge(item: CapabilityResolutionItem) {
   if (item.status === 'live') {
     return (
@@ -90,15 +155,16 @@ function renderStatusBadge(item: CapabilityResolutionItem) {
   if (item.status === 'needs_setup') {
     return (
       <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
-        <span>⚠️ Needs Setup</span>
+        <AlertTriangle className="h-3 w-3 shrink-0" />
+        <span>Needs Setup</span>
       </span>
     );
   }
   if (item.status === 'locked') {
     return (
       <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10.5px] font-bold text-rose-700 dark:text-rose-300">
-        <Lock className="h-3 w-3" />
-        <span>🔒 Locked</span>
+        <Lock className="h-3 w-3 shrink-0" />
+        <span>Locked</span>
       </span>
     );
   }
@@ -116,6 +182,7 @@ export function FeatureSwitchboardGrid({
   listingStatus = 'published',
   officialAssetType = null,
   isOfficialListing = false,
+  isSuperAdmin = false,
   featureConfig,
   onChangeFeatureConfig,
   onChange,
@@ -124,6 +191,10 @@ export function FeatureSwitchboardGrid({
   hubSwitches,
   setupReadiness,
   formEntitlements = null,
+  planBookingModules,
+  planName,
+  onToggleBookingSubModule,
+  hideBookingSubModules = false,
   disabled = false,
 }: FeatureSwitchboardGridProps) {
   const [lockedPromptItem, setLockedPromptItem] =
@@ -163,8 +234,19 @@ export function FeatureSwitchboardGrid({
   // v40-N1: overlay the business-type binding — a module the matrix does not allow
   // is always locked with a plain-English reason, whatever the legacy resolver says.
   const resolution = useMemo(() => {
-    if (!formEntitlements) return baseResolution;
     const modules = { ...baseResolution.modules };
+    // Ensure clean Online Bookings copy (restaurant table booking belongs to Restaurant Menu & Dining)
+    if (modules.bookings) {
+      modules.bookings = {
+        ...modules.bookings,
+        label: LISTING_FEATURE_LABELS.bookings || 'Online Bookings',
+        description:
+          'Accept online slot bookings, turf/court reservations, event hall dates, study desks, hotel stays, or seat bookings.',
+      };
+    }
+    if (!formEntitlements) {
+      return { ...baseResolution, modules };
+    }
     for (const key of Object.keys(modules) as CapabilityModuleKey[]) {
       if (key === 'enquiries') {
         modules[key] = { ...modules[key], label: LISTING_FEATURE_LABELS.enquiries };
@@ -182,12 +264,60 @@ export function FeatureSwitchboardGrid({
     }
     return { ...baseResolution, modules };
   }, [baseResolution, formEntitlements]);
+
   const isFreeDirectoryMode = formEntitlements?.mode === 'free_directory_mode';
+  const effectiveBookingModules =
+    planBookingModules ?? resolution.bookingModules;
+  const canNestBookingSubModules = Boolean(
+    !hideBookingSubModules &&
+      resolvedVertical !== 'public_civic' &&
+      resolvedVertical !== 'real_estate'
+  );
 
   const hasOrderableFulfillmentEnabled = Boolean(
     featureConfig.shop_catalogue ||
       featureConfig.restaurant_food ||
       featureConfig.print_order
+  );
+
+  const nonEnquiryCustomerKeys = useMemo(
+    () => CUSTOMER_CAPABILITY_KEYS.filter((k) => k !== 'enquiries'),
+    []
+  );
+
+  const primaryCustomerKeys = useMemo(
+    () =>
+      getPrimaryCustomerModulesForVertical(
+        resolvedVertical,
+        hasOrderableFulfillmentEnabled
+      ),
+    [resolvedVertical, hasOrderableFulfillmentEnabled]
+  );
+
+  const hybridCustomerKeys = useMemo(
+    () =>
+      nonEnquiryCustomerKeys.filter((k) => !primaryCustomerKeys.includes(k)),
+    [nonEnquiryCustomerKeys, primaryCustomerKeys]
+  );
+
+  const activeHybridCount = hybridCustomerKeys.filter((k) =>
+    Boolean(featureConfig[k])
+  ).length;
+
+  const [hybridExpanded, setHybridExpanded] = useState<boolean>(
+    activeHybridCount > 0
+  );
+  const isHybridSectionOpen = Boolean(hybridExpanded || activeHybridCount > 0);
+
+  const emitConfigChange = useCallback(
+    (nextConfig: ListingFeatureConfig) => {
+      if (onChangeFeatureConfig) {
+        onChangeFeatureConfig(nextConfig);
+      } else if (onChange) {
+        onChange(nextConfig);
+      }
+    },
+    [onChangeFeatureConfig, onChange]
   );
 
   const handleToggleModule = (key: CapabilityModuleKey) => {
@@ -214,10 +344,36 @@ export function FeatureSwitchboardGrid({
       return;
     }
 
+    const nextEnabled = !currentlyOn;
     const nextConfig: ListingFeatureConfig = {
       ...featureConfig,
-      [key]: !currentlyOn,
+      [key]: nextEnabled,
     };
+
+    // Keep Online Bookings parent switch & child sub-modules strictly synchronized
+    if (key === 'bookings') {
+      if (!nextEnabled) {
+        nextConfig.booking_modules = buildEmptyBookingModulesMap();
+      } else {
+        const existingMap = featureConfig.booking_modules;
+        const alreadyActive =
+          existingMap && typeof existingMap === 'object'
+            ? BOOKING_SUB_MODULE_KEYS_CAP.some((k) => existingMap[k] === true)
+            : false;
+        if (!alreadyActive) {
+          const seeded = buildEmptyBookingModulesMap();
+          const defaultKey = getDefaultBookingSubModuleForVertical(
+            resolvedVertical,
+            effectiveBookingModules,
+            Boolean(isSuperAdmin)
+          );
+          if (defaultKey) {
+            seeded[defaultKey] = true;
+          }
+          nextConfig.booking_modules = seeded;
+        }
+      }
+    }
 
     // If turning off all 3 orderable modules, auto-disable pick_n_drop
     if (
@@ -229,14 +385,33 @@ export function FeatureSwitchboardGrid({
     }
 
     setLockedPromptItem(null);
-    if (onChangeFeatureConfig) {
-      onChangeFeatureConfig(nextConfig);
-    } else if (onChange) {
-      onChange(nextConfig);
-    }
+    emitConfigChange(nextConfig);
   };
 
-  const renderModuleCard = (key: CapabilityModuleKey) => {
+  const handleBookingSubModuleToggle = useCallback(
+    (subKey: BookingSubModuleKey, nextEnabled: boolean) => {
+      if (disabled) return;
+      if (onToggleBookingSubModule) {
+        onToggleBookingSubModule(subKey, nextEnabled);
+        return;
+      }
+      const nextMap = buildEmptyBookingModulesMap();
+      const prevMap = featureConfig.booking_modules;
+      for (const k of BOOKING_SUB_MODULE_KEYS_CAP) {
+        nextMap[k] = Boolean(prevMap && prevMap[k] === true);
+      }
+      nextMap[subKey] = nextEnabled;
+      const anyActive = BOOKING_SUB_MODULE_KEYS_CAP.some((k) => nextMap[k]);
+      emitConfigChange({
+        ...featureConfig,
+        bookings: anyActive,
+        booking_modules: nextMap,
+      });
+    },
+    [disabled, onToggleBookingSubModule, featureConfig, emitConfigChange]
+  );
+
+  const renderModuleCard = (key: CapabilityModuleKey, spanFull = false) => {
     const item = resolution.modules[key];
     const Icon = MODULE_ICONS[key];
     const isToggledOn = Boolean(featureConfig[key]);
@@ -244,12 +419,20 @@ export function FeatureSwitchboardGrid({
       !item.gates.hubSwitchOn || !item.gates.planEntitled;
     const isPickNDropDepMissing =
       key === 'pick_n_drop' && !hasOrderableFulfillmentEnabled;
+    const showNestedBookings = Boolean(
+      key === 'bookings' &&
+        canNestBookingSubModules &&
+        isToggledOn &&
+        !isLockedByPlanOrHub
+    );
 
     return (
       <div
         key={key}
         data-testid={`feature-switch-card-${key}`}
         className={`rounded-2xl border p-3.5 transition-colors flex flex-col justify-between gap-2.5 ${
+          spanFull || showNestedBookings ? 'md:col-span-2' : ''
+        } ${
           isToggledOn && !isLockedByPlanOrHub
             ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/8'
             : isLockedByPlanOrHub
@@ -273,17 +456,7 @@ export function FeatureSwitchboardGrid({
                 <span className="text-xs font-bold text-[var(--ps-text)]">
                   {item.label}
                 </span>
-                {key === 'enquiries' && formEntitlements ? (
-                  <span
-                    data-testid="feature-included-free-enquiries"
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300"
-                  >
-                    <CheckCircle2 className="h-3 w-3" />
-                    <span>Included Free</span>
-                  </span>
-                ) : (
-                  renderStatusBadge(item)
-                )}
+                {renderStatusBadge(item)}
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
                 {item.description}
@@ -291,7 +464,7 @@ export function FeatureSwitchboardGrid({
             </div>
           </div>
 
-          {/* 44px+ Accessible Toggle Switch */}
+          {/* 44px+ High-Contrast Accessible Toggle Switch (Light, Dark & Grayscale) */}
           <button
             type="button"
             role="switch"
@@ -306,11 +479,11 @@ export function FeatureSwitchboardGrid({
               className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-colors ${
                 isToggledOn && !isLockedByPlanOrHub
                   ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]'
-                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)]'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)]'
               }`}
             >
               <span
-                className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                className={`inline-block h-4 w-4 transform rounded-full shadow-sm transition-transform ${
                   isToggledOn && !isLockedByPlanOrHub
                     ? 'translate-x-5 bg-[var(--ps-accent-fg)]'
                     : 'translate-x-1 bg-[var(--ps-text-muted)]'
@@ -320,14 +493,29 @@ export function FeatureSwitchboardGrid({
           </button>
         </div>
 
-        {/* Status reason / setup hint / add-on prompt */}
+        {/* Unified nested booking sub-module switches inside Online Bookings */}
+        {showNestedBookings && (
+          <ListingBookingSubModulesCard
+            embedded={true}
+            vertical={resolvedVertical}
+            featureConfig={featureConfig}
+            planBookingModules={effectiveBookingModules}
+            isSuperAdmin={Boolean(isSuperAdmin)}
+            isFreeDirectoryMode={isFreeDirectoryMode}
+            planName={planName || 'Current Plan'}
+            disabled={disabled}
+            onToggleSubModule={handleBookingSubModuleToggle}
+          />
+        )}
+
+        {/* Status reason / setup hint / clean 1-line locked link */}
         {isPickNDropDepMissing && !isLockedByPlanOrHub && (
           <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ps-text-muted)]">
             Requires Shop Catalogue, Digital Menu, or Online Print to be turned ON.
           </div>
         )}
 
-        {item.status === 'needs_setup' && item.blockingReason && (
+        {item.status === 'needs_setup' && item.blockingReason && !showNestedBookings && (
           <div className="flex items-start gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-200">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{item.blockingReason}</span>
@@ -335,17 +523,22 @@ export function FeatureSwitchboardGrid({
         )}
 
         {isLockedByPlanOrHub && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/8 px-2.5 py-1.5 text-[11px]">
-            <span className="font-medium text-rose-800 dark:text-rose-200">
-              {item.blockingReason}
-            </span>
-            {item.recommendedAddonLabel && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/25 bg-rose-500/8 px-2.5 py-1.5 text-[11px]">
+            {!item.gates.hubSwitchOn ? (
+              <span className="font-medium text-rose-800 dark:text-rose-200">
+                {item.blockingReason || 'Disabled in this Service Hub.'}
+              </span>
+            ) : (
               <Link
-                href={`/pricing?focus=addons&addon=${item.recommendedAddonSlug || ''}`}
-                className="inline-flex items-center gap-1 font-bold text-[var(--ps-accent)] underline"
+                href="/pricing"
+                className="inline-flex items-center gap-1 font-semibold text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:underline"
               >
-                <Sparkles className="h-3 w-3" />
-                <span>Unlock: {item.recommendedAddonLabel} →</span>
+                <span className="text-[var(--ps-text-muted)]">
+                  Not in current plan ·
+                </span>
+                <span className="font-bold text-[var(--ps-accent)]">
+                  View Plans →
+                </span>
               </Link>
             )}
           </div>
@@ -356,29 +549,25 @@ export function FeatureSwitchboardGrid({
 
   return (
     <div className="space-y-4">
-      {/* Locked Feature Add-On / Plan Callout Banner */}
+      {/* Locked Feature Callout Banner */}
       {lockedPromptItem && (
-        <div className="rounded-2xl border-2 border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-2xl border border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-              <Lock className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>{lockedPromptItem.label} is Locked on Your Current Plan</span>
+              <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+              <span>{lockedPromptItem.label} is not in your current plan</span>
             </div>
             <p className="text-xs text-[var(--ps-text-muted)]">
-              {lockedPromptItem.blockingReason}
+              Compare plans or add-ons to unlock this module for your listing.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/pricing?focus=addons&addon=${lockedPromptItem.recommendedAddonSlug || ''}`}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)]"
-            >
-              <CreditCard className="h-3.5 w-3.5" />
-              <span>
-                {lockedPromptItem.recommendedAddonLabel || 'View Plans & Add-Ons'} →
-              </span>
-            </Link>
-          </div>
+          <Link
+            href="/pricing"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)]"
+          >
+            <CreditCard className="h-3.5 w-3.5 shrink-0" />
+            <span>View Plans →</span>
+          </Link>
         </div>
       )}
 
@@ -389,42 +578,88 @@ export function FeatureSwitchboardGrid({
         >
           <span className="font-bold">Free Directory Mode:</span>{' '}
           <span className="text-[var(--ps-text-muted)]">
-            customers can call, WhatsApp and send enquiries for free. Paid tools below stay locked for this business type.
+            Customers can call, WhatsApp and send enquiries for free. Paid modules below stay locked until you upgrade.
           </span>
         </div>
       )}
 
-      {/* Group 1: Customer-Facing Modules */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-              Customer-Facing Storefront Modules
-            </h3>
-            <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Enable hybrid combinations (e.g., Shop + Online Print, Hotel + Restaurant Menu, Café + Table Bookings).
-            </p>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-          {CUSTOMER_CAPABILITY_KEYS.map((key) => renderModuleCard(key))}
-        </div>
+      {/* Compact 1-Line Included Enquiries Pill */}
+      <div
+        data-testid="feature-included-free-enquiries"
+        className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200"
+      >
+        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <span className="font-semibold">
+          Direct Call, WhatsApp &amp; Enquiries included free on all listings
+        </span>
       </div>
 
-      {/* Group 2: Internal Desk Tools (Invisible to Visitors) */}
+      {/* Group 1: Primary Customer Features */}
+      {primaryCustomerKeys.length > 0 && (
+        <div className="space-y-2.5">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
+              Primary Customer Features
+            </h3>
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
+              Core tools matched to your selected business type.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {primaryCustomerKeys.map((key) =>
+              renderModuleCard(key, primaryCustomerKeys.length === 1)
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Group 2: Internal Desk Tools (Compact) */}
       <div className="space-y-2.5 pt-2 border-t border-[var(--ps-border)]">
         <div>
           <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ps-text)]">
-            Internal Desk Tools (Invisible to Public Visitors)
+            Internal Desk Tools
           </h3>
           <p className="text-[11px] text-[var(--ps-text-muted)]">
-            Power tools for your counter billing desk and the team members you add.
+            Private tools for counter billing and team delegation (invisible to visitors).
           </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {DESK_CAPABILITY_KEYS.map((key) => renderModuleCard(key))}
         </div>
       </div>
+
+      {/* Group 3: Collapsible Cross-Vertical Hybrid Modules */}
+      {hybridCustomerKeys.length > 0 && (
+        <div className="pt-2 border-t border-[var(--ps-border)] space-y-2.5">
+          <button
+            type="button"
+            data-testid="toggle-hybrid-modules-section"
+            onClick={() => setHybridExpanded((prev) => !prev)}
+            className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-3.5 py-2 text-left text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer transition-colors"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Plus className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+              <span>Add Hybrid Modules (Optional)</span>
+              {activeHybridCount > 0 && (
+                <span className="inline-flex items-center rounded-md bg-[var(--ps-accent)]/15 px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--ps-accent)]">
+                  {activeHybridCount} ON
+                </span>
+              )}
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-[var(--ps-text-muted)] transition-transform ${
+                isHybridSectionOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {isHybridSectionOpen && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {hybridCustomerKeys.map((key) => renderModuleCard(key))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -670,7 +905,6 @@ export function ListingFeatureSwitchboardModal({
           .update({
             is_kitchen_open: Boolean(featureConfig.restaurant_food),
             allow_pick_n_drop: Boolean(featureConfig.pick_n_drop),
-            allow_table_booking: Boolean(featureConfig.bookings),
             updated_at: new Date().toISOString(),
           })
           .eq('listing_id', listing.id),

@@ -11,6 +11,11 @@ import {
   resolvePlanOnboardingTrack,
   type PartnerEligibilityState,
 } from '@/lib/subscriptions/partner-checkout-helpers';
+import {
+  EMPTY_PUBLIC_USER_PLAN_SNAPSHOT,
+  fetchPublicUserPlanSnapshot,
+  type PublicUserPlanSnapshot,
+} from '@/lib/subscriptions/public-plan-state';
 
 export interface HomepageSubscribePlanInput {
   id: string;
@@ -32,7 +37,9 @@ export interface HomepagePaymentModalMeta {
 
 export function useHomepageDirectSubscribe(
   userId: string | null,
-  authRole: string
+  authRole: string,
+  initialUserPlanSnapshot: PublicUserPlanSnapshot = EMPTY_PUBLIC_USER_PLAN_SNAPSHOT,
+  isHydrated = true
 ) {
   const router = useRouter();
 
@@ -42,7 +49,8 @@ export function useHomepageDirectSubscribe(
     hasDriverHat: false,
     hasAdvertiserHat: false,
   });
-  const [activeBasePlanId, setActiveBasePlanId] = useState<string | null>(null);
+  const [userPlanSnapshot, setUserPlanSnapshot] =
+    useState<PublicUserPlanSnapshot>(initialUserPlanSnapshot);
   const [isTrialEligible, setIsTrialEligible] = useState<boolean>(false);
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
@@ -55,6 +63,7 @@ export function useHomepageDirectSubscribe(
     useState<HomepagePaymentModalMeta | null>(null);
 
   const loadSubscriptionAndEligibility = useCallback(async () => {
+    if (!isHydrated) return;
     if (!userId || !isSupabaseConfigured()) {
       setEligibility({
         isKycVerified: false,
@@ -62,26 +71,19 @@ export function useHomepageDirectSubscribe(
         hasDriverHat: false,
         hasAdvertiserHat: false,
       });
-      setActiveBasePlanId(null);
+      setUserPlanSnapshot(EMPTY_PUBLIC_USER_PLAN_SNAPSHOT);
       setIsTrialEligible(false);
       return;
     }
 
-    const [eligRes, profileRes, subsRes] = await Promise.allSettled([
+    const [eligRes, profileRes, snapshotRes] = await Promise.allSettled([
       fetchPartnerKycEligibility(userId, authRole),
       supabase
         .from('profiles')
         .select('trial_used_at')
         .eq('id', userId)
         .maybeSingle(),
-      supabase
-        .from('user_subscriptions')
-        .select(
-          'id, plan_id, status, ends_at, expires_at, plan:subscription_plans(id, is_addon, is_default_free)'
-        )
-        .eq('user_id', userId)
-        .in('status', ['active', 'trialing'])
-        .limit(20),
+      fetchPublicUserPlanSnapshot(supabase, userId),
     ]);
 
     if (eligRes.status === 'fulfilled') {
@@ -93,48 +95,18 @@ export function useHomepageDirectSubscribe(
         ? Boolean(profileRes.value.data?.trial_used_at)
         : false;
 
-    let subRows: Array<Record<string, unknown>> = [];
-    if (subsRes.status === 'fulfilled' && !subsRes.value.error) {
-      subRows = (subsRes.value.data || []) as unknown as Array<
-        Record<string, unknown>
-      >;
-    }
+    const nextSnapshot =
+      snapshotRes.status === 'fulfilled'
+        ? snapshotRes.value
+        : EMPTY_PUBLIC_USER_PLAN_SNAPSHOT;
 
-    const nowMs = Date.now();
-    let bestPaidPlanId: string | null = null;
-    let bestEndMs = 0;
-
-    for (const row of subRows) {
-      const expStr =
-        typeof row.ends_at === 'string'
-          ? row.ends_at
-          : typeof row.expires_at === 'string'
-            ? row.expires_at
-            : null;
-      const endMs = expStr ? Date.parse(expStr) : Number.NaN;
-      if (expStr && (!Number.isFinite(endMs) || endMs <= nowMs)) {
-        continue;
-      }
-      const rawPlan = row.plan
-        ? Array.isArray(row.plan)
-          ? ((row.plan[0] as Record<string, unknown>) ?? null)
-          : (row.plan as Record<string, unknown>)
-        : null;
-      const isAddon = Boolean(rawPlan?.is_addon);
-      const isDefaultFree = Boolean(rawPlan?.is_default_free);
-      if (isAddon || isDefaultFree) continue;
-
-      const pid = String(rawPlan?.id || row.plan_id || '');
-      const resolvedEnd = Number.isFinite(endMs) ? endMs : nowMs + 30 * 86400000;
-      if (pid && resolvedEnd > bestEndMs) {
-        bestEndMs = resolvedEnd;
-        bestPaidPlanId = pid;
-      }
-    }
-
-    setActiveBasePlanId(bestPaidPlanId);
-    setIsTrialEligible(!trialUsed && !bestPaidPlanId);
-  }, [userId, authRole]);
+    setUserPlanSnapshot(nextSnapshot);
+    setIsTrialEligible(
+      !trialUsed &&
+        nextSnapshot.activeBasePlanIds.length === 0 &&
+        nextSnapshot.pendingBasePlanIds.length === 0
+    );
+  }, [userId, authRole, isHydrated]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -142,6 +114,11 @@ export function useHomepageDirectSubscribe(
     }, 0);
     return () => window.clearTimeout(timer);
   }, [loadSubscriptionAndEligibility]);
+
+  const activeBasePlanIds = userPlanSnapshot.activeBasePlanIds;
+  const activeBasePlanId = activeBasePlanIds[0] ?? null;
+  const pendingBasePlanIds = userPlanSnapshot.pendingBasePlanIds;
+  const pendingPlansByPlanId = userPlanSnapshot.pendingPlansByPlanId;
 
   const handleDirectPlanAction = useCallback(
     async (
@@ -172,6 +149,12 @@ export function useHomepageDirectSubscribe(
         return;
       }
 
+      // 1b. Duplicate-pay guard: plan already pending verification -> view status in Activity
+      if (pendingPlansByPlanId[plan.id]) {
+        router.push('/activity?tab=payments');
+        return;
+      }
+
       // 2. Signed-in unverified Visitor -> Verify & Subscribe on /onboarding
       if (!eligibility.isKycVerified) {
         const onboardingUrl = isFree
@@ -182,7 +165,7 @@ export function useHomepageDirectSubscribe(
       }
 
       // 3. Signed-in KYC-Verified Partner: Already subscribed to this exact plan
-      if (activeBasePlanId && activeBasePlanId === plan.id) {
+      if (activeBasePlanIds.includes(plan.id)) {
         router.push('/workspace/owner?tab=overview');
         return;
       }
@@ -215,7 +198,12 @@ export function useHomepageDirectSubscribe(
       }
 
       // 5. Signed-in KYC-Verified Partner: Eligible Free Trial
-      if (plan.trialDays > 0 && isTrialEligible && !activeBasePlanId) {
+      if (
+        plan.trialDays > 0 &&
+        isTrialEligible &&
+        activeBasePlanIds.length === 0 &&
+        pendingBasePlanIds.length === 0
+      ) {
         setBusyPlanId(plan.id);
         try {
           const { error } = await supabase.rpc('start_plan_trial', {
@@ -330,7 +318,9 @@ export function useHomepageDirectSubscribe(
       eligibility.isKycVerified,
       eligibility.hasOwnerHat,
       eligibility.hasAdvertiserHat,
-      activeBasePlanId,
+      activeBasePlanIds,
+      pendingBasePlanIds,
+      pendingPlansByPlanId,
       isTrialEligible,
       router,
       loadSubscriptionAndEligibility,
@@ -374,6 +364,9 @@ export function useHomepageDirectSubscribe(
   return {
     eligibility,
     activeBasePlanId,
+    activeBasePlanIds,
+    pendingBasePlanIds,
+    pendingPlansByPlanId,
     isTrialEligible,
     busyPlanId,
     statusMessage,

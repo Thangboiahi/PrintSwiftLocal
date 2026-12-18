@@ -1,11 +1,14 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   BadgeCheck,
+  Clock,
   Crown,
+  ExternalLink,
   Layers,
   Lock,
   RefreshCw,
@@ -27,10 +30,14 @@ import {
   formatHatPillLabel,
   formatShortExpiryDate,
   HAT_DISPLAY_META,
+  isPendingPaymentIntentStatus,
+  isSubscriptionPaymentPurpose,
   resolvePlanRequiredPartnerHat,
   summarizeUserSubscriptions,
+  type NormalizedPendingSubscription,
   type NormalizedSubscriptionSummaryRow,
   type OperationalHatId,
+  type RawPendingPaymentIntentRecord,
   type RawUserSubscriptionRecord,
   type SubscriptionPlanLite,
   type UserHatsSummary,
@@ -102,7 +109,9 @@ function resolveSubscriptionDisplayKind(
   const hasSubscribableHat =
     hats.includes('owner') || hats.includes('advertiser');
   const hasExistingSub = Boolean(
-    user.subsSummary.activeBasePlan || user.subsSummary.activeAddons.length > 0
+    user.subsSummary.activeBasePlans.length > 0 ||
+      user.subsSummary.activeAddons.length > 0 ||
+      user.subsSummary.pendingSubscriptions.length > 0
   );
 
   if (hasSubscribableHat || hasExistingSub) {
@@ -160,31 +169,51 @@ function toManualSubTarget(
 }
 
 // =============================================================================
-// COMPACT ADD-ON INSPECTOR MODAL (opened when clicking "+N Add-on" badge)
+// COMPACT SUBSCRIPTION / PLANS / PENDING / ADD-ON INSPECTOR MODAL
 // =============================================================================
-function ActiveAddonsInspectorModal({
-  userName,
-  addons,
+interface SubscriptionInspectTarget {
+  userName: string;
+  focus: 'plans' | 'pending' | 'addons';
+  basePlans: NormalizedSubscriptionSummaryRow[];
+  pending: NormalizedPendingSubscription[];
+  addons: NormalizedSubscriptionSummaryRow[];
+}
+
+function UserSubscriptionsInspectorModal({
+  target,
   onClose,
 }: {
-  userName: string;
-  addons: NormalizedSubscriptionSummaryRow[];
+  target: SubscriptionInspectTarget | null;
   onClose: () => void;
 }) {
   const hydrated = useHydrated();
-  const isOpen = addons.length > 0;
+  const isOpen = Boolean(target);
   useModalLock(isOpen, onClose);
 
   if (!hydrated) return null;
 
+  const headingTitle =
+    target?.focus === 'plans'
+      ? `Active Base Plans — ${target.userName}`
+      : target?.focus === 'pending'
+        ? `Pending Approval — ${target.userName}`
+        : `Active Add-Ons — ${target?.userName ?? ''}`;
+
+  const headingSubtitle =
+    target?.focus === 'plans'
+      ? 'All concurrent active Base Plans on this account'
+      : target?.focus === 'pending'
+        ? 'Submitted subscription orders awaiting Treasury verification'
+        : 'Stacked independently on top of the customer’s Base Plan';
+
   return createPortal(
     <AnimatePresence>
-      {isOpen && (
+      {isOpen && target && (
         <div
           className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label={`Active add-ons for ${userName}`}
+          aria-label={headingTitle}
         >
           <motion.div
             initial={{ opacity: 0 }}
@@ -204,58 +233,146 @@ function ActiveAddonsInspectorModal({
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3">
               <div className="min-w-0">
                 <h4 className="text-xs font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
-                  <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                  <span className="truncate">
-                    Active Add-Ons — {userName}
-                  </span>
+                  {target.focus === 'plans' ? (
+                    <Crown className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  ) : target.focus === 'pending' ? (
+                    <Clock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  ) : (
+                    <Layers className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  )}
+                  <span className="truncate">{headingTitle}</span>
                 </h4>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Stacked independently on top of the customer’s Base Plan
+                  {headingSubtitle}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close add-ons list"
+                aria-label="Close subscription details"
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2">
-              {addons.map((addon) => (
-                <div
-                  key={addon.id}
-                  className="rounded-xl border border-indigo-500/25 bg-indigo-500/[0.05] px-3 py-2.5 flex items-start justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-bold text-[var(--ps-text)]">
-                        {addon.planTitle}
-                      </span>
-                      {addon.stackQuantity > 1 && (
-                        <span className="rounded-md bg-indigo-600 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white">
-                          ×{addon.stackQuantity}
-                        </span>
-                      )}
-                      <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                        {addon.cycleBadge}
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-3">
+              {target.basePlans.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                    Active Base Plans ({target.basePlans.length})
+                  </p>
+                  {target.basePlans.map((plan) => (
+                    <div
+                      key={plan.id}
+                      className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2.5 flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold text-[var(--ps-text)]">
+                            {plan.planTitle}
+                          </span>
+                          <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                            {plan.cycleBadge}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                          Status: {plan.status === 'trialing' ? 'Trial' : 'Active'}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                        {plan.effectiveEndsAt
+                          ? `Exp ${formatShortExpiryDate(plan.effectiveEndsAt)}`
+                          : 'No expiry'}
                       </span>
                     </div>
-                    {addon.planSubtitle && (
-                      <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
-                        {addon.planSubtitle}
-                      </p>
-                    )}
-                  </div>
-                  <span className="shrink-0 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
-                    {addon.effectiveEndsAt
-                      ? `Exp ${formatShortExpiryDate(addon.effectiveEndsAt)}`
-                      : 'Active'}
-                  </span>
+                  ))}
                 </div>
-              ))}
+              )}
+
+              {target.pending.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      Pending Approval ({target.pending.length})
+                    </p>
+                    <Link
+                      href="/workspace?tab=payments"
+                      onClick={onClose}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-500/25 whitespace-nowrap"
+                    >
+                      <span>Treasury / Verify</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </Link>
+                  </div>
+                  {target.pending.map((p) => {
+                    const refMeta = [
+                      p.paymentRefCode ? `Ref ${p.paymentRefCode}` : null,
+                      p.utrRef ? `UTR ${p.utrRef}` : null,
+                      typeof p.amountInr === 'number' && p.amountInr > 0
+                        ? `₹${p.amountInr.toLocaleString('en-IN')}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                    return (
+                      <div
+                        key={p.id}
+                        className="rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2.5 space-y-0.5"
+                      >
+                        <p className="text-xs font-bold text-amber-950 dark:text-amber-200">
+                          {p.planTitle}
+                        </p>
+                        {refMeta && (
+                          <p className="font-mono text-[10.5px] text-amber-800 dark:text-amber-300">
+                            {refMeta}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {target.addons.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                    Active Add-Ons ({target.addons.length})
+                  </p>
+                  {target.addons.map((addon) => (
+                    <div
+                      key={addon.id}
+                      className="rounded-xl border border-indigo-500/25 bg-indigo-500/[0.05] px-3 py-2.5 flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold text-[var(--ps-text)]">
+                            {addon.planTitle}
+                          </span>
+                          {addon.stackQuantity > 1 && (
+                            <span className="rounded-md bg-indigo-600 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white">
+                              ×{addon.stackQuantity}
+                            </span>
+                          )}
+                          <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                            {addon.cycleBadge}
+                          </span>
+                        </div>
+                        {addon.planSubtitle && (
+                          <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                            {addon.planSubtitle}
+                          </p>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
+                        {addon.effectiveEndsAt
+                          ? `Exp ${formatShortExpiryDate(addon.effectiveEndsAt)}`
+                          : 'Active'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </motion.div>
         </div>
@@ -275,10 +392,8 @@ export function UsersDriversManagersTab() {
     useState<ManualSubscriptionTargetUser | null>(null);
   const [manageRolesTarget, setManageRolesTarget] =
     useState<ManageUserRolesTarget | null>(null);
-  const [inspectAddonsTarget, setInspectAddonsTarget] = useState<{
-    userName: string;
-    addons: NormalizedSubscriptionSummaryRow[];
-  } | null>(null);
+  const [inspectSubsTarget, setInspectSubsTarget] =
+    useState<SubscriptionInspectTarget | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<RoleFilterValue>('all');
@@ -301,6 +416,7 @@ export function UsersDriversManagersTab() {
         partnerAppsRes,
         listingsRes,
         hubManagersRes,
+        pendingIntentsRes,
       ] = await Promise.allSettled([
         supabase
           .from('profiles')
@@ -321,9 +437,9 @@ export function UsersDriversManagersTab() {
         supabase
           .from('user_subscriptions')
           .select(
-            'id, user_id, plan_id, status, starts_at, ends_at, expires_at, stack_quantity, parent_subscription_id, listing_id, updated_at'
+            'id, user_id, plan_id, status, starts_at, created_at, ends_at, expires_at, stack_quantity, parent_subscription_id, listing_id, updated_at'
           )
-          .in('status', ['active', 'trialing', 'expired'])
+          .in('status', ['active', 'trialing', 'pending', 'pending_payment', 'expired'])
           .order('updated_at', { ascending: false })
           .limit(600),
         supabase
@@ -347,6 +463,20 @@ export function UsersDriversManagersTab() {
           .select('profile_id, is_active')
           .eq('is_active', true)
           .limit(200),
+        supabase
+          .from('payment_intents')
+          .select(
+            'id, user_id, purpose, status, intent_code, upi_utr_ref, reference_id, amount_inr, created_at'
+          )
+          .in('status', [
+            'pending',
+            'pending_manual',
+            'submitted',
+            'pending_verification',
+            'awaiting_payment',
+          ])
+          .order('created_at', { ascending: false })
+          .limit(400),
       ]);
 
       // 1. Plan catalog map
@@ -386,6 +516,7 @@ export function UsersDriversManagersTab() {
 
       // 2. Group subscriptions by user_id
       const subsByUser = new Map<string, RawUserSubscriptionRecord[]>();
+      const subById = new Map<string, RawUserSubscriptionRecord>();
       if (
         subsRes.status === 'fulfilled' &&
         !subsRes.value.error &&
@@ -397,12 +528,14 @@ export function UsersDriversManagersTab() {
           const pid = s.plan_id ? String(s.plan_id) : null;
           const planMeta = pid ? (planById.get(pid) ?? null) : null;
           const arr = subsByUser.get(uid) ?? [];
-          arr.push({
+          const rec: RawUserSubscriptionRecord = {
             id: String(s.id || `${uid}-${pid || arr.length}`),
             user_id: uid,
             plan_id: pid,
             status: typeof s.status === 'string' ? s.status : null,
             starts_at: typeof s.starts_at === 'string' ? s.starts_at : null,
+            created_at:
+              typeof s.created_at === 'string' ? s.created_at : null,
             ends_at: typeof s.ends_at === 'string' ? s.ends_at : null,
             expires_at: typeof s.expires_at === 'string' ? s.expires_at : null,
             updated_at: typeof s.updated_at === 'string' ? s.updated_at : null,
@@ -416,8 +549,70 @@ export function UsersDriversManagersTab() {
                 : null,
             listing_id: typeof s.listing_id === 'string' ? s.listing_id : null,
             plan: planMeta,
-          });
+          };
+          arr.push(rec);
           subsByUser.set(uid, arr);
+          if (rec.id) subById.set(rec.id, rec);
+        }
+      }
+
+      // 2b. Group unapproved subscription payment_intents by user_id
+      const pendingIntentsByUser = new Map<
+        string,
+        RawPendingPaymentIntentRecord[]
+      >();
+      if (
+        pendingIntentsRes.status === 'fulfilled' &&
+        !pendingIntentsRes.value.error &&
+        Array.isArray(pendingIntentsRes.value.data)
+      ) {
+        for (const row of pendingIntentsRes.value.data as Array<
+          Record<string, unknown>
+        >) {
+          const uid = String(row.user_id || '');
+          const purpose =
+            typeof row.purpose === 'string' ? row.purpose : null;
+          const status =
+            typeof row.status === 'string' ? row.status : null;
+          if (
+            !uid ||
+            !isSubscriptionPaymentPurpose(purpose) ||
+            !isPendingPaymentIntentStatus(status)
+          ) {
+            continue;
+          }
+          const refId =
+            typeof row.reference_id === 'string' ? row.reference_id : null;
+          const matchedSub = refId ? subById.get(refId) : undefined;
+          const matchedPlan = refId
+            ? (planById.get(refId) ??
+              (matchedSub?.plan_id
+                ? planById.get(matchedSub.plan_id)
+                : undefined))
+            : undefined;
+          const list = pendingIntentsByUser.get(uid) ?? [];
+          list.push({
+            id: String(row.id || ''),
+            user_id: uid,
+            purpose,
+            status,
+            intent_code:
+              typeof row.intent_code === 'string' ? row.intent_code : null,
+            upi_utr_ref:
+              typeof row.upi_utr_ref === 'string' ? row.upi_utr_ref : null,
+            reference_id: refId,
+            plan_id: matchedPlan?.id ?? matchedSub?.plan_id ?? null,
+            plan_title: matchedPlan?.title || matchedPlan?.name || null,
+            amount_inr:
+              typeof row.amount_inr === 'number'
+                ? row.amount_inr
+                : row.amount_inr != null
+                  ? Number(row.amount_inr)
+                  : null,
+            created_at:
+              typeof row.created_at === 'string' ? row.created_at : null,
+          });
+          pendingIntentsByUser.set(uid, list);
         }
       }
 
@@ -592,13 +787,12 @@ export function UsersDriversManagersTab() {
 
           const subsSummary = summarizeUserSubscriptions(
             subsByUser.get(id) ?? [],
-            now
+            now,
+            pendingIntentsByUser.get(id) ?? []
           );
 
-          const hasActiveAdvertiserSub = Boolean(
-            subsSummary.activeBasePlan &&
-              resolvePlanRequiredPartnerHat(subsSummary.activeBasePlan) ===
-                'advertiser'
+          const hasActiveAdvertiserSub = subsSummary.activeBasePlans.some(
+            (p) => resolvePlanRequiredPartnerHat(p) === 'advertiser'
           );
 
           const hatsSummary = deriveUserHats({
@@ -706,7 +900,10 @@ export function UsersDriversManagersTab() {
       const hatText = u.hatsSummary.hats
         .map((h) => formatHatPillLabel(h, u.hatsSummary.staffShopCount))
         .join(' ');
-      const planText = u.subsSummary.activeBasePlan?.planTitle || '';
+      const planText = [
+        ...u.subsSummary.activeBasePlans.map((p) => p.planTitle),
+        ...u.subsSummary.pendingSubscriptions.map((p) => p.planTitle),
+      ].join(' ');
       return `${u.full_name} ${u.email} ${u.role} ${hatText} ${planText}`
         .toLowerCase()
         .includes(q);
@@ -762,14 +959,49 @@ export function UsersDriversManagersTab() {
       );
     }
 
-    const activeBase = u.subsSummary.activeBasePlan;
+    const activeBasePlans = u.subsSummary.activeBasePlans;
+    const activeBase = activeBasePlans[0] ?? null;
+    const extraPlansCount = Math.max(0, activeBasePlans.length - 1);
     const activeAddons = u.subsSummary.activeAddons;
+    const pendingSubs = u.subsSummary.pendingSubscriptions;
     const lastExpired = u.subsSummary.lastExpiredPlan;
+
+    const allPlansTooltip = activeBasePlans
+      .map(
+        (p) =>
+          `${p.planTitle}${p.effectiveEndsAt ? ` (Exp ${formatShortExpiryDate(p.effectiveEndsAt)})` : ''}`
+      )
+      .join(' • ');
+
+    const pendingTooltip = pendingSubs
+      .map((p) =>
+        [
+          p.planTitle,
+          p.paymentRefCode ? `Ref ${p.paymentRefCode}` : null,
+          p.utrRef ? `UTR ${p.utrRef}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      )
+      .join(' • ');
+
+    const openInspector = (focus: 'plans' | 'pending' | 'addons') => {
+      setInspectSubsTarget({
+        userName: u.full_name,
+        focus,
+        basePlans: activeBasePlans,
+        pending: pendingSubs,
+        addons: activeAddons,
+      });
+    };
 
     return (
       <div className="flex flex-wrap items-center gap-1.5">
         {activeBase ? (
-          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+          <span
+            title={allPlansTooltip}
+            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+          >
             <Crown className="h-3 w-3 shrink-0" />
             <span>
               {activeBase.planTitle}
@@ -785,6 +1017,35 @@ export function UsersDriversManagersTab() {
           </span>
         )}
 
+        {extraPlansCount > 0 && (
+          <button
+            type="button"
+            title={allPlansTooltip}
+            onClick={() => openInspector('plans')}
+            data-testid={`user-extra-plans-badge-${u.id}`}
+            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/25 cursor-pointer whitespace-nowrap"
+          >
+            <span>
+              +{extraPlansCount} Plan{extraPlansCount === 1 ? '' : 's'}
+            </span>
+          </button>
+        )}
+
+        {pendingSubs.length > 0 && (
+          <button
+            type="button"
+            title={pendingTooltip}
+            onClick={() => openInspector('pending')}
+            data-testid={`user-pending-plan-badge-${u.id}`}
+            className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer whitespace-nowrap"
+          >
+            <Clock className="h-2.5 w-2.5 shrink-0" />
+            <span>
+              Pending{pendingSubs.length > 1 ? ` (${pendingSubs.length})` : ''}
+            </span>
+          </button>
+        )}
+
         {!activeBase && lastExpired?.effectiveEndsAt && (
           <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ps-text-muted)] whitespace-nowrap">
             Expired {formatShortExpiryDate(lastExpired.effectiveEndsAt)}
@@ -794,12 +1055,7 @@ export function UsersDriversManagersTab() {
         {activeAddons.length > 0 && (
           <button
             type="button"
-            onClick={() =>
-              setInspectAddonsTarget({
-                userName: u.full_name,
-                addons: activeAddons,
-              })
-            }
+            onClick={() => openInspector('addons')}
             data-testid={`user-addons-badge-${u.id}`}
             className="inline-flex items-center gap-1 rounded-md border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 cursor-pointer whitespace-nowrap"
           >
@@ -1157,10 +1413,9 @@ export function UsersDriversManagersTab() {
         }}
       />
 
-      <ActiveAddonsInspectorModal
-        userName={inspectAddonsTarget?.userName ?? ''}
-        addons={inspectAddonsTarget?.addons ?? []}
-        onClose={() => setInspectAddonsTarget(null)}
+      <UserSubscriptionsInspectorModal
+        target={inspectSubsTarget}
+        onClose={() => setInspectSubsTarget(null)}
       />
 
       <ManualSubscriptionModal

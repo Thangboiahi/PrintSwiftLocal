@@ -55,6 +55,20 @@ import {
   ManualSubscriptionModal,
   type ManualSubscriptionTargetUser,
 } from '@/components/workspaces/superadmin/ManualSubscriptionModal';
+import {
+  deriveUserHats,
+  formatShortExpiryDate,
+  isAddonPlanMeta,
+  isPendingPaymentIntentStatus,
+  isSubscriptionPaymentPurpose,
+  resolvePlanRequiredPartnerHat,
+  summarizeUserSubscriptions,
+  type RawPendingPaymentIntentRecord,
+  type RawUserSubscriptionRecord,
+  type SubscriptionPlanLite,
+  type UserHatsSummary,
+  type UserSubscriptionsSummary,
+} from '@/lib/admin/user-roles-and-subs';
 
 export type PartnerApplicationStatus =
   | 'submitted'
@@ -262,10 +276,13 @@ export function PartnerApplicationsPanel({
   const [applications, setApplications] = useState<PartnerApplicationRecord[]>(
     []
   );
-  const [partnerPlanMap, setPartnerPlanMap] = useState<
+  const [partnerSummaryMap, setPartnerSummaryMap] = useState<
     Record<
       string,
-      { planTitle: string; endsAt: string | null; status: string }
+      {
+        hats: UserHatsSummary;
+        subs: UserSubscriptionsSummary;
+      }
     >
   >({});
   const [assignTargetUser, setAssignTargetUser] =
@@ -406,67 +423,347 @@ export function PartnerApplicationsPanel({
       ).length;
       onPendingCountChange?.(pendingCount);
 
-      // Load active subscription plan badges for applicants
+      // Load multi-hat & multi-active subscription summaries using shared helpers
       const applicantIds = Array.from(
         new Set(rows.map((r) => r.applicant_id).filter(Boolean))
       );
       if (applicantIds.length > 0 && isSuperAdmin) {
-        const [{ data: subRows }, { data: planRows }] = await Promise.all([
+        const [
+          subsSettled,
+          plansSettled,
+          pendingIntentsSettled,
+          profilesSettled,
+          driversSettled,
+          listingsSettled,
+          staffDelSettled,
+        ] = await Promise.allSettled([
           supabase
             .from('user_subscriptions')
-            .select('user_id, plan_id, status, ends_at, expires_at, updated_at')
+            .select(
+              'id, user_id, plan_id, status, starts_at, created_at, ends_at, expires_at, stack_quantity, parent_subscription_id, listing_id, updated_at'
+            )
             .in('user_id', applicantIds)
-            .in('status', ['active', 'trialing'])
+            .in('status', [
+              'active',
+              'trialing',
+              'pending',
+              'pending_payment',
+              'expired',
+            ])
             .order('updated_at', { ascending: false }),
           supabase
             .from('subscription_plans')
-            .select('id, title, name, is_addon, is_active, is_default_free, price_inr, duration_days')
+            .select(
+              'id, title, name, slug, info, is_addon, is_active, is_default_free, plan_scope, addon_type, applicable_roles, price_inr, duration_days'
+            )
             .order('price_inr', { ascending: true }),
+          supabase
+            .from('payment_intents')
+            .select(
+              'id, user_id, purpose, status, intent_code, upi_utr_ref, reference_id, amount_inr, created_at'
+            )
+            .in('user_id', applicantIds)
+            .in('status', [
+              'pending',
+              'pending_manual',
+              'submitted',
+              'pending_verification',
+              'awaiting_payment',
+            ])
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('profiles')
+            .select('id, role, is_super_admin')
+            .in('id', applicantIds),
+          supabase
+            .from('drivers')
+            .select('profile_id, kyc_verified, kyc_status, is_active')
+            .in('profile_id', applicantIds),
+          supabase
+            .from('listings')
+            .select('owner_id')
+            .in('owner_id', applicantIds),
+          supabase
+            .from('staff_delegations')
+            .select('staff_id, listing_id, status')
+            .in('staff_id', applicantIds)
+            .eq('status', 'active'),
         ]);
-        const titleById = new Map<string, string>();
+
+        const planById = new Map<string, SubscriptionPlanLite>();
         const basePlansList: Array<{
           id: string;
           title: string;
           priceInr: number;
           durationDays: number;
         }> = [];
-        for (const p of (planRows ?? []) as Array<Record<string, unknown>>) {
-          const id = String(p.id);
+        const rawPlans =
+          plansSettled.status === 'fulfilled' &&
+          !plansSettled.value.error &&
+          Array.isArray(plansSettled.value.data)
+            ? (plansSettled.value.data as Array<Record<string, unknown>>)
+            : [];
+        for (const p of rawPlans) {
+          const id = String(p.id || '');
+          if (!id) continue;
           const title = String(p.title || p.name || 'Active Plan').trim();
-          titleById.set(id, title);
+          const planScope = typeof p.plan_scope === 'string' ? p.plan_scope : null;
+          const isAddonFlag = isAddonPlanMeta({
+            is_addon: p.is_addon === true,
+            plan_scope: planScope,
+          });
+          const lite: SubscriptionPlanLite = {
+            id,
+            slug: typeof p.slug === 'string' ? p.slug : null,
+            name: typeof p.name === 'string' ? p.name : null,
+            title,
+            info: typeof p.info === 'string' ? p.info : null,
+            price_inr: Math.max(0, Number(p.price_inr ?? 0)),
+            duration_days: Math.max(1, Number(p.duration_days ?? 30)),
+            is_addon: isAddonFlag,
+            is_default_free: p.is_default_free === true,
+            plan_scope: planScope,
+            addon_type: typeof p.addon_type === 'string' ? p.addon_type : null,
+            applicable_roles: Array.isArray(p.applicable_roles)
+              ? (p.applicable_roles as string[]).map((v) => String(v))
+              : null,
+          };
+          planById.set(id, lite);
           if (
             p.is_active !== false &&
-            p.is_addon !== true &&
+            !isAddonFlag &&
             p.is_default_free !== true
           ) {
             basePlansList.push({
               id,
               title,
-              priceInr: Math.max(0, Number(p.price_inr ?? 0)),
-              durationDays: Math.max(1, Number(p.duration_days ?? 30)),
+              priceInr: lite.price_inr ?? 0,
+              durationDays: lite.duration_days ?? 30,
             });
           }
         }
         setStartingPlanOptions(basePlansList);
-        const nextMap: Record<
-          string,
-          { planTitle: string; endsAt: string | null; status: string }
-        > = {};
-        for (const s of (subRows ?? []) as Array<Record<string, unknown>>) {
+
+        const subsByUser = new Map<string, RawUserSubscriptionRecord[]>();
+        const subById = new Map<string, RawUserSubscriptionRecord>();
+        const rawSubs =
+          subsSettled.status === 'fulfilled' &&
+          !subsSettled.value.error &&
+          Array.isArray(subsSettled.value.data)
+            ? (subsSettled.value.data as Array<Record<string, unknown>>)
+            : [];
+        for (const s of rawSubs) {
           const uid = String(s.user_id || '');
-          if (!uid || nextMap[uid]) continue;
-          const pid = String(s.plan_id || '');
-          nextMap[uid] = {
-            planTitle: titleById.get(pid) || 'Active Plan',
-            endsAt: s.ends_at
-              ? String(s.ends_at)
-              : s.expires_at
-                ? String(s.expires_at)
+          if (!uid) continue;
+          const pid = s.plan_id ? String(s.plan_id) : null;
+          const rec: RawUserSubscriptionRecord = {
+            id: String(s.id || `${uid}-${pid || 'sub'}`),
+            user_id: uid,
+            plan_id: pid,
+            status: typeof s.status === 'string' ? s.status : null,
+            starts_at: typeof s.starts_at === 'string' ? s.starts_at : null,
+            created_at: typeof s.created_at === 'string' ? s.created_at : null,
+            ends_at: typeof s.ends_at === 'string' ? s.ends_at : null,
+            expires_at: typeof s.expires_at === 'string' ? s.expires_at : null,
+            updated_at: typeof s.updated_at === 'string' ? s.updated_at : null,
+            stack_quantity:
+              typeof s.stack_quantity === 'number'
+                ? s.stack_quantity
+                : Number(s.stack_quantity ?? 1),
+            parent_subscription_id:
+              typeof s.parent_subscription_id === 'string'
+                ? s.parent_subscription_id
                 : null,
-            status: String(s.status || 'active'),
+            listing_id: typeof s.listing_id === 'string' ? s.listing_id : null,
+            plan: pid ? (planById.get(pid) ?? null) : null,
           };
+          const arr = subsByUser.get(uid) ?? [];
+          arr.push(rec);
+          subsByUser.set(uid, arr);
+          if (rec.id) subById.set(rec.id, rec);
         }
-        setPartnerPlanMap(nextMap);
+
+        const pendingIntentsByUser = new Map<
+          string,
+          RawPendingPaymentIntentRecord[]
+        >();
+        const rawIntents =
+          pendingIntentsSettled.status === 'fulfilled' &&
+          !pendingIntentsSettled.value.error &&
+          Array.isArray(pendingIntentsSettled.value.data)
+            ? (pendingIntentsSettled.value.data as Array<
+                Record<string, unknown>
+              >)
+            : [];
+        for (const row of rawIntents) {
+          const uid = String(row.user_id || '');
+          const purpose =
+            typeof row.purpose === 'string' ? row.purpose : null;
+          const status =
+            typeof row.status === 'string' ? row.status : null;
+          if (
+            !uid ||
+            !isSubscriptionPaymentPurpose(purpose) ||
+            !isPendingPaymentIntentStatus(status)
+          ) {
+            continue;
+          }
+          const refId =
+            typeof row.reference_id === 'string' ? row.reference_id : null;
+          const matchedSub = refId ? subById.get(refId) : undefined;
+          const matchedPlan = refId
+            ? (planById.get(refId) ??
+              (matchedSub?.plan_id
+                ? planById.get(matchedSub.plan_id)
+                : undefined))
+            : undefined;
+          const list = pendingIntentsByUser.get(uid) ?? [];
+          list.push({
+            id: String(row.id || ''),
+            user_id: uid,
+            purpose,
+            status,
+            intent_code:
+              typeof row.intent_code === 'string' ? row.intent_code : null,
+            upi_utr_ref:
+              typeof row.upi_utr_ref === 'string' ? row.upi_utr_ref : null,
+            reference_id: refId,
+            plan_id: matchedPlan?.id ?? matchedSub?.plan_id ?? null,
+            plan_title: matchedPlan?.title || matchedPlan?.name || null,
+            amount_inr:
+              typeof row.amount_inr === 'number'
+                ? row.amount_inr
+                : row.amount_inr != null
+                  ? Number(row.amount_inr)
+                  : null,
+            created_at:
+              typeof row.created_at === 'string' ? row.created_at : null,
+          });
+          pendingIntentsByUser.set(uid, list);
+        }
+
+        const profileById = new Map<
+          string,
+          { role: string; isSuperAdminFlag: boolean }
+        >();
+        if (
+          profilesSettled.status === 'fulfilled' &&
+          !profilesSettled.value.error &&
+          Array.isArray(profilesSettled.value.data)
+        ) {
+          for (const pr of profilesSettled.value.data as Array<
+            Record<string, unknown>
+          >) {
+            const id = String(pr.id || '');
+            if (!id) continue;
+            const role = String(pr.role || 'visitor').trim().toLowerCase();
+            profileById.set(id, {
+              role,
+              isSuperAdminFlag: Boolean(
+                pr.is_super_admin === true || role === 'super_admin'
+              ),
+            });
+          }
+        }
+
+        const verifiedDriverUsers = new Set<string>();
+        if (
+          driversSettled.status === 'fulfilled' &&
+          !driversSettled.value.error &&
+          Array.isArray(driversSettled.value.data)
+        ) {
+          for (const d of driversSettled.value.data as Array<
+            Record<string, unknown>
+          >) {
+            const pid = String(d.profile_id || '');
+            const verified = Boolean(
+              d.kyc_verified === true ||
+                String(d.kyc_status || '').toLowerCase() === 'verified'
+            );
+            if (pid && d.is_active !== false && verified) {
+              verifiedDriverUsers.add(pid);
+            }
+          }
+        }
+
+        const ownedListingsByUser = new Map<string, number>();
+        if (
+          listingsSettled.status === 'fulfilled' &&
+          !listingsSettled.value.error &&
+          Array.isArray(listingsSettled.value.data)
+        ) {
+          for (const row of listingsSettled.value.data as Array<
+            Record<string, unknown>
+          >) {
+            const oid = String(row.owner_id || '');
+            if (!oid) continue;
+            ownedListingsByUser.set(
+              oid,
+              (ownedListingsByUser.get(oid) ?? 0) + 1
+            );
+          }
+        }
+
+        const staffCountByUser = new Map<string, number>();
+        if (
+          staffDelSettled.status === 'fulfilled' &&
+          !staffDelSettled.value.error &&
+          Array.isArray(staffDelSettled.value.data)
+        ) {
+          const listingSetByStaff = new Map<string, Set<string>>();
+          for (const row of staffDelSettled.value.data as Array<
+            Record<string, unknown>
+          >) {
+            const sid = String(row.staff_id || '');
+            const lid = String(row.listing_id || '');
+            if (!sid) continue;
+            const set = listingSetByStaff.get(sid) ?? new Set<string>();
+            set.add(lid || String(set.size));
+            listingSetByStaff.set(sid, set);
+          }
+          for (const [sid, set] of listingSetByStaff.entries()) {
+            staffCountByUser.set(sid, set.size);
+          }
+        }
+
+        const approvedTracksByUser = new Map<string, Set<string>>();
+        for (const appRow of rows) {
+          if (appRow.status !== 'approved' || !appRow.applicant_id) continue;
+          const set =
+            approvedTracksByUser.get(appRow.applicant_id) ?? new Set<string>();
+          set.add(appRow.application_type);
+          approvedTracksByUser.set(appRow.applicant_id, set);
+        }
+
+        const now = new Date();
+        const nextSummaryMap: Record<
+          string,
+          { hats: UserHatsSummary; subs: UserSubscriptionsSummary }
+        > = {};
+        for (const uid of applicantIds) {
+          const subs = summarizeUserSubscriptions(
+            subsByUser.get(uid) ?? [],
+            now,
+            pendingIntentsByUser.get(uid) ?? []
+          );
+          const prof = profileById.get(uid);
+          const hasActiveAdvertiserSub = subs.activeBasePlans.some(
+            (p) => resolvePlanRequiredPartnerHat(p) === 'advertiser'
+          );
+          const hats = deriveUserHats({
+            profileRole: prof?.role ?? 'visitor',
+            isSuperAdminFlag: prof?.isSuperAdminFlag ?? false,
+            ownedListingsCount: ownedListingsByUser.get(uid) ?? 0,
+            approvedPartnerTracks: Array.from(
+              approvedTracksByUser.get(uid) ?? []
+            ),
+            hasActiveAdvertiserSub,
+            hasVerifiedDriverProfile: verifiedDriverUsers.has(uid),
+            activeStaffDelegationsCount: staffCountByUser.get(uid) ?? 0,
+          });
+          nextSummaryMap[uid] = { hats, subs };
+        }
+        setPartnerSummaryMap(nextSummaryMap);
       }
     } catch (err) {
       setLoadError(
@@ -528,6 +825,135 @@ export function PartnerApplicationsPanel({
       return haystack.includes(q);
     });
   }, [applications, search, statusFilter, trackFilter, hubId, hubFilter, hubMap]);
+
+  const isPurePayoutDriverRow = useCallback(
+    (app: PartnerApplicationRecord): boolean => {
+      if (app.application_type !== 'driver') return false;
+      const summary = partnerSummaryMap[app.applicant_id];
+      if (!summary) return true;
+      const hasSubscribableHat =
+        summary.hats.hats.includes('owner') ||
+        summary.hats.hats.includes('advertiser');
+      const hasAnySub = Boolean(
+        summary.subs.activeBasePlans.length > 0 ||
+          summary.subs.activeAddons.length > 0 ||
+          summary.subs.pendingSubscriptions.length > 0
+      );
+      return !hasSubscribableHat && !hasAnySub;
+    },
+    [partnerSummaryMap]
+  );
+
+  const openPartnerAssignModal = useCallback(
+    (app: PartnerApplicationRecord) => {
+      const summary = partnerSummaryMap[app.applicant_id];
+      const activePlan = summary?.subs.activeBasePlans[0] ?? null;
+      const inferredTrack: 'owner' | 'advertiser' | null =
+        app.application_type === 'business_owner'
+          ? 'owner'
+          : app.application_type === 'advertiser'
+            ? 'advertiser'
+            : summary?.hats.hats.includes('owner')
+              ? 'owner'
+              : summary?.hats.hats.includes('advertiser')
+                ? 'advertiser'
+                : null;
+      setAssignTargetUser({
+        id: app.applicant_id,
+        name: app.full_name,
+        email: app.business_name || app.phone,
+        currentPlanTitle: activePlan?.planTitle ?? null,
+        currentPlanEndsAt: activePlan?.effectiveEndsAt ?? null,
+        currentStatus: activePlan?.status ?? null,
+        activeBaseSubscriptionId: activePlan?.id ?? null,
+        activePartnerTrack: inferredTrack,
+      });
+    },
+    [partnerSummaryMap]
+  );
+
+  const renderPartnerPlanBadges = useCallback(
+    (app: PartnerApplicationRecord, showExpiryOnPrimary = false) => {
+      if (isPurePayoutDriverRow(app)) {
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-amber-500/25 bg-amber-500/[0.06] text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
+            Payout Partner
+          </span>
+        );
+      }
+
+      const subs = partnerSummaryMap[app.applicant_id]?.subs;
+      const activeBasePlans = subs?.activeBasePlans ?? [];
+      const primaryPlan = activeBasePlans[0] ?? null;
+      const extraPlansCount = Math.max(0, activeBasePlans.length - 1);
+      const pendingSubs = subs?.pendingSubscriptions ?? [];
+
+      const allPlansTooltip = activeBasePlans
+        .map(
+          (p) =>
+            `${p.planTitle}${p.effectiveEndsAt ? ` (Exp ${formatShortExpiryDate(p.effectiveEndsAt)})` : ''}`
+        )
+        .join(' • ');
+
+      const pendingTooltip = pendingSubs
+        .map((p) =>
+          [
+            p.planTitle,
+            p.paymentRefCode ? `Ref ${p.paymentRefCode}` : null,
+            p.utrRef ? `UTR ${p.utrRef}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        )
+        .join(' • ');
+
+      return (
+        <div className="flex flex-wrap items-center gap-1">
+          <span
+            title={allPlansTooltip || undefined}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap ${
+              primaryPlan
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+            }`}
+          >
+            <Crown className="w-2.5 h-2.5 shrink-0" />
+            <span>
+              {primaryPlan
+                ? `${primaryPlan.planTitle}${
+                    showExpiryOnPrimary && primaryPlan.effectiveEndsAt
+                      ? ` · Exp ${formatShortExpiryDate(primaryPlan.effectiveEndsAt)}`
+                      : ''
+                  }`
+                : 'Free Tier'}
+            </span>
+          </span>
+
+          {extraPlansCount > 0 && (
+            <span
+              title={allPlansTooltip}
+              className="inline-flex items-center px-1.5 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-500/15 text-[10px] font-bold text-emerald-800 dark:text-emerald-200 whitespace-nowrap"
+            >
+              +{extraPlansCount} Plan{extraPlansCount === 1 ? '' : 's'}
+            </span>
+          )}
+
+          {pendingSubs.length > 0 && (
+            <span
+              title={pendingTooltip}
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border border-amber-500/40 bg-amber-500/12 text-[10px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap"
+            >
+              <Clock className="w-2.5 h-2.5 shrink-0" />
+              <span>
+                Pending{pendingSubs.length > 1 ? ` (${pendingSubs.length})` : ''}
+              </span>
+            </span>
+          )}
+        </div>
+      );
+    },
+    [isPurePayoutDriverRow, partnerSummaryMap]
+  );
 
   const handleOpenDetail = (app: PartnerApplicationRecord) => {
     setSelectedApp(app);
@@ -1076,65 +1502,52 @@ export function PartnerApplicationsPanel({
                           {app.referral_code_used}
                         </span>
                       )}
-                      {isSuperAdmin && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
-                            partnerPlanMap[app.applicant_id]
-                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                          }`}
-                        >
-                          <Crown className="w-3 h-3 shrink-0" />
-                          <span>
-                            {partnerPlanMap[app.applicant_id]
-                              ? `${partnerPlanMap[app.applicant_id].planTitle}${
-                                  partnerPlanMap[app.applicant_id].endsAt
-                                    ? ` · Exp ${new Date(
-                                        partnerPlanMap[app.applicant_id].endsAt!
-                                      ).toLocaleDateString('en-IN', {
-                                        day: '2-digit',
-                                        month: 'short',
-                                      })}`
-                                    : ''
-                                }`
-                              : 'Free Tier'}
-                          </span>
-                        </span>
-                      )}
+                      {isSuperAdmin && renderPartnerPlanBadges(app, true)}
                     </div>
 
                     {/* Account Plan Strip on Approved Partner Cards */}
                     {isSuperAdmin && app.status === 'approved' && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-2.5 py-1.5 text-[11px]">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text)] min-w-0 truncate">
-                          <Crown className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          <span className="truncate">
-                            {partnerPlanMap[app.applicant_id]
-                              ? `Active: ${partnerPlanMap[app.applicant_id].planTitle}`
-                              : 'Default Free Tier'}
-                          </span>
-                        </span>
-                        {app.applicant_id && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const activePlan = partnerPlanMap[app.applicant_id];
-                              setAssignTargetUser({
-                                id: app.applicant_id,
-                                name: app.full_name,
-                                email: app.business_name || app.phone,
-                                currentPlanTitle: activePlan?.planTitle ?? null,
-                                currentPlanEndsAt: activePlan?.endsAt ?? null,
-                                currentStatus: activePlan?.status ?? null,
-                              });
-                            }}
-                            data-testid={`assign-plan-partner-mobile-${app.application_code}`}
-                            className="h-7 px-2.5 rounded-lg border border-emerald-500/35 bg-[var(--ps-surface)] text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer shrink-0"
+                      (() => {
+                        const isPureDriver = isPurePayoutDriverRow(app);
+                        const summary = partnerSummaryMap[app.applicant_id];
+                        const activePlans = summary?.subs.activeBasePlans ?? [];
+                        return (
+                          <div
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[11px] ${
+                              isPureDriver
+                                ? 'border-amber-500/25 bg-amber-500/[0.06]'
+                                : 'border-emerald-500/25 bg-emerald-500/8'
+                            }`}
                           >
-                            Assign Plan
-                          </button>
-                        )}
-                      </div>
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ps-text)] min-w-0 truncate">
+                              {isPureDriver ? (
+                                <Truck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                              ) : (
+                                <Crown className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              )}
+                              <span className="truncate">
+                                {isPureDriver
+                                  ? 'Payout Partner'
+                                  : activePlans.length > 1
+                                    ? `Active: ${activePlans[0].planTitle} (+${activePlans.length - 1} Plan${activePlans.length - 1 === 1 ? '' : 's'})`
+                                    : activePlans.length === 1
+                                      ? `Active: ${activePlans[0].planTitle}`
+                                      : 'Default Free Tier'}
+                              </span>
+                            </span>
+                            {!isPureDriver && app.applicant_id && (
+                              <button
+                                type="button"
+                                onClick={() => openPartnerAssignModal(app)}
+                                data-testid={`assign-plan-partner-mobile-${app.application_code}`}
+                                className="h-7 px-2.5 rounded-lg border border-emerald-500/35 bg-[var(--ps-surface)] text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer shrink-0 whitespace-nowrap"
+                              >
+                                Assign Plan
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()
                     )}
 
                     {/* Row 3: Callback info + Primary Action pinned inside card */}
@@ -1150,34 +1563,27 @@ export function PartnerApplicationsPanel({
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        {isSuperAdmin && app.status !== 'approved' && app.applicant_id && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const activePlan = partnerPlanMap[app.applicant_id];
-                              setAssignTargetUser({
-                                id: app.applicant_id,
-                                name: app.full_name,
-                                email: app.business_name || app.phone,
-                                currentPlanTitle: activePlan?.planTitle ?? null,
-                                currentPlanEndsAt: activePlan?.endsAt ?? null,
-                                currentStatus: activePlan?.status ?? null,
-                              });
-                            }}
-                            data-testid={`assign-plan-partner-mobile-${app.application_code}`}
-                            className="h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center justify-center gap-1 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer shrink-0"
-                          >
-                            <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                            <span>Assign Plan</span>
-                          </button>
-                        )}
+                        {isSuperAdmin &&
+                          app.status !== 'approved' &&
+                          app.applicant_id &&
+                          !isPurePayoutDriverRow(app) && (
+                            <button
+                              type="button"
+                              onClick={() => openPartnerAssignModal(app)}
+                              data-testid={`assign-plan-partner-mobile-${app.application_code}`}
+                              className="h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center justify-center gap-1 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer shrink-0 whitespace-nowrap"
+                            >
+                              <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                              <span>Assign Plan</span>
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={() => handleOpenDetail(app)}
                           data-testid={`review-partner-app-mobile-${app.application_code}`}
-                          className="h-8 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 cursor-pointer shrink-0"
+                          className="h-8 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 cursor-pointer shrink-0 whitespace-nowrap"
                         >
-                          <Eye className="w-3.5 h-3.5" />
+                          <Eye className="w-3.5 h-3.5 shrink-0" />
                           <span>Inspect</span>
                         </button>
                       </div>
@@ -1188,16 +1594,16 @@ export function PartnerApplicationsPanel({
             )
           }
         >
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full min-w-[860px] text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-[var(--ps-border)] text-[10px] uppercase tracking-wider text-[var(--ps-text-muted)] bg-[var(--ps-bg)]/70">
-                <th className="py-2.5 px-3 font-bold">Code &amp; Date</th>
-                <th className="py-2.5 px-3 font-bold">Applicant &amp; Track</th>
-                <th className="py-2.5 px-3 font-bold">Entity / Hub</th>
-                <th className="py-2.5 px-3 font-bold">Callback &amp; Fee</th>
-                <th className="py-2.5 px-3 font-bold">KYC</th>
-                <th className="py-2.5 px-3 font-bold">Status</th>
-                <th className="py-2.5 px-3 font-bold text-right">Action</th>
+                <th className="py-2.5 px-2.5 font-bold">Code &amp; Date</th>
+                <th className="py-2.5 px-2.5 font-bold">Applicant &amp; Track</th>
+                <th className="py-2.5 px-2.5 font-bold">Entity / Hub</th>
+                <th className="py-2.5 px-2.5 font-bold">Callback &amp; Fee</th>
+                <th className="py-2.5 px-2.5 font-bold">KYC</th>
+                <th className="py-2.5 px-2.5 font-bold">Status</th>
+                <th className="py-2.5 px-2.5 font-bold text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--ps-border)]">
@@ -1243,7 +1649,7 @@ export function PartnerApplicationsPanel({
                       data-testid={`partner-app-row-${app.application_code}`}
                       className="hover:bg-[var(--ps-surface-alt)]/50 transition-colors"
                     >
-                      <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                      <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
                         <div className="font-mono font-bold text-[var(--ps-text)]">
                           {app.application_code || app.id.slice(0, 8)}
                         </div>
@@ -1256,7 +1662,7 @@ export function PartnerApplicationsPanel({
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-3 align-top">
+                      <td className="py-2.5 px-2.5 align-top">
                         <div className="font-bold text-[var(--ps-text)]">
                           {app.full_name}
                         </div>
@@ -1276,7 +1682,7 @@ export function PartnerApplicationsPanel({
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-3 align-top max-w-[200px]">
+                      <td className="py-2.5 px-2.5 align-top max-w-[180px]">
                         <div className="font-semibold text-[var(--ps-text)] truncate">
                           {entitySummary}
                         </div>
@@ -1289,7 +1695,7 @@ export function PartnerApplicationsPanel({
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                      <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
                         <div className="font-mono text-[11px] text-[var(--ps-text)]">
                           {app.phone}
                         </div>
@@ -1303,7 +1709,7 @@ export function PartnerApplicationsPanel({
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                      <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[11px] font-semibold">
                           <Lock className="w-3 h-3 text-[var(--ps-accent)]" />
                           {app.kyc_documents.length} file
@@ -1311,60 +1717,39 @@ export function PartnerApplicationsPanel({
                         </span>
                       </td>
 
-                      <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                      <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
                         <div className="flex flex-col items-start gap-1">
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusMeta.cls}`}
                           >
                             {statusMeta.label}
                           </span>
-                          {isSuperAdmin && (
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${
-                                partnerPlanMap[app.applicant_id]
-                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                              }`}
-                            >
-                              <Crown className="w-2.5 h-2.5 shrink-0" />
-                              {partnerPlanMap[app.applicant_id]
-                                ? partnerPlanMap[app.applicant_id].planTitle
-                                : 'Free Tier'}
-                            </span>
-                          )}
+                          {isSuperAdmin && renderPartnerPlanBadges(app, false)}
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-3 align-top text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {isSuperAdmin && app.applicant_id && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const activePlan = partnerPlanMap[app.applicant_id];
-                                setAssignTargetUser({
-                                  id: app.applicant_id,
-                                  name: app.full_name,
-                                  email: app.business_name || app.phone,
-                                  currentPlanTitle: activePlan?.planTitle ?? null,
-                                  currentPlanEndsAt: activePlan?.endsAt ?? null,
-                                  currentStatus: activePlan?.status ?? null,
-                                });
-                              }}
-                              data-testid={`assign-plan-partner-${app.application_code}`}
-                              className="h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center gap-1 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer"
-                            >
-                              <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                              <span>Assign Plan</span>
-                            </button>
-                          )}
+                      <td className="py-2.5 px-2.5 align-top text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5 shrink-0">
+                          {isSuperAdmin &&
+                            app.applicant_id &&
+                            !isPurePayoutDriverRow(app) && (
+                              <button
+                                type="button"
+                                onClick={() => openPartnerAssignModal(app)}
+                                data-testid={`assign-plan-partner-${app.application_code}`}
+                                className="h-8 px-2.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] inline-flex items-center gap-1 hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer shrink-0 whitespace-nowrap"
+                              >
+                                <Crown className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" />
+                                <span>Assign Plan</span>
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => handleOpenDetail(app)}
                             data-testid={`review-partner-app-${app.application_code}`}
-                            className="h-8 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1 hover:opacity-95 cursor-pointer"
+                            className="h-8 px-2.5 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1 hover:opacity-95 cursor-pointer shrink-0 whitespace-nowrap"
                           >
-                            <Eye className="w-3.5 h-3.5" />
+                            <Eye className="w-3.5 h-3.5 shrink-0" />
                             <span>Inspect</span>
                           </button>
                         </div>
@@ -1428,46 +1813,57 @@ export function PartnerApplicationsPanel({
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
               {/* Post-Approval Account Plan Strip */}
               {isSuperAdmin && selectedApp.status === 'approved' && (
-                <div
-                  data-testid="partner-modal-account-plan-strip"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2.5 text-xs"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Crown className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                        Account Plan
-                      </p>
-                      <p className="font-bold text-[var(--ps-text)] truncate">
-                        {partnerPlanMap[selectedApp.applicant_id]
-                          ? `Active: ${partnerPlanMap[selectedApp.applicant_id].planTitle}`
-                          : 'Default Free Tier'}
-                      </p>
-                    </div>
-                  </div>
-                  {selectedApp.applicant_id && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const activePlan =
-                          partnerPlanMap[selectedApp.applicant_id];
-                        setAssignTargetUser({
-                          id: selectedApp.applicant_id,
-                          name: selectedApp.full_name,
-                          email: selectedApp.business_name || selectedApp.phone,
-                          currentPlanTitle: activePlan?.planTitle ?? null,
-                          currentPlanEndsAt: activePlan?.endsAt ?? null,
-                          currentStatus: activePlan?.status ?? null,
-                        });
-                      }}
-                      data-testid="partner-modal-assign-plan-btn"
-                      className="h-8 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 cursor-pointer shrink-0"
+                (() => {
+                  const isPureDriver = isPurePayoutDriverRow(selectedApp);
+                  const summary = partnerSummaryMap[selectedApp.applicant_id];
+                  const activePlans = summary?.subs.activeBasePlans ?? [];
+                  return (
+                    <div
+                      data-testid="partner-modal-account-plan-strip"
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs ${
+                        isPureDriver
+                          ? 'border-amber-500/25 bg-amber-500/[0.06]'
+                          : 'border-emerald-500/30 bg-emerald-500/8'
+                      }`}
                     >
-                      <Crown className="w-3.5 h-3.5" />
-                      <span>Assign Plan</span>
-                    </button>
-                  )}
-                </div>
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isPureDriver ? (
+                          <Truck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        ) : (
+                          <Crown className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                            {isPureDriver ? 'Partner Track' : 'Account Plan'}
+                          </p>
+                          <p className="font-bold text-[var(--ps-text)] truncate">
+                            {isPureDriver
+                              ? 'Payout Partner (No subscription plan needed)'
+                              : activePlans.length > 0
+                                ? activePlans
+                                    .map(
+                                      (p) =>
+                                        `${p.planTitle}${p.effectiveEndsAt ? ` · Exp ${formatShortExpiryDate(p.effectiveEndsAt)}` : ''}`
+                                    )
+                                    .join(' + ')
+                                : 'Default Free Tier'}
+                          </p>
+                        </div>
+                      </div>
+                      {!isPureDriver && selectedApp.applicant_id && (
+                        <button
+                          type="button"
+                          onClick={() => openPartnerAssignModal(selectedApp)}
+                          data-testid="partner-modal-assign-plan-btn"
+                          className="h-8 px-3 rounded-lg bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          <Crown className="w-3.5 h-3.5 shrink-0" />
+                          <span>Assign Plan</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()
               )}
               {/* Highlighted Preferred Callback Bar */}
               {(() => {
@@ -1884,15 +2280,7 @@ export function PartnerApplicationsPanel({
         isOpen={Boolean(assignTargetUser)}
         targetUser={assignTargetUser}
         onClose={() => setAssignTargetUser(null)}
-        onAssigned={(res) => {
-          setPartnerPlanMap((prev) => ({
-            ...prev,
-            [res.userId]: {
-              planTitle: res.planTitle,
-              endsAt: res.endsAt,
-              status: 'active',
-            },
-          }));
+        onAssigned={() => {
           void fetchApplications();
         }}
         onNotice={onNotice}

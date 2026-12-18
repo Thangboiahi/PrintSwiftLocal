@@ -1955,10 +1955,11 @@ export function hydratePlanFormState(
   });
   const hasAnyGranularBookingFlag = BOOKING_SUB_MODULE_KEYS.some((k) => {
     const meta = BOOKING_SUB_MODULE_META[k];
-    return (
-      typeof feat[meta.featureKey] === 'boolean' ||
-      lim[meta.limitKey] !== undefined
-    );
+    const hasFeatureFlag =
+      k === 'hotel_rooms'
+        ? feat[meta.featureKey] === true
+        : typeof feat[meta.featureKey] === 'boolean';
+    return hasFeatureFlag || lim[meta.limitKey] !== undefined;
   });
 
   const rawCanAcceptBookings = readBoolFlag(
@@ -1987,33 +1988,41 @@ export function hydratePlanFormState(
 
   // Hydrate the 6 granular booking sub-modules (explicit JSONB first, smart legacy fallback otherwise)
   const hydratedBookingModules = createEmptyBookingModules();
+  let hydratedAnyExplicitBookingModule = false;
   if (hasExplicitBookingModules || hasAnyGranularBookingFlag) {
     for (const k of BOOKING_SUB_MODULE_KEYS) {
       const meta = BOOKING_SUB_MODULE_META[k];
       const modObj = asRecord(rawEntBookingModules[k]);
       const limRaw = modObj.limit !== undefined ? modObj.limit : lim[meta.limitKey];
-      const parsedQuota = parseQuotaFromSources(
-        [limRaw],
-        isAddon ? 0 : meta.defaultOnLimit
-      );
+      const hasExplicitLimit = limRaw !== undefined && limRaw !== '';
+      const parsedQuota = hasExplicitLimit
+        ? parseQuotaFromSources([limRaw], isAddon ? 0 : meta.defaultOnLimit)
+        : !isAddon && isPositiveQuota(rawMaxBookableResources)
+          ? { ...rawMaxBookableResources }
+          : parseQuotaFromSources([], isAddon ? 0 : meta.defaultOnLimit);
       const explicitEnabled =
         typeof modObj.enabled === 'boolean'
           ? modObj.enabled
           : typeof feat[meta.featureKey] === 'boolean'
             ? (feat[meta.featureKey] as boolean)
-            : limRaw !== undefined
+            : hasExplicitLimit
               ? parsedQuota.unlimited || parsedQuota.value > 0
               : false;
       const moduleEnabled = isAddon
-        ? Boolean(explicitEnabled || parsedQuota.unlimited || parsedQuota.value > 0)
+        ? Boolean(explicitEnabled || (hasExplicitLimit && (parsedQuota.unlimited || parsedQuota.value > 0)))
         : Boolean(explicitEnabled);
+      if (moduleEnabled) {
+        hydratedAnyExplicitBookingModule = true;
+      }
       hydratedBookingModules[k] = moduleEnabled
         ? { enabled: true, quota: parsedQuota }
         : { enabled: false, quota: { value: 0, unlimited: false } };
     }
-  } else if (
-    rawCanAcceptBookings ||
-    (isAddon && isPositiveQuota(rawMaxBookableResources))
+  }
+  if (
+    !hydratedAnyExplicitBookingModule &&
+    !hasExplicitBookingModules &&
+    (rawCanAcceptBookings || (isAddon && isPositiveQuota(rawMaxBookableResources)))
   ) {
     // Smart Legacy Hydration: infer sub-modules from plan vertical/slug/flags
     // without wiping existing quotas or turning on unrelated modules.

@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Crown,
   Edit3,
   ExternalLink,
@@ -72,6 +73,10 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { formatHumanStatus } from '@/lib/utils/human-status';
 import { resolveInitialRole } from '@/lib/validators';
 import { authedRpc } from '@/lib/supabase/authed-rpc';
+import {
+  buildPublicUserPlanSnapshot,
+  type PendingPlanCheckoutInfo,
+} from '@/lib/subscriptions/public-plan-state';
 
 function getCanonicalRoleLabel(roleId: CanonicalRoleId): string {
   if (roleId === 'visitor') return 'Visitor';
@@ -163,9 +168,9 @@ interface ParsedSubscriptionEntry {
  * anon/authenticated by column-level grants (v40c/v40i).
  */
 const PROFILE_PLAN_COLUMNS =
-  'id, slug, name, title, is_default_free, is_addon, addon_type, entitlements, applicable_root_keys, applicable_roles, monthly_bulletin_posts, can_post_bulletin, allow_listing_youtube, can_use_pos';
+  'id, slug, name, title, price_inr, plan_scope, is_default_free, is_addon, addon_type, entitlements, applicable_root_keys, applicable_roles, monthly_bulletin_posts, can_post_bulletin, allow_listing_youtube, can_use_pos';
 const PROFILE_SUBSCRIPTION_SELECT =
-  `id, plan_id, status, starts_at, ends_at, expires_at, stack_quantity, parent_subscription_id, subscription_plans(${PROFILE_PLAN_COLUMNS})` as const;
+  `id, plan_id, status, starts_at, ends_at, expires_at, created_at, stack_quantity, parent_subscription_id, subscription_plans(${PROFILE_PLAN_COLUMNS})` as const;
 
 function parsePlanRecord(
   rawPlan: Record<string, unknown> | null | undefined,
@@ -247,7 +252,11 @@ function parsePlanRecord(
   return {
     id: subMeta.id,
     planId: subMeta.planId,
-    planName: String(rawPlan.name || (rawPlan.is_default_free ? 'Default Free Tier' : 'Partner Plan')),
+    planName: String(
+      (typeof rawPlan.title === 'string' && rawPlan.title.trim()) ||
+        (typeof rawPlan.name === 'string' && rawPlan.name.trim()) ||
+        (rawPlan.is_default_free ? 'Default Free Tier' : 'Partner Plan')
+    ),
     status: subMeta.status,
     expiresAt: subMeta.expiresAt,
     stackQuantity: Math.max(1, subMeta.stackQuantity),
@@ -292,7 +301,9 @@ interface ProfileLiveHubStats {
   hasMediatorHat: boolean;
   hasHubManagerHat: boolean;
   activeBaseSub: ParsedSubscriptionEntry | null;
+  activeBaseSubs: ParsedSubscriptionEntry[];
   activeAddons: ParsedSubscriptionEntry[];
+  pendingSubscriptionCheckouts: PendingPlanCheckoutInfo[];
   hasRecentOrActiveSubscription: boolean;
   defaultFreePlanName: string;
   defaultFreePerks: ParsedSubscriptionEntry | null;
@@ -415,7 +426,9 @@ function ProfileContent() {
     hasMediatorHat: false,
     hasHubManagerHat: false,
     activeBaseSub: null,
+    activeBaseSubs: [],
     activeAddons: [],
+    pendingSubscriptionCheckouts: [],
     hasRecentOrActiveSubscription: false,
     defaultFreePlanName: 'Default Free Tier',
     defaultFreePerks: null,
@@ -689,6 +702,7 @@ function ProfileContent() {
           hatsRpcRes,
           effEntRes,
           payPerRes,
+          recentIntentsRes,
         ] = await Promise.all([
           supabase
             .from('user_subscriptions')
@@ -797,6 +811,14 @@ function ProfileContent() {
             )
             .order('created_at', { ascending: false })
             .limit(25),
+          supabase
+            .from('payment_intents')
+            .select(
+              'id, intent_code, purpose, reference_id, amount_inr, upi_utr_ref, status, expires_at, created_at'
+            )
+            .eq('user_id', targetId)
+            .order('created_at', { ascending: false })
+            .limit(30),
         ]);
 
         let workspacePendingCount = 0;
@@ -888,7 +910,7 @@ function ProfileContent() {
 
           let hasActiveAdvertiserSub = false;
           let hasActiveOwnerSub = false;
-          let activeBaseSub: ParsedSubscriptionEntry | null = null;
+          const activePaidBaseByPlanId = new Map<string, ParsedSubscriptionEntry>();
           let activeFallbackFreeSub: ParsedSubscriptionEntry | null = null;
           let activeAddons: ParsedSubscriptionEntry[] = [];
           const allActiveParsed: ParsedSubscriptionEntry[] = [];
@@ -923,7 +945,16 @@ function ProfileContent() {
             if (parsed.isAddon) {
               activeAddons.push(parsed);
             } else if (!parsed.isDefaultFree) {
-              if (!activeBaseSub) activeBaseSub = parsed;
+              const existingPaid = activePaidBaseByPlanId.get(parsed.planId);
+              const existingEndMs = existingPaid?.expiresAt
+                ? Date.parse(existingPaid.expiresAt)
+                : Number.POSITIVE_INFINITY;
+              const nextEndMs = parsed.expiresAt
+                ? Date.parse(parsed.expiresAt)
+                : Number.POSITIVE_INFINITY;
+              if (!existingPaid || nextEndMs > existingEndMs) {
+                activePaidBaseByPlanId.set(parsed.planId, parsed);
+              }
               const rawRoles = Array.isArray(rawPlan?.applicable_roles)
                 ? rawPlan.applicable_roles.map((r) => String(r || ''))
                 : [];
@@ -943,12 +974,18 @@ function ProfileContent() {
             }
           }
 
-          if (!activeBaseSub && activeFallbackFreeSub) {
-            activeBaseSub = activeFallbackFreeSub;
-          }
+          let activePaidBaseSubs: ParsedSubscriptionEntry[] = Array.from(
+            activePaidBaseByPlanId.values()
+          ).sort((a, b) => {
+            const aMs = a.expiresAt ? Date.parse(a.expiresAt) : Number.MAX_SAFE_INTEGER;
+            const bMs = b.expiresAt ? Date.parse(b.expiresAt) : Number.MAX_SAFE_INTEGER;
+            return bMs - aMs;
+          });
+          let activeBaseSub: ParsedSubscriptionEntry | null =
+            activePaidBaseSubs[0] ?? activeFallbackFreeSub;
 
           // Reconcile with the live entitlement resolver so /profile shows exactly
-          // what OwnerWorkspace enforces (base plan, expiry, stacked add-ons, POS).
+          // what OwnerWorkspace enforces while preserving ALL stacked active Base Plans.
           const effEnt =
             !effEntRes.error && effEntRes.data && typeof effEntRes.data === 'object'
               ? (effEntRes.data as Record<string, unknown>)
@@ -985,19 +1022,45 @@ function ProfileContent() {
 
             const missingPlanIds = new Set<string>();
             if (rpcBasePlanId) {
-              const match = allActiveParsed.find(
-                (p) => !p.isAddon && p.planId === rpcBasePlanId
+              const existingIdx = activePaidBaseSubs.findIndex(
+                (p) => p.planId === rpcBasePlanId
               );
-              if (match) {
-                activeBaseSub = {
-                  ...match,
-                  expiresAt: rpcEndsAt ?? match.expiresAt,
-                  status: rpcStatus === 'trialing' ? 'trialing' : match.status,
+              if (existingIdx >= 0) {
+                const updated: ParsedSubscriptionEntry = {
+                  ...activePaidBaseSubs[existingIdx],
+                  expiresAt: rpcEndsAt ?? activePaidBaseSubs[existingIdx].expiresAt,
+                  status:
+                    rpcStatus === 'trialing'
+                      ? 'trialing'
+                      : activePaidBaseSubs[existingIdx].status,
                 };
+                activePaidBaseSubs = [
+                  updated,
+                  ...activePaidBaseSubs.filter((_, idx) => idx !== existingIdx),
+                ];
+                activeBaseSub = updated;
               } else {
-                missingPlanIds.add(rpcBasePlanId);
+                const match = allActiveParsed.find(
+                  (p) => !p.isAddon && p.planId === rpcBasePlanId
+                );
+                if (match) {
+                  const updated: ParsedSubscriptionEntry = {
+                    ...match,
+                    expiresAt: rpcEndsAt ?? match.expiresAt,
+                    status: rpcStatus === 'trialing' ? 'trialing' : match.status,
+                  };
+                  if (!updated.isDefaultFree) {
+                    activePaidBaseSubs = [updated, ...activePaidBaseSubs];
+                  }
+                  activeBaseSub = activePaidBaseSubs[0] ?? updated;
+                } else {
+                  missingPlanIds.add(rpcBasePlanId);
+                }
               }
-            } else if (effEnt.is_super_admin_bypass !== true) {
+            } else if (
+              effEnt.is_super_admin_bypass !== true &&
+              activePaidBaseSubs.length === 0
+            ) {
               // Resolver found no active base plan → user is on the Default Free Tier.
               activeBaseSub = activeFallbackFreeSub;
             }
@@ -1028,11 +1091,39 @@ function ProfileContent() {
                   stackQuantity: 1,
                 });
                 if (!parsedPlan) continue;
-                if (planId === rpcBasePlanId) activeBaseSub = parsedPlan;
-                else if (parsedPlan.isAddon) activeAddons.push(parsedPlan);
+                if (planId === rpcBasePlanId) {
+                  if (
+                    !parsedPlan.isAddon &&
+                    !parsedPlan.isDefaultFree &&
+                    !activePaidBaseSubs.some((p) => p.planId === parsedPlan.planId)
+                  ) {
+                    activePaidBaseSubs = [parsedPlan, ...activePaidBaseSubs];
+                  }
+                  activeBaseSub = activePaidBaseSubs[0] ?? parsedPlan;
+                } else if (parsedPlan.isAddon) {
+                  activeAddons.push(parsedPlan);
+                }
               }
             }
           }
+
+          const recentIntentRows =
+            Array.isArray(recentIntentsRes.data) && !recentIntentsRes.error
+              ? (recentIntentsRes.data as Array<Record<string, unknown>>)
+              : [];
+          const publicPlanSnap = buildPublicUserPlanSnapshot(
+            rawSubRows,
+            recentIntentRows,
+            [],
+            nowMs
+          );
+          const pendingSubscriptionCheckouts = publicPlanSnap.pendingCheckouts;
+          const resolvedActiveBaseSubs =
+            activePaidBaseSubs.length > 0
+              ? activePaidBaseSubs
+              : activeBaseSub
+                ? [activeBaseSub]
+                : [];
 
           const payPerRows = Array.isArray(payPerRes.data) && !payPerRes.error
             ? (payPerRes.data as Array<Record<string, unknown>>)
@@ -1164,8 +1255,11 @@ function ProfileContent() {
             hasMediatorHat: resolvedMediatorHat,
             hasHubManagerHat: resolvedHubManagerHat,
             activeBaseSub,
+            activeBaseSubs: resolvedActiveBaseSubs,
             activeAddons,
-            hasRecentOrActiveSubscription: rawSubRows.length > 0,
+            pendingSubscriptionCheckouts,
+            hasRecentOrActiveSubscription:
+              rawSubRows.length > 0 || pendingSubscriptionCheckouts.length > 0,
             defaultFreePlanName,
             defaultFreePerks,
             availablePostPasses: passesRes.count ?? 0,
@@ -1338,17 +1432,20 @@ function ProfileContent() {
         return list;
       })();
 
-  const activeBase = hubStats.activeBaseSub;
-  const hasActivePaidOrTrialPlan = Boolean(
-    activeBase && !activeBase.isDefaultFree
+  const activePaidBaseSubs = useMemo(
+    () => hubStats.activeBaseSubs.filter((s) => !s.isDefaultFree),
+    [hubStats.activeBaseSubs]
   );
+  const activeBase = activePaidBaseSubs[0] ?? hubStats.activeBaseSub;
+  const hasActivePaidOrTrialPlan = activePaidBaseSubs.length > 0;
   // Strict POS gate: the live entitlement resolver is authoritative; parsed plan
   // rows are only a fallback when the RPC was unreachable.
   const canUsePosFromPlan =
     hubStats.entitlementPosCounter !== null
       ? hubStats.entitlementPosCounter
       : Boolean(
-          activeBase?.canUsePos ||
+          hubStats.activeBaseSubs.some((s) => s.canUsePos) ||
+            activeBase?.canUsePos ||
             hubStats.activeAddons.some(
               (a) => a.canUsePos || a.addonType === 'counter_pos'
             )
@@ -1527,18 +1624,17 @@ function ProfileContent() {
     hasOwnerHat ||
       hasAdvertiserHat ||
       hubStats.hasRecentOrActiveSubscription ||
+      hubStats.pendingSubscriptionCheckouts.length > 0 ||
       hubStats.availablePostPasses > 0 ||
       hubStats.availablePayPerPasses.length > 0 ||
       hubStats.activePayPerUnlocks.length > 0
   );
 
-  const effectivePlanDisplay = hasActivePaidOrTrialPlan
-    ? activeBase
-    : hubStats.defaultFreePerks;
-
-  const basePlanPerks = useMemo(() => {
+  const buildPlanPerkChips = (
+    p: ParsedSubscriptionEntry | null,
+    includeGlobalAddons: boolean
+  ): string[] => {
     const chips: string[] = [];
-    const p = effectivePlanDisplay;
     if (!p) return chips;
 
     const rootCount = p.applicableRootKeys.length;
@@ -1564,22 +1660,30 @@ function ProfileContent() {
 
     const ytEnabled =
       p.allowListingYoutube ||
-      hubStats.activeAddons.some((a) => a.allowListingYoutube);
+      (includeGlobalAddons &&
+        hubStats.activeAddons.some((a) => a.allowListingYoutube));
     if (ytEnabled) {
       chips.push('YouTube Showcase');
     }
 
-    if (canUsePosFromPlan) {
+    if (p.canUsePos || (includeGlobalAddons && canUsePosFromPlan)) {
       chips.push('Counter POS');
     }
 
     return chips;
-  }, [effectivePlanDisplay, hubStats.activeAddons, canUsePosFromPlan]);
+  };
 
-  const baseExpiryFormatted = formatIstDate(activeBase?.expiresAt);
-  const baseDaysLeft = getDaysLeft(activeBase?.expiresAt);
+  const defaultFreePerkChips = buildPlanPerkChips(
+    hubStats.defaultFreePerks,
+    true
+  );
+
   const isRenewDueSoon =
-    hasActivePaidOrTrialPlan && baseDaysLeft !== null && baseDaysLeft <= 7;
+    hasActivePaidOrTrialPlan &&
+    activePaidBaseSubs.some((sub) => {
+      const days = getDaysLeft(sub.expiresAt);
+      return days !== null && days <= 7;
+    });
 
   const homeHubRecord = useMemo(() => {
     const candidateId = profileDefaultHubId || authDefaultHubId;
@@ -1912,70 +2016,206 @@ function ProfileContent() {
                 <span
                   className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
                     hasActivePaidOrTrialPlan
-                      ? activeBase?.status === 'trialing'
+                      ? activePaidBaseSubs.length === 1 &&
+                        activePaidBaseSubs[0].status === 'trialing'
                         ? 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300'
                         : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                      : hubStats.pendingSubscriptionCheckouts.length > 0
+                        ? 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
                   }`}
                 >
-                  <CheckCircle2 className="h-3 w-3" />
+                  {hasActivePaidOrTrialPlan ? (
+                    <CheckCircle2 className="h-3 w-3" />
+                  ) : hubStats.pendingSubscriptionCheckouts.length > 0 ? (
+                    <Clock className="h-3 w-3" />
+                  ) : (
+                    <CheckCircle2 className="h-3 w-3" />
+                  )}
                   <span>
                     {hasActivePaidOrTrialPlan
-                      ? activeBase?.status === 'trialing'
-                        ? 'Trial'
-                        : 'Active'
-                      : 'Free Tier'}
+                      ? activePaidBaseSubs.length > 1
+                        ? `${activePaidBaseSubs.length} Active Plans`
+                        : activePaidBaseSubs[0].status === 'trialing'
+                          ? 'Trial'
+                          : 'Active'
+                      : hubStats.pendingSubscriptionCheckouts.length > 0
+                        ? 'In Process'
+                        : 'Free Tier'}
                   </span>
                 </span>
               </div>
 
-              {/* Active Base Plan Row */}
-              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      Active Base Plan
+              {/* Active Base Plans (renders ALL active paid/trial base plans as stacked cards) */}
+              {hasActivePaidOrTrialPlan ? (
+                <div className="space-y-2.5">
+                  {activePaidBaseSubs.length > 1 && (
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] px-0.5">
+                      Active Base Plans ({activePaidBaseSubs.length})
                     </p>
-                    <p className="text-sm font-extrabold text-[var(--ps-text)] truncate">
-                      {hasActivePaidOrTrialPlan
-                        ? activeBase?.planName
-                        : hubStats.defaultFreePlanName}
-                    </p>
+                  )}
+                  {activePaidBaseSubs.map((sub) => {
+                    const subExpiry = formatIstDate(sub.expiresAt);
+                    const subDaysLeft = getDaysLeft(sub.expiresAt);
+                    const subPerks = buildPlanPerkChips(
+                      sub,
+                      activePaidBaseSubs.length === 1
+                    );
+                    const isSubTrial = sub.status === 'trialing';
+                    return (
+                      <div
+                        key={sub.id || sub.planId}
+                        data-testid={`profile-active-base-plan-${sub.planId}`}
+                        className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            {activePaidBaseSubs.length === 1 && (
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                Active Base Plan
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                                {sub.planName}
+                              </p>
+                              <span
+                                className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                                  isSubTrial
+                                    ? 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                                    : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                {isSubTrial ? 'Trial' : 'Active'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {(subExpiry || subDaysLeft !== null) && (
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {subExpiry && (
+                                <span className="font-mono text-[11px] font-medium text-[var(--ps-text-muted)] tabular-nums">
+                                  Ends {subExpiry}
+                                </span>
+                              )}
+                              {subDaysLeft !== null && (
+                                <span
+                                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                                    subDaysLeft <= 7
+                                      ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                                      : 'bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                  }`}
+                                >
+                                  {subDaysLeft}d left
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {subPerks.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {subPerks.map((perk) => (
+                              <span
+                                key={perk}
+                                className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text)]"
+                              >
+                                {perk}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Active Base Plan
+                      </p>
+                      <p className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                        {hubStats.defaultFreePlanName}
+                      </p>
+                    </div>
                   </div>
 
-                  {hasActivePaidOrTrialPlan && baseExpiryFormatted && (
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <span className="font-mono text-[11px] font-medium text-[var(--ps-text-muted)] tabular-nums">
-                        Ends {baseExpiryFormatted}
-                      </span>
-                      {baseDaysLeft !== null && (
+                  {defaultFreePerkChips.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {defaultFreePerkChips.map((perk) => (
                         <span
-                          className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                            baseDaysLeft <= 7
-                              ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
-                              : 'bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                          }`}
+                          key={perk}
+                          className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text)]"
                         >
-                          {baseDaysLeft}d left
+                          {perk}
                         </span>
-                      )}
+                      ))}
                     </div>
                   )}
                 </div>
+              )}
 
-                {basePlanPerks.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {basePlanPerks.map((perk) => (
-                      <span
-                        key={perk}
-                        className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ps-text)]"
-                      >
-                        {perk}
-                      </span>
-                    ))}
+              {/* Pending / In-Process Subscription Payments Card */}
+              {hubStats.pendingSubscriptionCheckouts.length > 0 && (
+                <Link
+                  href="/activity?tab=payments"
+                  data-testid="profile-pending-subscription-card"
+                  className="block rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 space-y-2 hover:bg-amber-500/15 transition-colors"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
+                      <Clock className="h-3.5 w-3.5 shrink-0" />
+                      <span>In Process · Pending Verification</span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                      <span>View Payments</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </span>
                   </div>
-                )}
-              </div>
+
+                  <div className="space-y-1.5">
+                    {hubStats.pendingSubscriptionCheckouts.map((pending) => {
+                      const refLabel = pending.utrRef || pending.intentCode;
+                      return (
+                        <div
+                          key={pending.intentId || pending.subscriptionId || pending.planId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-[var(--ps-surface)]/80 px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="font-bold text-[var(--ps-text)] truncate">
+                              {pending.planTitle || 'Subscription Plan'}
+                            </span>
+                            {pending.isAddon && (
+                              <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800 dark:text-amber-300">
+                                Add-On
+                              </span>
+                            )}
+                            {pending.amountInr !== null && (
+                              <span className="font-mono text-[10.5px] font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                                ₹{pending.amountInr.toLocaleString('en-IN')}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {refLabel && (
+                              <span className="font-mono text-[10px] font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                                Ref: {refLabel}
+                              </span>
+                            )}
+                            <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                              {pending.isUnderReview
+                                ? 'Under Review'
+                                : 'Awaiting Payment'}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Link>
+              )}
 
               {/* Stacked Add-Ons Row */}
               <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 space-y-2">
@@ -2107,7 +2347,7 @@ function ProfileContent() {
                       className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
                     >
                       <Plus className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      <span>+ Stack Add-On</span>
+                      <span>Stack Add-On</span>
                     </Link>
                   </>
                 ) : (

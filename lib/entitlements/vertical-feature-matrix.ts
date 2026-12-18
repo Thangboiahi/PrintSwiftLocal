@@ -87,7 +87,7 @@ export const LISTING_FEATURE_LABELS: Record<ListingFeatureKey, string> = {
   shop_catalogue: 'Shop Catalogue & Orders',
   restaurant_food: 'Digital Menu & Food Orders',
   print_order: 'Online Print Orders',
-  bookings: 'Bookings, Tables & Stays',
+  bookings: 'Online Bookings',
   pick_n_drop: 'Pick N Drop Delivery',
   enquiries: 'Direct Call, WhatsApp & Enquiries',
   pos_counter: 'Counter POS Desk & Barcode Billing',

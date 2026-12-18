@@ -75,9 +75,13 @@ import {
   formatPeriodCycleSuffix,
   isStrictPublicBasePlan,
   normalizeStandardDurationDays,
-  sortPlansCanonical,
   type PlanDisplayPerk,
 } from '@/lib/subscriptions/plan-perks';
+import {
+  EMPTY_PUBLIC_USER_PLAN_SNAPSHOT,
+  sortPublicBasePlansForUser,
+  type PublicUserPlanSnapshot,
+} from '@/lib/subscriptions/public-plan-state';
 import { authedRpc } from '@/lib/supabase/authed-rpc';
 
 const GetFeaturedModal = dynamic(
@@ -453,8 +457,10 @@ const EMPTY_HUB_VEHICLE_RATES: ReturnType<typeof useAppConfig>['hubVehicleRates'
 
 export default function LandingClient({
   snapshot,
+  initialUserPlanSnapshot = EMPTY_PUBLIC_USER_PLAN_SNAPSHOT,
 }: {
   snapshot: LandingSnapshot;
+  initialUserPlanSnapshot?: PublicUserPlanSnapshot;
 }) {
   const isHydrated = useHydrated();
   const router = useRouter();
@@ -504,7 +510,9 @@ export default function LandingClient({
     useState<FeaturedSlotSection>('featured_places');
   const homepageSubscribe = useHomepageDirectSubscribe(
     authUser?.id ?? null,
-    authRole
+    authRole,
+    initialUserPlanSnapshot,
+    isHydrated
   );
 
   useEffect(() => {
@@ -1142,33 +1150,33 @@ export default function LandingClient({
     const raw = Array.isArray(liveSnapshot.featuredPlans)
       ? liveSnapshot.featuredPlans
       : [];
-    return raw
-      .filter((p) =>
-        isStrictPublicBasePlan({
-          is_active: p.isActive !== false,
-          is_archived: Boolean(p.isArchived),
-          is_addon: Boolean(p.isAddon),
-          is_default_free: Boolean(p.isDefaultFree),
-          plan_scope: p.planScope ?? null,
-          slug: p.slug,
-          title: p.title,
-        })
-      )
-      .sort((a, b) =>
-        sortPlansCanonical(
-          {
-            is_default_free: Boolean(a.isDefaultFree),
-            sort_order: a.sortOrder ?? 999,
-            price_inr: a.priceInr,
-          },
-          {
-            is_default_free: Boolean(b.isDefaultFree),
-            sort_order: b.sortOrder ?? 999,
-            price_inr: b.priceInr,
-          }
-        )
-      );
-  }, [liveSnapshot.featuredPlans]);
+    const eligible = raw.filter((p) =>
+      isStrictPublicBasePlan({
+        is_active: p.isActive !== false,
+        is_archived: Boolean(p.isArchived),
+        is_addon: Boolean(p.isAddon),
+        is_default_free: Boolean(p.isDefaultFree),
+        plan_scope: p.planScope ?? null,
+        slug: p.slug,
+        title: p.title,
+      })
+    );
+    return sortPublicBasePlansForUser(
+      eligible,
+      homepageSubscribe.activeBasePlanIds,
+      homepageSubscribe.pendingBasePlanIds,
+      (p) => ({
+        id: p.id,
+        isDefaultFree: Boolean(p.isDefaultFree),
+        sortOrder: p.sortOrder ?? 999,
+        priceInr: p.priceInr,
+      })
+    );
+  }, [
+    liveSnapshot.featuredPlans,
+    homepageSubscribe.activeBasePlanIds,
+    homepageSubscribe.pendingBasePlanIds,
+  ]);
 
   const [selectedPlanSlabById, setSelectedPlanSlabById] = useState<
     Record<string, string>
@@ -2863,6 +2871,20 @@ export default function LandingClient({
                 const perks = allPerks.filter((p) => p.category !== 'qr').slice(0, 6);
                 const qrPerks = allPerks.filter((p) => p.category === 'qr');
 
+                const isActivePlanCard =
+                  !isFree &&
+                  homepageSubscribe.activeBasePlanIds.includes(plan.id);
+                const pendingPlanInfo =
+                  !isActivePlanCard && !isFree
+                    ? (homepageSubscribe.pendingPlansByPlanId[plan.id] ?? null)
+                    : null;
+                const isPendingPlanCard = Boolean(pendingPlanInfo);
+                const pendingRefCode =
+                  pendingPlanInfo?.intentCode || pendingPlanInfo?.utrRef || null;
+                const hasAnySubscribedOrPendingPaid =
+                  homepageSubscribe.activeBasePlanIds.length > 0 ||
+                  homepageSubscribe.pendingBasePlanIds.length > 0;
+
                 return (
                   <motion.div
                     key={plan.id}
@@ -2870,9 +2892,13 @@ export default function LandingClient({
                     animate="visible"
                     variants={ITEM_VARIANTS}
                     className={`flex w-[290px] sm:w-[310px] lg:w-[325px] shrink-0 snap-start flex-col justify-between rounded-xl border p-4 transition-colors ${
-                      showPopular
-                        ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-bg)] shadow-xs'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)]/80'
+                      isActivePlanCard
+                        ? 'border-2 border-emerald-500/70 bg-[var(--ps-bg)] shadow-xs'
+                        : isPendingPlanCard
+                          ? 'border-2 border-amber-500/75 bg-[var(--ps-bg)] shadow-xs'
+                          : showPopular
+                            ? 'border-2 border-[var(--ps-accent)] bg-[var(--ps-bg)] shadow-xs'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)]/80'
                     }`}
                   >
                     <div>
@@ -2883,17 +2909,44 @@ export default function LandingClient({
                             {plan.roleBadge}
                           </span>
                         )}
-                        {showPopular && (
-                          <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--ps-accent)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent-fg)]">
-                            <Star className="h-2.5 w-2.5 fill-current" />
-                            <span>Popular</span>
+                        {isActivePlanCard ? (
+                          <span
+                            data-testid={`landing-plan-active-badge-${plan.slug}`}
+                            className="inline-flex items-center gap-0.5 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white"
+                          >
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            <span>Current Plan ✓</span>
+                          </span>
+                        ) : isPendingPlanCard ? (
+                          <span
+                            data-testid={`landing-plan-pending-badge-${plan.slug}`}
+                            className="inline-flex items-center gap-0.5 rounded-md bg-amber-600 px-2 py-0.5 text-[10px] font-extrabold text-white"
+                          >
+                            <Clock className="h-2.5 w-2.5" />
+                            <span>Pending Approval</span>
+                          </span>
+                        ) : (
+                          showPopular && (
+                            <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--ps-accent)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent-fg)]">
+                              <Star className="h-2.5 w-2.5 fill-current" />
+                              <span>Popular</span>
+                            </span>
+                          )
+                        )}
+                        {isPendingPlanCard && pendingRefCode && (
+                          <span className="rounded-md border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                            Ref: {pendingRefCode}
                           </span>
                         )}
-                        {!isFree && plan.trialDays > 0 && (
-                          <span className="rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                            {plan.trialDays}d Trial
-                          </span>
-                        )}
+                        {!isFree &&
+                          !isActivePlanCard &&
+                          !isPendingPlanCard &&
+                          !hasAnySubscribedOrPendingPaid &&
+                          plan.trialDays > 0 && (
+                            <span className="rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                              {plan.trialDays}d Trial
+                            </span>
+                          )}
                       </div>
 
                       <h3 className="text-sm font-extrabold text-[var(--ps-text)] leading-snug">
@@ -3023,35 +3076,45 @@ export default function LandingClient({
                       {(() => {
                         const isSignedInUser = Boolean(authUser?.id);
                         const isVerifiedUser = homepageSubscribe.eligibility.isKycVerified;
-                        const isCurrentUserPlan = Boolean(
-                          isSignedInUser &&
-                            isVerifiedUser &&
-                            homepageSubscribe.activeBasePlanId === plan.id
-                        );
+                        const isCurrentUserPlan = isActivePlanCard;
                         const isTrialAction = Boolean(
                           isSignedInUser &&
                             isVerifiedUser &&
                             !isFree &&
+                            !isPendingPlanCard &&
                             plan.trialDays > 0 &&
                             homepageSubscribe.isTrialEligible &&
-                            !homepageSubscribe.activeBasePlanId
+                            !hasAnySubscribedOrPendingPaid
                         );
                         const isCardBusy = homepageSubscribe.busyPlanId === plan.id;
 
-                        const ctaLabel = !isSignedInUser
-                          ? isFree
-                            ? 'Get Started'
-                            : plan.trialDays > 0
-                              ? `Start ${plan.trialDays}d Trial`
-                              : `Subscribe ₹${activePriceInr.toLocaleString('en-IN')}`
-                          : !isVerifiedUser
+                        if (isPendingPlanCard) {
+                          return (
+                            <Link
+                              href="/activity?tab=payments"
+                              data-testid={`landing-plan-pending-cta-${plan.slug}`}
+                              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/12 px-3 text-xs font-bold text-amber-800 dark:text-amber-200 transition-colors hover:bg-amber-500/20"
+                            >
+                              <Clock className="h-3.5 w-3.5 shrink-0" />
+                              <span>Pending Approval · View Status →</span>
+                            </Link>
+                          );
+                        }
+
+                        const ctaLabel = isCurrentUserPlan
+                          ? 'Current Plan ✓'
+                          : !isSignedInUser
                             ? isFree
-                              ? 'Verify & Get Started'
-                              : 'Verify & Subscribe'
-                            : isCurrentUserPlan
-                              ? 'Current Plan ✓'
+                              ? 'Get Started'
+                              : plan.trialDays > 0
+                                ? `Start ${plan.trialDays}d Trial`
+                                : `Subscribe ₹${activePriceInr.toLocaleString('en-IN')}`
+                            : !isVerifiedUser
+                              ? isFree
+                                ? 'Verify & Get Started'
+                                : 'Verify & Subscribe'
                               : isFree
-                                ? homepageSubscribe.activeBasePlanId
+                                ? hasAnySubscribedOrPendingPaid
                                   ? 'Included Free'
                                   : 'Open Workspace'
                                 : isTrialAction

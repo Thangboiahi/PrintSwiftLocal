@@ -148,6 +148,7 @@ import {
   type ListingFormEntitlements,
 } from '@/lib/entitlements/vertical-feature-matrix';
 import {
+  BOOKING_SUB_MODULE_KEYS_CAP,
   normalizeFeatureConfig,
   resolveActiveCustomerModules,
   resolveListingCapabilities,
@@ -155,12 +156,13 @@ import {
   type BookingSubModuleKey,
   type ListingFeatureConfig,
   type OwnerPlanEntitlementSnapshot,
+  type ResolvedBookingSubModulesMap,
 } from '@/lib/listings/resolve-capabilities';
 import {
   BookingSubModulesStep3SetupCard,
   deriveBookingModeFromSubModules,
   getActiveBookingSubModuleKeys,
-  ListingBookingSubModulesCard,
+  getDefaultBookingSubModuleForVertical,
 } from './ListingBookingSubModulesCard';
 
 export interface ListingEditorModalProps {
@@ -955,45 +957,77 @@ export function ListingEditorModal({
 
   const handleFeatureConfigChange = useCallback(
     (nextConfig: ListingFeatureConfig) => {
-      setFeatureConfig(nextConfig);
-      setBookingEnabled(Boolean(nextConfig.bookings));
-      if (nextConfig.bookings && bookingMode === 'none') {
-        setBookingMode(
-          vertical === 'hotel_stay'
-            ? 'nightly_stay'
-            : vertical === 'booking_venue'
-              ? 'slot_hourly'
-              : 'appointment_slot'
+      const bookingsOn = Boolean(nextConfig.bookings);
+      const syncedBookingModules: Partial<Record<BookingSubModuleKey, boolean>> =
+        bookingsOn
+          ? { ...(nextConfig.booking_modules || {}) }
+          : {
+              turfs_courts: false,
+              halls_venues: false,
+              study_desks: false,
+              hotel_rooms: false,
+              fleet_routes: false,
+              ticketed_events: false,
+            };
+
+      const sanitizedNext: ListingFeatureConfig = {
+        ...nextConfig,
+        bookings: bookingsOn,
+        booking_modules: syncedBookingModules,
+      };
+
+      setFeatureConfig(sanitizedNext);
+      setBookingEnabled(bookingsOn);
+      if (!bookingsOn) {
+        setBookingMode('none');
+      } else {
+        const activeSubKeys = BOOKING_SUB_MODULE_KEYS_CAP.filter(
+          (k) => syncedBookingModules[k] === true
         );
+        if (activeSubKeys.length > 0) {
+          const derived = deriveBookingModeFromSubModules(
+            activeSubKeys,
+            vertical,
+            bookingMode
+          );
+          setBookingMode(derived.bookingMode);
+        } else if (bookingMode === 'none') {
+          setBookingMode(
+            vertical === 'hotel_stay'
+              ? 'nightly_stay'
+              : vertical === 'booking_venue'
+                ? 'slot_hourly'
+                : 'appointment_slot'
+          );
+        }
       }
       setBundle((prev) => ({
         ...prev,
         shop: {
           ...prev.shop,
-          isAcceptingOrders: Boolean(nextConfig.shop_catalogue),
-          allowPickNDrop: Boolean(nextConfig.pick_n_drop),
+          isAcceptingOrders: Boolean(sanitizedNext.shop_catalogue),
+          allowPickNDrop: Boolean(sanitizedNext.pick_n_drop),
         },
         restaurant: {
           ...prev.restaurant,
-          isKitchenOpen: Boolean(nextConfig.restaurant_food),
-          allowTableBooking:
-            vertical === 'restaurant_food'
-              ? Boolean(nextConfig.bookings)
-              : prev.restaurant.allowTableBooking,
-          allowPickNDrop: Boolean(nextConfig.pick_n_drop),
+          isKitchenOpen: Boolean(sanitizedNext.restaurant_food),
+          allowPickNDrop: Boolean(sanitizedNext.pick_n_drop),
         },
         print: {
           ...prev.print,
-          isAcceptingOrders: Boolean(nextConfig.print_order),
-          supportsPickNDrop: Boolean(nextConfig.pick_n_drop),
+          isAcceptingOrders: Boolean(sanitizedNext.print_order),
+          supportsPickNDrop: Boolean(sanitizedNext.pick_n_drop),
         },
         booking: {
           ...prev.booking,
-          isActive: Boolean(nextConfig.bookings),
+          isActive: bookingsOn,
         },
         hotel: {
           ...prev.hotel,
-          isAcceptingBookings: Boolean(nextConfig.bookings),
+          isAcceptingBookings: Boolean(
+            bookingsOn &&
+              (syncedBookingModules.hotel_rooms || vertical === 'hotel_stay')
+          ),
         },
       }));
       markDirty();
@@ -1073,16 +1107,23 @@ export function ListingEditorModal({
       let nextBookingsValue: boolean | null = null;
       if (
         nextBundle.booking.isActive !== prev.booking.isActive ||
-        nextBundle.hotel.isAcceptingBookings !== prev.hotel.isAcceptingBookings ||
-        nextBundle.restaurant.allowTableBooking !== prev.restaurant.allowTableBooking
+        nextBundle.hotel.isAcceptingBookings !== prev.hotel.isAcceptingBookings
       ) {
         nextBookingsValue =
           nextBundle.booking.isActive !== prev.booking.isActive
             ? Boolean(nextBundle.booking.isActive)
-            : nextBundle.hotel.isAcceptingBookings !== prev.hotel.isAcceptingBookings
-              ? Boolean(nextBundle.hotel.isAcceptingBookings)
-              : Boolean(nextBundle.restaurant.allowTableBooking);
+            : Boolean(nextBundle.hotel.isAcceptingBookings);
         patch.bookings = nextBookingsValue;
+        if (!nextBookingsValue) {
+          patch.booking_modules = {
+            turfs_courts: false,
+            halls_venues: false,
+            study_desks: false,
+            hotel_rooms: false,
+            fleet_routes: false,
+            ticketed_events: false,
+          };
+        }
       }
       if (
         nextBundle.shop.allowPickNDrop !== prev.shop.allowPickNDrop ||
@@ -1101,7 +1142,9 @@ export function ListingEditorModal({
       setBundle(nextBundle);
       if (nextBookingsValue !== null) {
         setBookingEnabled(nextBookingsValue);
-        if (nextBookingsValue && bookingMode === 'none') {
+        if (!nextBookingsValue) {
+          setBookingMode('none');
+        } else if (bookingMode === 'none') {
           setBookingMode(
             vertical === 'hotel_stay'
               ? 'nightly_stay'
@@ -1692,6 +1735,8 @@ export function ListingEditorModal({
       !isVerticalEntitled(vertical)
   );
 
+  const bookingModulesRef = useRef<ResolvedBookingSubModulesMap | null>(null);
+
   const handleSwitchVertical = (nextVal: string) => {
     const nextVertical = nextVal as ListingVertical;
     if (nextVertical === 'public_civic') {
@@ -1716,26 +1761,80 @@ export function ListingEditorModal({
     const nextTypeAllowed = isCommercialVertical(nextVertical)
       ? resolveListingFormEntitlements(verticalMatrixInput, nextVertical).allowedModules
       : null;
+
+    let nextBookingsEnabled =
+      nextVertical === 'booking_venue' || nextVertical === 'hotel_stay'
+        ? true
+        : Boolean(featureConfig.bookings);
+    if (nextTypeAllowed && !nextTypeAllowed.bookings) {
+      nextBookingsEnabled = false;
+    }
+
+    const emptyBookingSubModules: Record<BookingSubModuleKey, boolean> = {
+      turfs_courts: false,
+      halls_venues: false,
+      study_desks: false,
+      hotel_rooms: false,
+      fleet_routes: false,
+      ticketed_events: false,
+    };
+
+    let nextBookingSubModules: Partial<Record<BookingSubModuleKey, boolean>> =
+      emptyBookingSubModules;
+    let nextBookingModeValue: ListingBookingMode = 'none';
+
+    if (nextBookingsEnabled) {
+      if (nextVertical === 'booking_venue' || nextVertical === 'hotel_stay') {
+        const defaultSub = bookingModulesRef.current
+          ? getDefaultBookingSubModuleForVertical(
+              nextVertical,
+              bookingModulesRef.current,
+              isPrivilegedOfficialRole
+            )
+          : nextVertical === 'hotel_stay'
+            ? 'hotel_rooms'
+            : 'turfs_courts';
+        nextBookingSubModules = {
+          ...emptyBookingSubModules,
+          ...(defaultSub ? { [defaultSub]: true } : {}),
+        };
+        const derived = deriveBookingModeFromSubModules(
+          defaultSub ? [defaultSub] : [],
+          nextVertical,
+          'none'
+        );
+        nextBookingModeValue = derived.bookingMode;
+      } else {
+        nextBookingSubModules = { ...(featureConfig.booking_modules || {}) };
+        nextBookingModeValue =
+          bookingMode === 'none' ? 'appointment_slot' : bookingMode;
+      }
+    }
+
+    setBookingEnabled(nextBookingsEnabled);
+    setBookingMode(nextBookingModeValue);
+
     setFeatureConfig((prev) => {
       const next: ListingFeatureConfig = {
-      ...prev,
-      shop_catalogue:
-        nextVertical === 'shop_catalogue' ? true : Boolean(prev.shop_catalogue),
-      restaurant_food:
-        nextVertical === 'restaurant_food'
-          ? true
-          : Boolean(prev.restaurant_food),
-      print_order:
-        nextVertical === 'print_digital' ? true : Boolean(prev.print_order),
-      bookings:
-        nextVertical === 'booking_venue' || nextVertical === 'hotel_stay'
-          ? true
-          : Boolean(prev.bookings),
-      enquiries: true,
+        ...prev,
+        shop_catalogue:
+          nextVertical === 'shop_catalogue' ? true : Boolean(prev.shop_catalogue),
+        restaurant_food:
+          nextVertical === 'restaurant_food'
+            ? true
+            : Boolean(prev.restaurant_food),
+        print_order:
+          nextVertical === 'print_digital' ? true : Boolean(prev.print_order),
+        bookings: nextBookingsEnabled,
+        booking_modules: nextBookingSubModules,
+        enquiries: true,
       };
       if (!nextTypeAllowed) return next;
       for (const k of PAID_LISTING_FEATURE_KEYS) {
         if (!nextTypeAllowed[k]) next[k] = false;
+      }
+      if (!next.bookings) {
+        next.booking_modules = { ...emptyBookingSubModules };
       }
       return next;
     });
@@ -2391,6 +2490,10 @@ export function ListingEditorModal({
       setupReadiness,
     ]
   );
+
+  useEffect(() => {
+    bookingModulesRef.current = resolvedCapabilities.bookingModules;
+  }, [resolvedCapabilities.bookingModules]);
 
   const visitorPrimaryCtaLabel = useMemo(
     () => resolvePrimaryCtaLabel(resolvedCapabilities),
@@ -3355,7 +3458,7 @@ export function ListingEditorModal({
                         <span className="inline-flex items-center gap-1.5 font-semibold">
                           <Lock className="w-3.5 h-3.5 shrink-0" />
                           <span>
-                            🔒 Paid tools paused until renewed — saved business
+                            Paid tools paused until renewed — saved business
                             type is kept intact.
                           </span>
                         </span>
@@ -3953,31 +4056,24 @@ export function ListingEditorModal({
                   onChange={handleFeatureConfigChange}
                   planSnapshot={planEntitlementSnapshot}
                   formEntitlements={formEntitlements}
-                  setupReadiness={setupReadiness}
-                  isOfficialListing={vertical === 'public_civic'}
-                  isSuperAdmin={isPrivilegedOfficialRole}
-                  disabled={isStaffMode}
-                />
-              </div>
-
-              {vertical !== 'public_civic' && vertical !== 'real_estate' && (
-                <ListingBookingSubModulesCard
-                  vertical={vertical}
-                  featureConfig={featureConfig}
                   planBookingModules={resolvedCapabilities.bookingModules}
-                  isSuperAdmin={isPrivilegedOfficialRole}
-                  isFreeDirectoryMode={isFreeDirectoryMode}
                   planName={workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel}
-                  disabled={isStaffMode}
-                  onToggleSubModule={(key, nextEnabled) =>
+                  hideBookingSubModules={
+                    vertical === 'public_civic' || vertical === 'real_estate'
+                  }
+                  onToggleBookingSubModule={(key, nextEnabled) =>
                     handleToggleBookingSubModule(
                       key,
                       nextEnabled,
                       resolvedCapabilities.bookingModules
                     )
                   }
+                  setupReadiness={setupReadiness}
+                  isOfficialListing={vertical === 'public_civic'}
+                  isSuperAdmin={isPrivilegedOfficialRole}
+                  disabled={isStaffMode}
                 />
-              )}
+              </div>
             </div>
           )}
 
@@ -4152,143 +4248,270 @@ export function ListingEditorModal({
                 </div>
               ) : (
                 <>
-                  {/* Dynamic Booking Sub-Modules Setup Panel (renders ONLY for toggled-ON sub-modules) */}
-                  {vertical !== 'public_civic' && vertical !== 'real_estate' && (
-                    <BookingSubModulesStep3SetupCard
-                      vertical={vertical}
-                      featureConfig={featureConfig}
-                      planBookingModules={resolvedCapabilities.bookingModules}
-                      bookingEnabled={bookingEnabled}
-                      bookingMode={bookingMode}
-                      isSuperAdmin={isPrivilegedOfficialRole}
-                      isFreeDirectoryMode={isFreeDirectoryMode}
-                      planName={
-                        workspaceQuotaSummary?.basePlanName || ownerPlanTierLabel
-                      }
-                      onChangeBookingMode={(nextMode) => {
-                        const seatBuilderAllowed =
-                          isSuperAdmin ||
-                          Boolean(resolvedCapabilities.bookingModules.fleet_routes.enabled) ||
-                          Boolean(resolvedCapabilities.bookingModules.study_desks.enabled);
-                        if (
-                          nextMode === 'per_seat_matrix' &&
-                          !ownerCaps.isLoading &&
-                          !seatBuilderAllowed
-                        ) {
-                          toast.error(
-                            `2D Per-Seat Matrix requires Fleet Routes or Study Desks entitlement (not active on ${ownerCaps.planName}).`
-                          );
-                          return;
-                        }
-                        setBookingMode(nextMode);
-                        markDirty();
-                      }}
-                      onJumpToStep2={() => setActiveStep('features')}
-                    />
-                  )}
+                  {(() => {
+                    const bookingsActive = Boolean(featureConfig.bookings);
+                    const activeBookingSubKeys = bookingsActive
+                      ? getActiveBookingSubModuleKeys(
+                          featureConfig,
+                          resolvedCapabilities.bookingModules,
+                          vertical
+                        )
+                      : [];
+                    const hasVenueBookingSubModule = activeBookingSubKeys.some(
+                      (k) => k !== 'hotel_rooms'
+                    );
+                    const hasHotelBookingSubModule =
+                      activeBookingSubKeys.includes('hotel_rooms');
 
-                  {/* Primary Vertical Setup Panel */}
-                  <ListingVerticalFieldsSection
-                    vertical={vertical}
-                    bundle={bundle}
-                    onChangeBundle={handleBundleChange}
-                    isPrivilegedOfficialRole={isPrivilegedOfficialRole}
-                    canUseFeature={(featureKey) =>
-                      can(featureKey as Parameters<typeof can>[0])
-                    }
-                    hubId={hubId}
-                    isFreeDirectoryMode={isFreeDirectoryMode}
-                  />
+                    const showPrimaryVerticalSection =
+                      vertical === 'booking_venue'
+                        ? Boolean(
+                            bookingsActive &&
+                              (hasVenueBookingSubModule ||
+                                activeBookingSubKeys.length === 0)
+                          )
+                        : vertical === 'hotel_stay'
+                          ? Boolean(
+                              bookingsActive &&
+                                (hasHotelBookingSubModule ||
+                                  activeBookingSubKeys.length === 0)
+                            )
+                          : vertical === 'shop_catalogue'
+                            ? Boolean(featureConfig.shop_catalogue)
+                            : vertical === 'restaurant_food'
+                              ? Boolean(featureConfig.restaurant_food)
+                              : vertical === 'print_digital'
+                                ? Boolean(featureConfig.print_order)
+                                : true;
 
-                  {/* Dynamic Hybrid Secondary Module Setup Panels (rendered only when toggled ON in Step 2) */}
-                  {featureConfig.shop_catalogue &&
-                    vertical !== 'shop_catalogue' && (
-                      <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
-                        <div className="flex items-center justify-between gap-2 px-1">
-                          <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
-                            Hybrid Module: Shop Catalogue &amp; Basket Setup
-                          </span>
-                        </div>
-                        <ListingVerticalFieldsSection
-                          vertical="shop_catalogue"
-                          bundle={bundle}
-                          onChangeBundle={handleBundleChange}
-                          isPrivilegedOfficialRole={isPrivilegedOfficialRole}
-                          canUseFeature={(featureKey) =>
-                            can(featureKey as Parameters<typeof can>[0])
-                          }
-                          hubId={hubId}
-                          isFreeDirectoryMode={isFreeDirectoryMode}
-                        />
-                      </div>
-                    )}
+                    const showBookingSubModulesCard = Boolean(
+                      vertical !== 'public_civic' &&
+                        vertical !== 'real_estate' &&
+                        bookingsActive
+                    );
+                    const showHybridShop = Boolean(
+                      featureConfig.shop_catalogue &&
+                        vertical !== 'shop_catalogue'
+                    );
+                    const showHybridRestaurant = Boolean(
+                      featureConfig.restaurant_food &&
+                        vertical !== 'restaurant_food'
+                    );
+                    const showHybridPrint = Boolean(
+                      featureConfig.print_order &&
+                        vertical !== 'print_digital'
+                    );
+                    const showHybridBookingVenue = Boolean(
+                      bookingsActive &&
+                        vertical !== 'booking_venue' &&
+                        hasVenueBookingSubModule
+                    );
+                    const showHybridHotelStay = Boolean(
+                      bookingsActive &&
+                        vertical !== 'hotel_stay' &&
+                        hasHotelBookingSubModule
+                    );
+                    const hasAnySetupPanel = Boolean(
+                      showBookingSubModulesCard ||
+                        showPrimaryVerticalSection ||
+                        showHybridShop ||
+                        showHybridRestaurant ||
+                        showHybridPrint ||
+                        showHybridBookingVenue ||
+                        showHybridHotelStay ||
+                        (featureConfig.staffing && !isStaffMode)
+                    );
 
-                  {featureConfig.restaurant_food &&
-                    vertical !== 'restaurant_food' && (
-                      <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
-                        <div className="flex items-center justify-between gap-2 px-1">
-                          <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
-                            Hybrid Module: Restaurant &amp; Food Menu Setup
-                          </span>
-                        </div>
-                        <ListingVerticalFieldsSection
-                          vertical="restaurant_food"
-                          bundle={bundle}
-                          onChangeBundle={handleBundleChange}
-                          isPrivilegedOfficialRole={isPrivilegedOfficialRole}
-                          canUseFeature={(featureKey) =>
-                            can(featureKey as Parameters<typeof can>[0])
-                          }
-                          hubId={hubId}
-                          isFreeDirectoryMode={isFreeDirectoryMode}
-                        />
-                      </div>
-                    )}
+                    return (
+                      <>
+                        {/* Dynamic Booking Sub-Modules Setup Panel (renders ONLY when Online Bookings & sub-modules are ON) */}
+                        {showBookingSubModulesCard && (
+                          <BookingSubModulesStep3SetupCard
+                            vertical={vertical}
+                            featureConfig={featureConfig}
+                            planBookingModules={resolvedCapabilities.bookingModules}
+                            bookingEnabled={bookingEnabled}
+                            bookingMode={bookingMode}
+                            isSuperAdmin={isPrivilegedOfficialRole}
+                            isFreeDirectoryMode={isFreeDirectoryMode}
+                            planName={
+                              workspaceQuotaSummary?.basePlanName ||
+                              ownerPlanTierLabel
+                            }
+                            onChangeBookingMode={(nextMode) => {
+                              const seatBuilderAllowed =
+                                isSuperAdmin ||
+                                Boolean(
+                                  resolvedCapabilities.bookingModules
+                                    .fleet_routes.enabled
+                                ) ||
+                                Boolean(
+                                  resolvedCapabilities.bookingModules
+                                    .study_desks.enabled
+                                );
+                              if (
+                                nextMode === 'per_seat_matrix' &&
+                                !ownerCaps.isLoading &&
+                                !seatBuilderAllowed
+                              ) {
+                                toast.error(
+                                  `2D Per-Seat Matrix requires Fleet Routes or Study Desks entitlement (not active on ${ownerCaps.planName}).`
+                                );
+                                return;
+                              }
+                              setBookingMode(nextMode);
+                              markDirty();
+                            }}
+                            onJumpToStep2={() => setActiveStep('features')}
+                          />
+                        )}
 
-                  {featureConfig.print_order &&
-                    vertical !== 'print_digital' && (
-                      <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
-                        <div className="flex items-center justify-between gap-2 px-1">
-                          <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
-                            Hybrid Module: Print &amp; Digital Rate Card Setup
-                          </span>
-                        </div>
-                        <ListingVerticalFieldsSection
-                          vertical="print_digital"
-                          bundle={bundle}
-                          onChangeBundle={handleBundleChange}
-                          isPrivilegedOfficialRole={isPrivilegedOfficialRole}
-                          canUseFeature={(featureKey) =>
-                            can(featureKey as Parameters<typeof can>[0])
-                          }
-                          hubId={hubId}
-                          isFreeDirectoryMode={isFreeDirectoryMode}
-                        />
-                      </div>
-                    )}
+                        {/* Primary Vertical Setup Panel (strictly gated by its Step 2 parent module toggle) */}
+                        {showPrimaryVerticalSection && (
+                          <ListingVerticalFieldsSection
+                            vertical={vertical}
+                            bundle={bundle}
+                            onChangeBundle={handleBundleChange}
+                            isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                            canUseFeature={(featureKey) =>
+                              can(featureKey as Parameters<typeof can>[0])
+                            }
+                            hubId={hubId}
+                            isFreeDirectoryMode={isFreeDirectoryMode}
+                          />
+                        )}
 
-                  {featureConfig.bookings &&
-                    vertical !== 'booking_venue' &&
-                    vertical !== 'hotel_stay' && (
-                      <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
-                        <div className="flex items-center justify-between gap-2 px-1">
-                          <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
-                            Hybrid Module: Online Booking Slots &amp; Pricing Setup
-                          </span>
-                        </div>
-                        <ListingVerticalFieldsSection
-                          vertical="booking_venue"
-                          bundle={bundle}
-                          onChangeBundle={handleBundleChange}
-                          isPrivilegedOfficialRole={isPrivilegedOfficialRole}
-                          canUseFeature={(featureKey) =>
-                            can(featureKey as Parameters<typeof can>[0])
-                          }
-                          hubId={hubId}
-                          isFreeDirectoryMode={isFreeDirectoryMode}
-                        />
-                      </div>
-                    )}
+                        {/* Dynamic Hybrid Secondary Module Setup Panels (rendered only when toggled ON in Step 2) */}
+                        {showHybridShop && (
+                          <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                                Hybrid Module: Shop Catalogue &amp; Basket Setup
+                              </span>
+                            </div>
+                            <ListingVerticalFieldsSection
+                              vertical="shop_catalogue"
+                              bundle={bundle}
+                              onChangeBundle={handleBundleChange}
+                              isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                              canUseFeature={(featureKey) =>
+                                can(featureKey as Parameters<typeof can>[0])
+                              }
+                              hubId={hubId}
+                              isFreeDirectoryMode={isFreeDirectoryMode}
+                            />
+                          </div>
+                        )}
+
+                        {showHybridRestaurant && (
+                          <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                                Hybrid Module: Restaurant &amp; Food Menu Setup
+                              </span>
+                            </div>
+                            <ListingVerticalFieldsSection
+                              vertical="restaurant_food"
+                              bundle={bundle}
+                              onChangeBundle={handleBundleChange}
+                              isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                              canUseFeature={(featureKey) =>
+                                can(featureKey as Parameters<typeof can>[0])
+                              }
+                              hubId={hubId}
+                              isFreeDirectoryMode={isFreeDirectoryMode}
+                            />
+                          </div>
+                        )}
+
+                        {showHybridPrint && (
+                          <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                                Hybrid Module: Print &amp; Digital Rate Card Setup
+                              </span>
+                            </div>
+                            <ListingVerticalFieldsSection
+                              vertical="print_digital"
+                              bundle={bundle}
+                              onChangeBundle={handleBundleChange}
+                              isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                              canUseFeature={(featureKey) =>
+                                can(featureKey as Parameters<typeof can>[0])
+                              }
+                              hubId={hubId}
+                              isFreeDirectoryMode={isFreeDirectoryMode}
+                            />
+                          </div>
+                        )}
+
+                        {showHybridBookingVenue && (
+                          <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                                Online Booking Slots &amp; Pricing Setup
+                              </span>
+                            </div>
+                            <ListingVerticalFieldsSection
+                              vertical="booking_venue"
+                              bundle={bundle}
+                              onChangeBundle={handleBundleChange}
+                              isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                              canUseFeature={(featureKey) =>
+                                can(featureKey as Parameters<typeof can>[0])
+                              }
+                              hubId={hubId}
+                              isFreeDirectoryMode={isFreeDirectoryMode}
+                            />
+                          </div>
+                        )}
+
+                        {showHybridHotelStay && (
+                          <div className="space-y-2 pt-2 border-t border-[var(--ps-border)]">
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <span className="text-xs font-extrabold text-[var(--ps-accent)] uppercase tracking-wider">
+                                Hotel Room Types &amp; Stay Setup
+                              </span>
+                            </div>
+                            <ListingVerticalFieldsSection
+                              vertical="hotel_stay"
+                              bundle={bundle}
+                              onChangeBundle={handleBundleChange}
+                              isPrivilegedOfficialRole={isPrivilegedOfficialRole}
+                              canUseFeature={(featureKey) =>
+                                can(featureKey as Parameters<typeof can>[0])
+                              }
+                              hubId={hubId}
+                              isFreeDirectoryMode={isFreeDirectoryMode}
+                            />
+                          </div>
+                        )}
+
+                        {!hasAnySetupPanel && (
+                          <div
+                            data-testid="step3-no-modules-empty-state"
+                            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="space-y-0.5">
+                              <p className="text-xs font-bold text-[var(--ps-text)]">
+                                No extra module setup needed
+                              </p>
+                              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                                Direct Call, WhatsApp &amp; Enquiries is active. Turn modules ON in Step 2 whenever you want to configure online orders, menus, or bookings.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setActiveStep('features')}
+                              className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                            >
+                              ← Edit Features in Step 2
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {featureConfig.staffing && !isStaffMode && (
                     <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-2.5">

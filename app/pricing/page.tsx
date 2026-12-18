@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { cookies } from 'next/headers';
+import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import PricingComparisonClient, {
   normalizePublicComparisonPlans,
@@ -6,6 +8,11 @@ import PricingComparisonClient, {
 } from '@/components/pricing/PricingComparisonClient';
 import { PendingPromoStasher } from '@/components/scanner/PendingPromoStasher';
 import { getPublicSupabaseConfig } from '@/lib/env';
+import {
+  EMPTY_PUBLIC_USER_PLAN_SNAPSHOT,
+  fetchPublicUserPlanSnapshot,
+  type PublicUserPlanSnapshot,
+} from '@/lib/subscriptions/public-plan-state';
 
 export const dynamic = 'force-dynamic';
 
@@ -65,12 +72,51 @@ async function fetchInitialPublicPlans(): Promise<PublicComparisonPlan[]> {
   }
 }
 
+async function fetchInitialUserPlanSnapshot(
+  plans: PublicComparisonPlan[]
+): Promise<PublicUserPlanSnapshot> {
+  const { url, anonKey } = getPublicSupabaseConfig();
+  if (!url || !anonKey) return EMPTY_PUBLIC_USER_PLAN_SNAPSHOT;
+
+  try {
+    const cookieStore = await cookies();
+    const ssrClient = createServerClient(url, anonKey, {
+      cookies: {
+        getAll() {
+          return cookieStore.getAll();
+        },
+        setAll() {
+          // Read-only inside Server Component render
+        },
+      },
+    });
+    const {
+      data: { user },
+    } = await ssrClient.auth.getUser();
+    if (!user?.id) return EMPTY_PUBLIC_USER_PLAN_SNAPSHOT;
+
+    return await fetchPublicUserPlanSnapshot(
+      ssrClient,
+      user.id,
+      plans.map((p) => ({
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        isAddon: Boolean(p.is_addon),
+        isDefaultFree: Boolean(p.is_default_free),
+      }))
+    );
+  } catch {
+    return EMPTY_PUBLIC_USER_PLAN_SNAPSHOT;
+  }
+}
+
 export default async function PricingPage({
   searchParams,
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = searchParams ? await await searchParams : {};
+  const params = searchParams ? await searchParams : {};
   const initialPlanSlug =
     typeof params?.plan === 'string' && params.plan.trim()
       ? params.plan.trim()
@@ -89,18 +135,20 @@ export default async function PricingPage({
     ['1', 'true', 'yes'].includes(params.checkout.trim().toLowerCase());
 
   const initialPlans = await fetchInitialPublicPlans();
+  const initialUserPlanSnapshot = await fetchInitialUserPlanSnapshot(initialPlans);
   const rawPromo = typeof params?.promo === 'string' ? params.promo.trim().toUpperCase() : '';
   const pendingPromo = /^[A-Z0-9_-]{3,32}$/.test(rawPromo) ? rawPromo : null;
   return (
     <>
-    <PendingPromoStasher code={pendingPromo} />
-    <PricingComparisonClient
-      initialPlans={initialPlans}
-      initialPlanSlug={initialPlanSlug}
-      initialBillingCycle={initialBillingCycle}
-      initialFocusAddons={initialFocusAddons}
-      initialAutoCheckout={initialAutoCheckout}
-    />
+      <PendingPromoStasher code={pendingPromo} />
+      <PricingComparisonClient
+        initialPlans={initialPlans}
+        initialUserPlanSnapshot={initialUserPlanSnapshot}
+        initialPlanSlug={initialPlanSlug}
+        initialBillingCycle={initialBillingCycle}
+        initialFocusAddons={initialFocusAddons}
+        initialAutoCheckout={initialAutoCheckout}
+      />
     </>
   );
 }

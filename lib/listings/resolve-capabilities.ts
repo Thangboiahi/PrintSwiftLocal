@@ -342,35 +342,35 @@ const MODULE_META: Record<
     description:
       'Let customers browse products, build baskets, scan SKU barcodes for stock, and place pickup or delivery orders.',
     recommendedAddonSlug: null,
-    recommendedAddonLabel: 'Upgrade Base Plan',
+    recommendedAddonLabel: 'View Plans',
   },
   restaurant_food: {
     label: 'Digital Food Menu & Kitchen Orders',
     description:
-      'Let customers order dishes online with veg/non-veg filters, variants, and live kitchen prep times.',
+      'Let customers order dishes online with veg/non-veg filters, variants, table reservations, and live kitchen prep times.',
     recommendedAddonSlug: null,
-    recommendedAddonLabel: 'Upgrade Base Plan',
+    recommendedAddonLabel: 'View Plans',
   },
   print_order: {
     label: 'Online Print Ordering',
     description:
       'Accept PDF/image print jobs with automatic per-page rate-card pricing and counter or rider pickup.',
     recommendedAddonSlug: 'addon_online_print',
-    recommendedAddonLabel: 'Online Print Add-On (₹199/mo)',
+    recommendedAddonLabel: 'View Plans',
   },
   bookings: {
-    label: 'Bookings, Tables & Stays',
+    label: 'Online Bookings',
     description:
-      'Accept online appointments, turf slots, clinic visits, restaurant table bookings, or hotel rooms.',
+      'Accept online bookings for turfs, halls, study desks, hotel rooms, fleet routes, or ticketed events.',
     recommendedAddonSlug: null,
-    recommendedAddonLabel: 'Upgrade to Growth Plan',
+    recommendedAddonLabel: 'View Plans',
   },
   pick_n_drop: {
     label: 'Pick N Drop Rider Delivery',
     description:
       'Attach verified local Pick N Drop riders to fulfill your Shop, Food Menu, or Print orders.',
     recommendedAddonSlug: null,
-    recommendedAddonLabel: 'Upgrade to Growth Plan',
+    recommendedAddonLabel: 'View Plans',
   },
   enquiries: {
     label: 'Direct Customer Enquiries',
@@ -384,14 +384,14 @@ const MODULE_META: Record<
     description:
       'Run walk-in counter billing, camera/USB barcode scanning, and instant thermal/PDF receipts.',
     recommendedAddonSlug: 'addon_pos_counter',
-    recommendedAddonLabel: 'Counter POS Desk Add-On (₹249/mo)',
+    recommendedAddonLabel: 'View Plans',
   },
   staffing: {
     label: 'Delegated Staff Team Access',
     description:
       'Invite staff members to manage orders, bookings, print queues, or POS without full owner access.',
     recommendedAddonSlug: 'addon_extra_staff_3',
-    recommendedAddonLabel: '+3 Extra Staff Seats Add-On (₹149/mo)',
+    recommendedAddonLabel: 'View Plans',
   },
 };
 
