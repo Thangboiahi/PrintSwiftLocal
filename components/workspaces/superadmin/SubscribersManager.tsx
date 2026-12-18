@@ -1148,11 +1148,10 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
               'id, user_id, purpose, status, intent_code, upi_utr_ref, reference_id, amount_inr, created_at'
             )
             .in('status', [
-              'pending',
               'pending_manual',
               'submitted',
               'pending_verification',
-              'awaiting_payment',
+              'utr_submitted',
             ])
             .order('created_at', { ascending: false })
             .limit(400)
@@ -1452,10 +1451,12 @@ export function SubscribersManager({ onNotice }: SubscribersManagerProps) {
             typeof row.purpose === 'string' ? row.purpose : null;
           const status =
             typeof row.status === 'string' ? row.status : null;
+          const upiUtrRef =
+            typeof row.upi_utr_ref === 'string' ? row.upi_utr_ref : null;
           if (
             !uid ||
             !isSubscriptionPaymentPurpose(purpose) ||
-            !isPendingPaymentIntentStatus(status)
+            !isPendingPaymentIntentStatus(status, upiUtrRef)
           ) {
             continue;
           }

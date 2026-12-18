@@ -125,6 +125,7 @@ import { ListingVerticalFieldsSection } from './ListingVerticalFieldsSection';
 import {
   buildVerticalSummary,
   createInitialVerticalBundle,
+  fetchConfiguredBookingUnitsCount,
   hydrateVerticalProfileFromSupabase,
   saveVerticalProfileToSupabase,
   VERTICAL_OPTIONS,
@@ -1477,14 +1478,28 @@ export function ListingEditorModal({
         isSupabaseConfigured()
       ) {
         setIsHydratingVertical(true);
-        void hydrateVerticalProfileFromSupabase(
-          supabase,
-          initialListing.id,
-          initVertical,
-          baseBundle
-        )
-          .then((hydrated) => {
-            if (active) setBundle(hydrated);
+        void Promise.all([
+          hydrateVerticalProfileFromSupabase(
+            supabase,
+            initialListing.id,
+            initVertical,
+            baseBundle
+          ),
+          fetchConfiguredBookingUnitsCount(supabase, initialListing.id),
+        ])
+          .then(([hydrated, unitsCount]) => {
+            if (active) {
+              setBundle({
+                ...hydrated,
+                booking: {
+                  ...hydrated.booking,
+                  configuredUnitsCount:
+                    unitsCount !== null
+                      ? unitsCount
+                      : hydrated.booking.configuredUnitsCount,
+                },
+              });
+            }
           })
           .finally(() => {
             if (active) setIsHydratingVertical(false);

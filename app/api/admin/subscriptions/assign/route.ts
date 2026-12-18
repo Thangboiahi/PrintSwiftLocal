@@ -8,6 +8,7 @@ import {
 } from '@/lib/pick-n-drop/fare';
 import {
   isAddonPlanMeta,
+  isSubscriptionPaymentPurpose,
   resolvePlanRequiredPartnerHat,
 } from '@/lib/admin/user-roles-and-subs';
 import { resolveServiceHubByIdOrDefault } from '@/lib/config/server';
@@ -650,6 +651,107 @@ export async function POST(req: NextRequest) {
         : null,
     };
 
+    // 5b. Reconcile any earlier open/unverified payment_intents and pending user_subscriptions
+    //     for this same (targetUserId, plan.id) so stale pending rows never linger.
+    let reconciledIntentIds: string[] = [];
+    try {
+      const { data: samePlanSubs } = await supabaseAdmin
+        .from('user_subscriptions')
+        .select('id, status')
+        .eq('user_id', targetUserId)
+        .eq('plan_id', plan.id)
+        .neq('id', activeSub.id);
+
+      const samePlanSubIds = new Set<string>();
+      const pendingSamePlanSubIds: string[] = [];
+      for (const s of samePlanSubs ?? []) {
+        const sid = String(s.id || '');
+        if (!sid) continue;
+        samePlanSubIds.add(sid);
+        const st = String(s.status || '').trim().toLowerCase();
+        if (
+          st === 'pending' ||
+          st === 'pending_payment' ||
+          st === 'pending_verification'
+        ) {
+          pendingSamePlanSubIds.push(sid);
+        }
+      }
+
+      if (pendingSamePlanSubIds.length > 0) {
+        await supabaseAdmin
+          .from('user_subscriptions')
+          .update({
+            status: 'cancelled',
+            admin_notes: `Superseded on ${nowIso.slice(0, 10)} by active subscription (${planTitle}) assigned by ${caller.displayName}.`,
+            updated_by: caller.userId,
+            updated_at: nowIso,
+          })
+          .in('id', pendingSamePlanSubIds);
+      }
+
+      const { data: openIntents } = await supabaseAdmin
+        .from('payment_intents')
+        .select('id, purpose, status, intent_code, upi_utr_ref, reference_id')
+        .eq('user_id', targetUserId)
+        .in('status', ['awaiting_payment', 'pending_manual']);
+
+      const normPaymentRef = paymentReference.trim().toLowerCase();
+      const succeededIds: string[] = [];
+      const supersededIds: string[] = [];
+
+      for (const intent of openIntents ?? []) {
+        if (!isSubscriptionPaymentPurpose(String(intent.purpose || ''))) {
+          continue;
+        }
+        const refId = String(intent.reference_id || '').trim();
+        const matchesPlan =
+          refId === String(plan.id) || (refId !== '' && samePlanSubIds.has(refId));
+        if (!matchesPlan) continue;
+
+        const intentId = String(intent.id || '');
+        if (!intentId) continue;
+
+        const intentCodeNorm = String(intent.intent_code || '')
+          .trim()
+          .toLowerCase();
+        const utrNorm = String(intent.upi_utr_ref || '').trim().toLowerCase();
+        if (
+          normPaymentRef &&
+          (normPaymentRef === intentCodeNorm || normPaymentRef === utrNorm)
+        ) {
+          succeededIds.push(intentId);
+        } else {
+          supersededIds.push(intentId);
+        }
+      }
+
+      if (succeededIds.length > 0) {
+        await supabaseAdmin
+          .from('payment_intents')
+          .update({
+            status: 'succeeded',
+            verified_by: caller.userId,
+            updated_at: nowIso,
+          })
+          .in('id', succeededIds);
+      }
+      if (supersededIds.length > 0) {
+        await supabaseAdmin
+          .from('payment_intents')
+          .update({
+            status: 'failed',
+            refund_notes: `Superseded by active subscription (${planTitle}) assigned on ${nowIso.slice(0, 10)}.`,
+            verified_by: caller.userId,
+            updated_at: nowIso,
+          })
+          .in('id', supersededIds);
+      }
+      reconciledIntentIds = [...succeededIds, ...supersededIds];
+    } catch {
+      // Non-blocking reconciliation
+    }
+
     // 6. Auto-restore eligible paused storefronts, Real Estate listings, and staff seats
     let restoredAssets: Record<string, unknown> | null = null;
     try {
@@ -812,6 +914,7 @@ export async function POST(req: NextRequest) {
       assignment_mode: assignmentMode,
       assignment_mode_label: modeLabel,
       payment_reference: paymentReference || null,
+      reconciled_payment_intent_ids: reconciledIntentIds,
       reason,
       restored_assets: restoredAssets,
       ensured_partner_hat: ensuredPartnerHat,

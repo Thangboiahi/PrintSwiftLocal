@@ -33,6 +33,7 @@ import {
   resolveIntentPurposeLabel,
   usePlanNamesForIntents,
 } from '@/lib/payments/plan-intent-labels';
+import { isSubscriptionPaymentPurpose } from '@/lib/admin/user-roles-and-subs';
 
 type StatusFilter =
   | 'pending_manual'
@@ -394,6 +395,95 @@ export function PaymentVerificationQueue({
         p_provider: item.provider || 'manual_upi',
       });
       if (error) throw new Error(error.message);
+
+      // Reconcile any earlier open/unverified intents and pending subscriptions for the same (user_id, plan_id)
+      if (
+        isSubscriptionPaymentPurpose(item.purpose) &&
+        item.user_id &&
+        item.reference_id
+      ) {
+        try {
+          const { data: fulfilledSub } = await supabase
+            .from('user_subscriptions')
+            .select('id, plan_id')
+            .eq('id', item.reference_id)
+            .maybeSingle();
+
+          const resolvedPlanId = fulfilledSub?.plan_id
+            ? String(fulfilledSub.plan_id)
+            : null;
+          if (resolvedPlanId) {
+            const nowIso = new Date().toISOString();
+            const { data: siblingSubs } = await supabase
+              .from('user_subscriptions')
+              .select('id, status')
+              .eq('user_id', item.user_id)
+              .eq('plan_id', resolvedPlanId)
+              .neq('id', item.reference_id);
+
+            const siblingSubIds = new Set<string>();
+            const pendingSiblingIds: string[] = [];
+            for (const s of siblingSubs ?? []) {
+              const sid = String(s.id || '');
+              if (!sid) continue;
+              siblingSubIds.add(sid);
+              const st = String(s.status || '').trim().toLowerCase();
+              if (
+                st === 'pending' ||
+                st === 'pending_payment' ||
+                st === 'pending_verification'
+              ) {
+                pendingSiblingIds.push(sid);
+              }
+            }
+
+            if (pendingSiblingIds.length > 0) {
+              await supabase
+                .from('user_subscriptions')
+                .update({
+                  status: 'cancelled',
+                  admin_notes: `Superseded by verified payment ${item.intent_code}.`,
+                  updated_at: nowIso,
+                })
+                .in('id', pendingSiblingIds);
+            }
+
+            const { data: otherOpenIntents } = await supabase
+              .from('payment_intents')
+              .select('id, purpose, reference_id')
+              .eq('user_id', item.user_id)
+              .neq('id', item.id)
+              .in('status', ['awaiting_payment', 'pending_manual']);
+
+            const staleIntentIds: string[] = [];
+            for (const other of otherOpenIntents ?? []) {
+              if (!isSubscriptionPaymentPurpose(String(other.purpose || ''))) {
+                continue;
+              }
+              const otherRef = String(other.reference_id || '').trim();
+              if (
+                otherRef === resolvedPlanId ||
+                (otherRef !== '' && siblingSubIds.has(otherRef))
+              ) {
+                if (other.id) staleIntentIds.push(String(other.id));
+              }
+            }
+
+            if (staleIntentIds.length > 0) {
+              await supabase
+                .from('payment_intents')
+                .update({
+                  status: 'failed',
+                  refund_notes: `Superseded by verified payment ${item.intent_code}.`,
+                  updated_at: nowIso,
+                })
+                .in('id', staleIntentIds);
+            }
+          }
+        } catch {
+          // Non-blocking reconciliation
+        }
+      }
 
       setAppStatus('success', `Approved ${item.intent_code}`);
       notify(

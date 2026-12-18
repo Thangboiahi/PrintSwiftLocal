@@ -469,11 +469,10 @@ export function UsersDriversManagersTab() {
             'id, user_id, purpose, status, intent_code, upi_utr_ref, reference_id, amount_inr, created_at'
           )
           .in('status', [
-            'pending',
             'pending_manual',
             'submitted',
             'pending_verification',
-            'awaiting_payment',
+            'utr_submitted',
           ])
           .order('created_at', { ascending: false })
           .limit(400),
@@ -548,6 +547,8 @@ export function UsersDriversManagersTab() {
                 ? s.parent_subscription_id
                 : null,
             listing_id: typeof s.listing_id === 'string' ? s.listing_id : null,
+            admin_notes:
+              typeof s.admin_notes === 'string' ? s.admin_notes : null,
             plan: planMeta,
           };
           arr.push(rec);
@@ -574,10 +575,12 @@ export function UsersDriversManagersTab() {
             typeof row.purpose === 'string' ? row.purpose : null;
           const status =
             typeof row.status === 'string' ? row.status : null;
+          const upiUtrRef =
+            typeof row.upi_utr_ref === 'string' ? row.upi_utr_ref : null;
           if (
             !uid ||
             !isSubscriptionPaymentPurpose(purpose) ||
-            !isPendingPaymentIntentStatus(status)
+            !isPendingPaymentIntentStatus(status, upiUtrRef)
           ) {
             continue;
           }

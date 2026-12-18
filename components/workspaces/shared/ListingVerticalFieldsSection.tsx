@@ -3,8 +3,10 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
+  ArrowRight,
+  CalendarDays,
   Check,
-  Lock,
+  Info,
   MapPin,
   Plus,
   ShieldCheck,
@@ -17,9 +19,7 @@ import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
 import {
-  BOOKING_UNITS,
   HOTEL_STAY_TYPES,
-  type BookingUnit,
   type HotelStayType,
 } from '@/lib/bookings/types';
 import {
@@ -58,6 +58,9 @@ export interface ListingVerticalFieldsSectionProps {
   hubId?: string | null;
   /** v40q1 (C4-05): listing runs in Free Directory Mode -> every engine toggle is locked. */
   isFreeDirectoryMode?: boolean;
+  editorMode?: 'create' | 'edit';
+  listingId?: string | null;
+  configuredBookingUnitsCount?: number | null;
 }
 
 const INPUT_CLASS =
@@ -74,19 +77,6 @@ const GENERAL_HIGHLIGHT_PRESETS = [
   'Sunday Open',
 ];
 
-const VENUE_HOUR_OPTIONS: Array<{ value: string; label: string }> = Array.from(
-  { length: 18 },
-  (_, idx) => {
-    const hour24 = 6 + idx; // 06:00 AM to 11:00 PM
-    const period = hour24 >= 12 ? 'PM' : 'AM';
-    const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
-    return {
-      value: String(hour24),
-      label: `${String(hour12).padStart(2, '0')}:00 ${period}`,
-    };
-  }
-);
-
 const RESTAURANT_CUISINE_PRESETS = [
   'Local Tribal',
   'Paite / Zou / Mizo',
@@ -100,390 +90,6 @@ const RESTAURANT_CUISINE_PRESETS = [
   'Pure Veg',
 ];
 
-interface IntegratedFeatureToggleItem {
-  id: string;
-  label: string;
-  description: string;
-  entitled: boolean;
-  planHint: string;
-  checked: boolean;
-  onToggle: (next: boolean) => void;
-}
-
-function renderToggleGrid(items: IntegratedFeatureToggleItem[]) {
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-      {items.map((item) => (
-        <div
-          key={item.id}
-          data-testid={`feature-integration-${item.id}`}
-          className={`rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-all ${
-            !item.entitled
-              ? 'border-[var(--ps-border)] bg-[var(--ps-bg)]/60 opacity-80'
-              : item.checked
-                ? 'border-emerald-500/50 bg-emerald-500/10'
-                : 'border-[var(--ps-border)] bg-[var(--ps-surface)]'
-          }`}
-        >
-          <div className="space-y-1">
-            <div className="flex items-start justify-between gap-2">
-              <span className="text-xs font-bold text-[var(--ps-text)] leading-snug">
-                {item.label}
-              </span>
-              {item.entitled ? (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={item.checked}
-                  aria-label={item.label}
-                  data-testid={`feature-toggle-${item.id}`}
-                  onClick={() => item.onToggle(!item.checked)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    item.checked
-                      ? 'bg-emerald-600'
-                      : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                      item.checked ? 'translate-x-4' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300 shrink-0">
-                  <Lock className="w-2.5 h-2.5" />
-                  Locked
-                </span>
-              )}
-            </div>
-            <p className="text-[10px] text-[var(--ps-text-muted)] leading-snug">
-              {item.description}
-            </p>
-          </div>
-
-          <div className="flex items-center justify-between pt-1 border-t border-[var(--ps-border)]/60 text-[10px]">
-            {item.entitled ? (
-              <span
-                className={`inline-flex items-center gap-1 font-bold ${
-                  item.checked
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-[var(--ps-text-muted)]'
-                }`}
-              >
-                {item.checked ? (
-                  <>
-                    <Check className="w-3 h-3" /> Active on Submit
-                  </>
-                ) : (
-                  'Disabled'
-                )}
-              </span>
-            ) : (
-              <div className="flex items-center justify-between w-full">
-                <span className="text-[var(--ps-text-muted)] font-medium">
-                  Requires {item.planHint === 'Included' ? 'a paid plan for this business type' : item.planHint}
-                </span>
-                <Link
-                  href="/pricing"
-                  className="font-bold text-[var(--ps-accent)] hover:underline"
-                >
-                  Upgrade →
-                </Link>
-              </div>
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function VerticalFeatureIntegrationsCard({
-  vertical,
-  bundle,
-  onChangeBundle,
-  isPrivilegedOfficialRole,
-  canUseFeature,
-  isFreeDirectoryMode = false,
-}: ListingVerticalFieldsSectionProps) {
-  // v31a: print_digital merges its toggles directly into its single authoritative card
-  if (vertical === 'public_civic' || vertical === 'print_digital') return null;
-
-  const isEntitled = (featureKey?: string): boolean => {
-    // v40q1 (C4-05): Free Directory Mode = Call & Enquiry only, no paid engines at all.
-    if (isFreeDirectoryMode) return false;
-    if (!featureKey) return true;
-    if (isPrivilegedOfficialRole) return true;
-    return canUseFeature ? canUseFeature(featureKey) : true;
-  };
-
-  let items: IntegratedFeatureToggleItem[] = [];
-
-  if (vertical === 'restaurant_food') {
-    const r = bundle.restaurant;
-    const setRest = (patch: Partial<typeof r>) =>
-      onChangeBundle({ ...bundle, restaurant: { ...r, ...patch } });
-    items = [
-      {
-        id: 'rest_online_menu',
-        label: 'Online Menu Ordering (Kitchen Open)',
-        description: 'Enable interactive dish menu & kitchen ticket queue',
-        entitled: isEntitled('restaurant_menu_ordering'),
-        planHint: 'Food & Kitchen Plan',
-        checked: r.isKitchenOpen,
-        onToggle: (next) => setRest({ isKitchenOpen: next }),
-      },
-      {
-        id: 'rest_table_reservations',
-        label: 'Table Reservations',
-        description: 'Accept scheduled dining table bookings in /bookings',
-        entitled: isEntitled('restaurant_table_booking'),
-        planHint: 'Food & Hospitality Plan',
-        checked: r.allowTableBooking,
-        onToggle: (next) => setRest({ allowTableBooking: next }),
-      },
-      {
-        id: 'rest_pnd_delivery',
-        label: 'Pick N Drop Food Delivery',
-        description: 'Connect your kitchen to live Pick N Drop food riders',
-        entitled: isEntitled('pick_n_drop_merchant_dispatch'),
-        planHint: 'Pick N Drop Dispatch Plan',
-        checked: r.allowPickNDrop,
-        onToggle: (next) => setRest({ allowPickNDrop: next }),
-      },
-    ];
-  } else if (vertical === 'shop_catalogue') {
-    const s = bundle.shop;
-    const setShop = (patch: Partial<typeof s>) =>
-      onChangeBundle({ ...bundle, shop: { ...s, ...patch } });
-    items = [
-      {
-        id: 'shop_basket_checkout',
-        label: 'Online Basket Checkout',
-        description: 'Enable multi-item shopping cart & direct/escrow checkout',
-        entitled: isEntitled('shop_basket_checkout'),
-        planHint: 'Shop Commerce Plan',
-        checked: s.isAcceptingOrders,
-        onToggle: (next) => setShop({ isAcceptingOrders: next }),
-      },
-      {
-        id: 'shop_live_inventory',
-        label: 'Counter Pickup & Live Stock',
-        description: 'Allow counter pickup with real-time stock status badges',
-        entitled: isEntitled('shop_basket_checkout'),
-        planHint: 'Shop Commerce Plan',
-        checked: s.allowCounterPickup,
-        onToggle: (next) => setShop({ allowCounterPickup: next }),
-      },
-      {
-        id: 'shop_pnd_dispatch',
-        label: 'Pick N Drop Dispatch',
-        description: 'Enable instant courier pickup from your shop counter',
-        entitled: isEntitled('pick_n_drop_merchant_dispatch'),
-        planHint: 'Pick N Drop Dispatch Plan',
-        checked: s.allowPickNDrop,
-        onToggle: (next) => setShop({ allowPickNDrop: next }),
-      },
-    ];
-  } else if (vertical === 'booking_venue') {
-    const b = bundle.booking;
-    const setBook = (patch: Partial<typeof b>) =>
-      onChangeBundle({ ...bundle, booking: { ...b, ...patch } });
-    items = [
-      {
-        id: 'venue_online_slots',
-        label: 'Online Slot Booking & /bookings Hub',
-        description: 'Accept live hourly/session reservations with Check-In OTP',
-        entitled: isEntitled('booking_slots'),
-        planHint: 'Venue & Turf Plan',
-        checked: b.isActive,
-        onToggle: (next) => setBook({ isActive: next }),
-      },
-      {
-        id: 'venue_walk_in_blocks',
-        label: 'Advance Deposit Protection (30%)',
-        description: 'Require 30% advance booking deposit to lock prime slots',
-        entitled: isEntitled('booking_slots'),
-        planHint: 'Venue & Turf Plan',
-        checked: b.advancePercent > 0,
-        onToggle: (next) => setBook({ advancePercent: next ? 30 : 0 }),
-      },
-      {
-        id: 'venue_multi_court',
-        label: 'Multi-Court / Parallel Units',
-        description: 'Allow simultaneous bookings across 2+ parallel courts/halls',
-        entitled: isEntitled('booking_slots'),
-        planHint: 'Venue & Turf Plan',
-        checked: b.totalUnits > 1,
-        onToggle: (next) =>
-          setBook({ totalUnits: next ? Math.max(2, b.totalUnits) : 1 }),
-      },
-    ];
-  } else if (vertical === 'hotel_stay') {
-    const h = bundle.hotel;
-    const setHotel = (patch: Partial<typeof h>) =>
-      onChangeBundle({ ...bundle, hotel: { ...h, ...patch } });
-    items = [
-      {
-        id: 'hotel_online_room_booking',
-        label: 'Online Stay Booking & /bookings Hub',
-        description: 'Accept nightly stay bookings with automated date availability',
-        entitled: isEntitled('hotel_multi_room'),
-        planHint: 'Hotel & Homestay Plan',
-        checked: h.isAcceptingBookings,
-        onToggle: (next) => setHotel({ isAcceptingBookings: next }),
-      },
-      {
-        id: 'hotel_multi_room_inventory',
-        label: 'Multi-Room Inventory',
-        description: 'Manage multiple parallel room counts per room category',
-        entitled: isEntitled('hotel_multi_room'),
-        planHint: 'Hotel & Homestay Plan',
-        checked: h.starterTotalRooms > 1,
-        onToggle: (next) =>
-          setHotel({
-            starterTotalRooms: next ? Math.max(2, h.starterTotalRooms) : 1,
-          }),
-      },
-      {
-        id: 'hotel_early_checkin',
-        label: 'Early Check-In Welcome',
-        description: 'Highlight flexible early check-in support for travellers',
-        entitled: isEntitled('hotel_multi_room'),
-        planHint: 'Hotel & Homestay Plan',
-        checked: Boolean(h.amenities.early_checkin),
-        onToggle: (next) =>
-          setHotel({
-            amenities: { ...h.amenities, early_checkin: next },
-          }),
-      },
-    ];
-  } else if (vertical === 'real_estate') {
-    const re = bundle.realEstate;
-    const setRe = (patch: Partial<typeof re>) =>
-      onChangeBundle({ ...bundle, realEstate: { ...re, ...patch } });
-    items = [
-      {
-        id: 're_verified_boost',
-        label: 'Active Market Availability',
-        description: 'Show property as actively available for buyers/tenants',
-        entitled: isEntitled(),
-        planHint: 'Included',
-        checked: re.availabilityStatus === 'available',
-        onToggle: (next) =>
-          setRe({ availabilityStatus: next ? 'available' : 'paused' }),
-      },
-      {
-        id: 're_site_visit_queue',
-        label: 'Gated Site Visit Queue',
-        description: 'Reveal owner phone number only after site visit approval',
-        entitled: isEntitled('real_estate_site_visit_queue'),
-        planHint: 'Real Estate Pro Plan',
-        checked: re.contactRevealPolicy === 'after_visit_accept',
-        onToggle: (next) =>
-          setRe({
-            contactRevealPolicy: next ? 'after_visit_accept' : 'direct_call',
-          }),
-      },
-      {
-        id: 're_price_negotiable',
-        label: 'Price Negotiable Badge',
-        description: 'Highlight open price negotiation on property cards',
-        entitled: true,
-        planHint: 'Included',
-        checked: re.isNegotiable,
-        onToggle: (next) => setRe({ isNegotiable: next }),
-      },
-    ];
-  } else {
-    const g = bundle.general;
-    const setGen = (patch: Partial<typeof g>) =>
-      onChangeBundle({ ...bundle, general: { ...g, ...patch } });
-    items = [
-      {
-        id: 'gen_direct_whatsapp',
-        label: 'Direct WhatsApp Enquiry',
-        description: 'Enable 1-tap contextual WhatsApp & phone callback buttons',
-        entitled: true,
-        planHint: 'Included',
-        checked: !g.deliveryInfo.toLowerCase().includes('no callback'),
-        onToggle: (next) =>
-          setGen({
-            deliveryInfo: next
-              ? 'Counter Pickup / Local Delivery & WhatsApp Callback'
-              : 'In-Store Visit Only (No Callback)',
-          }),
-      },
-      {
-        id: 'gen_pnd_pickup',
-        label: 'Pick N Drop Pickup Point',
-        description: 'Allow customers to snap Pick N Drop Point A/B to your pin',
-        entitled: true,
-        planHint: 'Included',
-        checked: !g.highlightsText.toLowerCase().includes('no courier'),
-        onToggle: (next) =>
-          setGen({
-            highlightsText: next
-              ? g.highlightsText.replace(/,?\s*no courier/gi, '').trim() ||
-                'Pick N Drop Ready, Verified Local Partner'
-              : `${g.highlightsText ? `${g.highlightsText}, ` : ''}No Courier`,
-          }),
-      },
-      {
-        id: 'gen_home_visit',
-        label: 'On-Site / Home Service',
-        description: 'Show that your team visits customer homes or sites',
-        entitled: true,
-        planHint: 'Included',
-        checked: g.highlightsText.toLowerCase().includes('home visit'),
-        onToggle: (next) => {
-          const current = g.highlightsText
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean);
-          const filtered = current.filter(
-            (s) => s.toLowerCase() !== 'home visit'
-          );
-          if (next) filtered.push('Home Visit');
-          setGen({ highlightsText: filtered.join(', ') });
-        },
-      },
-    ];
-  }
-
-  return (
-    <div
-      data-testid="integrated-dd-oodle-features-card"
-      className="rounded-xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/5 p-4 space-y-3"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-accent)] flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            Integrated DD oodle Features (Based on Your Plan)
-          </h4>
-          <p className="text-[11px] text-[var(--ps-text-muted)]">
-            Toggle active platform integrations for this{' '}
-            <span className="font-bold text-[var(--ps-text)]">
-              {vertical.replace(/_/g, ' ')}
-            </span>{' '}
-            listing.
-          </p>
-        </div>
-        <Link
-          href="/pricing"
-          className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
-        >
-          View Plans →
-        </Link>
-      </div>
-
-      {renderToggleGrid(items)}
-    </div>
-  );
-}
-
 export function ListingVerticalFieldsSection({
   vertical,
   bundle,
@@ -492,6 +98,9 @@ export function ListingVerticalFieldsSection({
   canUseFeature,
   hubId,
   isFreeDirectoryMode = false,
+  editorMode = 'create',
+  listingId = null,
+  configuredBookingUnitsCount = null,
 }: ListingVerticalFieldsSectionProps) {
   const [customHighlightDraft, setCustomHighlightDraft] = useState('');
   const [customCuisineDraft, setCustomCuisineDraft] = useState('');
@@ -505,18 +114,6 @@ export function ListingVerticalFieldsSection({
     }
     return canUseFeature ? canUseFeature(featureKey) : true;
   };
-
-  const integrationsHeader = (
-    <VerticalFeatureIntegrationsCard
-      vertical={vertical}
-      bundle={bundle}
-      onChangeBundle={onChangeBundle}
-      isPrivilegedOfficialRole={isPrivilegedOfficialRole}
-      canUseFeature={canUseFeature}
-      hubId={hubId}
-      isFreeDirectoryMode={isFreeDirectoryMode}
-    />
-  );
 
   // ===========================================================================
   // 1. PRINT & DIGITAL HUB — Single Authoritative Card (Zero Redundancy)
@@ -554,69 +151,44 @@ export function ListingVerticalFieldsSection({
       </div>
     );
 
-    const printToggleItems: IntegratedFeatureToggleItem[] = [
-      {
-        id: 'print_online_ordering',
-        label: 'Online Print Ordering',
-        description: 'Accept live PDF/image print jobs at /listing/[id]?action=print',
-        entitled: isEntitled('print_online_orders'),
-        planHint: 'Print Pro Plan',
-        checked: p.isAcceptingOrders,
-        onToggle: (next) => setPrint({ isAcceptingOrders: next }),
-      },
-      {
-        id: 'print_express_30m',
-        label: 'Express 30m Badge',
-        description:
-          'Display high-priority 30-min turnaround SLA badge on Explore',
-        entitled: isEntitled('print_online_orders'),
-        planHint: 'Print Pro Plan',
-        checked: p.turnaroundBadge === 'express_30m',
-        onToggle: (next) =>
-          setPrint({
-            turnaroundBadge: next ? 'express_30m' : 'same_day',
-            expressEtaMins: next ? 30 : p.expressEtaMins,
-          }),
-      },
-      {
-        id: 'print_pnd_dispatch',
-        label: 'Pick N Drop Delivery Dispatch',
-        description:
-          'Allow customers to book a Pick N Drop rider from your print counter',
-        entitled: isEntitled('pick_n_drop_merchant_dispatch'),
-        planHint: 'Pick N Drop Dispatch Plan',
-        checked: p.supportsPickNDrop,
-        onToggle: (next) => setPrint({ supportsPickNDrop: next }),
-      },
-    ];
+    const expressBadgeEntitled = isEntitled('print_online_orders');
 
     return (
       <div className="space-y-4">
         <div
-          data-testid="integrated-dd-oodle-features-card"
+          data-testid="print-hub-setup-card"
           className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-sm font-bold text-[var(--ps-text)] flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-[var(--ps-accent)]" />
-                Print &amp; Digital Hub Settings &amp; Live Integrations
+                Print &amp; Digital Rate Card &amp; Turnaround
               </h4>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Single authoritative desk configuring{' '}
-                <code className="font-mono">/listing/[id]/print</code> online
-                ordering, SLA speed &amp; Pick N Drop dispatch.
+                Configure turnaround speed, file limits, print capabilities, and per-page rates.
               </p>
             </div>
-            <Link
-              href="/pricing"
-              className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
+            <label
+              className={`inline-flex min-h-[44px] items-center gap-2 px-3 py-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold ${
+                expressBadgeEntitled ? 'cursor-pointer text-[var(--ps-text)]' : 'opacity-60 cursor-not-allowed text-[var(--ps-text-muted)]'
+              }`}
             >
-              View Plans →
-            </Link>
+              <input
+                type="checkbox"
+                disabled={!expressBadgeEntitled}
+                checked={p.turnaroundBadge === 'express_30m'}
+                onChange={(e) =>
+                  setPrint({
+                    turnaroundBadge: e.target.checked ? 'express_30m' : 'same_day',
+                    expressEtaMins: e.target.checked ? 30 : p.expressEtaMins,
+                  })
+                }
+                className="accent-[var(--ps-accent)] w-4 h-4"
+              />
+              Express 30m Badge
+            </label>
           </div>
-
-          {renderToggleGrid(printToggleItems)}
 
           {isPrivilegedOfficialRole && (
             <label className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 cursor-pointer">
@@ -810,168 +382,193 @@ export function ListingVerticalFieldsSection({
   }
 
   // ===========================================================================
-  // 2. TURFS & VENUES (`booking_venue`) — Zero Duplicate Toggles
+  // 2. ONLINE BOOKINGS POLICY & WORKSPACE HANDOFF (`booking_venue`)
   // ===========================================================================
   if (vertical === 'booking_venue') {
     const b = bundle.booking;
     const setBooking = (patch: Partial<typeof b>) =>
       onChangeBundle({ ...bundle, booking: { ...b, ...patch } });
 
+    const normalizedDeposit = Math.min(
+      100,
+      Math.max(0, Math.round(Number(b.advancePercent) || 0))
+    );
+    const depositPolicyMode: 'counter' | 'deposit' | 'full' =
+      normalizedDeposit <= 0
+        ? 'counter'
+        : normalizedDeposit >= 100
+          ? 'full'
+          : 'deposit';
+
+    const effectiveUnitsCount =
+      typeof configuredBookingUnitsCount === 'number'
+        ? configuredBookingUnitsCount
+        : typeof b.configuredUnitsCount === 'number'
+          ? b.configuredUnitsCount
+          : null;
+
+    const policyOptions: Array<{
+      id: 'counter' | 'deposit' | 'full';
+      label: string;
+    }> = [
+      { id: 'counter', label: 'Pay at Counter (0%)' },
+      { id: 'deposit', label: 'Advance Deposit (%)' },
+      { id: 'full', label: 'Full Online (100%)' },
+    ];
+
     return (
       <div className="space-y-4">
-        {integrationsHeader}
-        <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4">
+        <div
+          data-testid="listing-booking-policy-card"
+          className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4"
+        >
           <div>
-            <h4 className="text-sm font-bold text-[var(--ps-text)]">
-              Primary Bookable Venue / Court Resource
+            <h4 className="text-sm font-bold text-[var(--ps-text)] flex items-center gap-1.5">
+              <CalendarDays className="w-4 h-4 text-[var(--ps-accent)]" />
+              <span>Booking Payment &amp; Cancellation Policy</span>
             </h4>
             <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Synced into{' '}
-              <code className="font-mono">listing_booking_resources</code> for
-              live slot selection on <code className="font-mono">/bookings</code>.
+              Default payment &amp; reschedule rules applied across all bookable units under this business.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className={LABEL_CLASS}>
-                Resource / Court / Hall Name *
-              </label>
-              <input
-                type="text"
-                value={b.name}
-                onChange={(e) => setBooking({ name: e.target.value })}
-                placeholder="e.g., Main 7-a-side Turf"
-                className={INPUT_CLASS}
-              />
+          <div className="space-y-2.5">
+            <label className={LABEL_CLASS}>Default Payment / Deposit Policy</label>
+            <div
+              role="radiogroup"
+              aria-label="Default Payment or Deposit Policy"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+            >
+              {policyOptions.map((opt) => {
+                const isSelected = depositPolicyMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    data-testid={`booking-deposit-policy-${opt.id}`}
+                    onClick={() => {
+                      if (opt.id === 'counter') {
+                        setBooking({ advancePercent: 0 });
+                      } else if (opt.id === 'full') {
+                        setBooking({ advancePercent: 100 });
+                      } else {
+                        setBooking({
+                          advancePercent:
+                            normalizedDeposit > 0 && normalizedDeposit < 100
+                              ? normalizedDeposit
+                              : 30,
+                        });
+                      }
+                    }}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] border-transparent shadow-xs'
+                        : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
-            <div>
-              <CustomSelectModal
-                label="Billing Unit"
-                value={b.bookingUnit}
-                onChange={(v) => setBooking({ bookingUnit: v as BookingUnit })}
-                options={BOOKING_UNITS.map((u) => ({
-                  value: u,
-                  label: u.replace(/_/g, ' ').toUpperCase(),
-                }))}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>Off-Peak / Base Rate (₹)</label>
-              <input
-                type="number"
-                min={0}
-                value={b.baseRateInr}
-                onChange={(e) =>
-                  setBooking({ baseRateInr: Number(e.target.value) || 0 })
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>Peak Hourly Rate (₹)</label>
-              <input
-                type="number"
-                min={0}
-                value={b.peakHourlyRateInr}
-                onChange={(e) =>
-                  setBooking({
-                    peakHourlyRateInr: Math.max(0, Number(e.target.value) || 0),
-                  })
-                }
-                placeholder="e.g., 800"
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>Deposit % (Advance Required)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={b.advancePercent}
-                onChange={(e) =>
-                  setBooking({
-                    advancePercent: Math.min(
-                      100,
-                      Math.max(0, Number(e.target.value) || 0)
-                    ),
-                  })
-                }
-                placeholder="30"
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>Slot Duration (Minutes)</label>
-              <input
-                type="number"
-                min={15}
-                step={15}
-                value={b.slotDurationMins}
-                onChange={(e) =>
-                  setBooking({ slotDurationMins: Number(e.target.value) || 60 })
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>Max Guests / Players</label>
-              <input
-                type="number"
-                min={1}
-                value={b.maxGuests}
-                onChange={(e) =>
-                  setBooking({ maxGuests: Number(e.target.value) || 1 })
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>
-                Total Parallel Courts / Units
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={b.totalUnits}
-                onChange={(e) =>
-                  setBooking({ totalUnits: Number(e.target.value) || 1 })
-                }
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <CustomSelectModal
-                label="Opening Hour"
-                value={String(Math.min(23, Math.max(6, Number(b.openHour ?? 6))))}
-                onChange={(val) => {
-                  const nextOpen = Number(val) || 6;
-                  setBooking({
-                    openHour: nextOpen,
-                    closeHour:
-                      b.closeHour <= nextOpen
-                        ? Math.min(23, nextOpen + 1)
-                        : b.closeHour,
-                  });
-                }}
-                options={VENUE_HOUR_OPTIONS}
-                placeholder="06:00 AM"
-              />
-            </div>
-            <div>
-              <CustomSelectModal
-                label="Closing Hour"
-                value={String(Math.min(23, Math.max(6, Number(b.closeHour ?? 22))))}
-                onChange={(val) =>
-                  setBooking({ closeHour: Number(val) || 22 })
-                }
-                options={VENUE_HOUR_OPTIONS.filter(
-                  (opt) => Number(opt.value) > Math.min(22, Math.max(6, Number(b.openHour ?? 6)))
+
+            {depositPolicyMode === 'deposit' && (
+              <div className="max-w-xs pt-1">
+                <label
+                  htmlFor="booking-advance-deposit-percent"
+                  className={LABEL_CLASS}
+                >
+                  Advance Deposit Percentage (1–99%)
+                </label>
+                <div className="relative">
+                  <input
+                    id="booking-advance-deposit-percent"
+                    data-testid="booking-advance-deposit-input"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={99}
+                    value={normalizedDeposit}
+                    onChange={(e) => {
+                      const raw = Math.round(Number(e.target.value) || 0);
+                      setBooking({
+                        advancePercent: Math.min(99, Math.max(1, raw)),
+                      });
+                    }}
+                    className={`${INPUT_CLASS} pr-8`}
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--ps-text-muted)]">
+                    %
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="booking-cancellation-rules-note"
+              className={LABEL_CLASS}
+            >
+              Cancellation / Booking Rules Note (Optional)
+            </label>
+            <textarea
+              id="booking-cancellation-rules-note"
+              data-testid="booking-cancellation-rules-input"
+              rows={2}
+              maxLength={400}
+              value={b.cancellationNote || ''}
+              onChange={(e) => setBooking({ cancellationNote: e.target.value })}
+              placeholder="Free reschedule up to 6 hours before slot"
+              className={INPUT_CLASS}
+            />
+          </div>
+
+          <div
+            data-testid="booking-workspace-handoff-card"
+            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--ps-accent)]" />
+              <div className="min-w-0 space-y-0.5">
+                {editorMode === 'edit' && listingId ? (
+                  <>
+                    <p className="text-xs font-bold text-[var(--ps-text)]">
+                      {effectiveUnitsCount !== null
+                        ? `${effectiveUnitsCount} bookable ${
+                            effectiveUnitsCount === 1
+                              ? 'unit / route'
+                              : 'units / routes'
+                          } configured`
+                        : 'Manage individual units, rates & schedules'}
+                    </p>
+                    <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                      Existing Turfs, Halls, Rooms, Study Desks, Events, and Bus Routes stay untouched when you save this form.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-[11px] text-[var(--ps-text)] leading-relaxed">
+                    Add &amp; customize your individual Turfs, Halls, Rooms, Study Desks, Events, or Bus Routes (rates, schedules &amp; 2D seat maps) right after saving — inside{' '}
+                    <strong className="font-bold">
+                      Owner Workspace → Bookings &amp; Fleet
+                    </strong>
+                    , just like adding products to a Shop.
+                  </p>
                 )}
-                placeholder="10:00 PM"
-              />
+              </div>
             </div>
+            {editorMode === 'edit' && listingId && (
+              <Link
+                href={`/workspace/owner?tab=bookings_stays&listing=${listingId}`}
+                data-testid="booking-manage-units-link"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 text-xs font-bold text-[var(--btn-primary-fg)] hover:opacity-90 transition-opacity"
+              >
+                <span>Manage Bookable Units &amp; Schedules</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            )}
           </div>
         </div>
       </div>
@@ -988,16 +585,13 @@ export function ListingVerticalFieldsSection({
 
     return (
       <div className="space-y-4">
-        {integrationsHeader}
         <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4">
           <div>
             <h4 className="text-sm font-bold text-[var(--ps-text)]">
               Hotel, Homestay &amp; Stay Configuration
             </h4>
             <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Saves <code className="font-mono">listing_hotel_profiles</code>{' '}
-              &amp; starter room type in{' '}
-              <code className="font-mono">listing_booking_resources</code>.
+              Set property check-in/out timings, amenities, house rules, and starter room details.
             </p>
           </div>
 
@@ -1043,6 +637,7 @@ export function ListingVerticalFieldsSection({
                 ['ac', 'AC Rooms'],
                 ['heater', 'Room Heater'],
                 ['in_house_kitchen', 'In-house Kitchen'],
+                ['early_checkin', 'Early Check-In'],
               ] as Array<[keyof typeof h.amenities, string]>
             ).map(([k, lbl]) => (
               <label
@@ -1151,7 +746,6 @@ export function ListingVerticalFieldsSection({
 
     return (
       <div className="space-y-4">
-        {integrationsHeader}
         <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1159,20 +753,31 @@ export function ListingVerticalFieldsSection({
                 Shop Catalogue Storefront Rules
               </h4>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Configures{' '}
-                <code className="font-mono">listing_shop_profiles</code>{' '}
-                (products are managed in the Shop &amp; Kitchen Desk).
+                Set order minimums, prep time, and pickup rules (products are managed in the Shop &amp; Kitchen Desk).
               </p>
             </div>
-            <label className="inline-flex min-h-[38px] items-center gap-2 px-3 py-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold cursor-pointer">
-              <input
-                type="checkbox"
-                checked={s.allowEscrow}
-                onChange={(e) => setShop({ allowEscrow: e.target.checked })}
-                className="accent-[var(--ps-accent)]"
-              />
-              Escrow Buyer Protection
-            </label>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="inline-flex min-h-[44px] items-center gap-2 px-3 py-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={s.allowCounterPickup}
+                  onChange={(e) =>
+                    setShop({ allowCounterPickup: e.target.checked })
+                  }
+                  className="accent-[var(--ps-accent)]"
+                />
+                Counter Pickup
+              </label>
+              <label className="inline-flex min-h-[44px] items-center gap-2 px-3 py-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={s.allowEscrow}
+                  onChange={(e) => setShop({ allowEscrow: e.target.checked })}
+                  className="accent-[var(--ps-accent)]"
+                />
+                Escrow Buyer Protection
+              </label>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1250,9 +855,10 @@ export function ListingVerticalFieldsSection({
     const setRest = (patch: Partial<typeof r>) =>
       onChangeBundle({ ...bundle, restaurant: { ...r, ...patch } });
 
+    const tableBookingEntitled = isEntitled('restaurant_table_booking');
+
     return (
       <div className="space-y-4">
-        {integrationsHeader}
         <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1260,12 +866,11 @@ export function ListingVerticalFieldsSection({
                 Restaurant, Café &amp; Kitchen Profile
               </h4>
               <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Powers food ordering, takeaway, Pick N Drop delivery &amp; table
-                requests.
+                Configure cuisines, dining options, prep time, and table reservations.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <label className="inline-flex min-h-[38px] items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] cursor-pointer">
+              <label className="inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={r.isPureVeg}
@@ -1274,7 +879,7 @@ export function ListingVerticalFieldsSection({
                 />
                 Pure Vegetarian
               </label>
-              <label className="inline-flex min-h-[38px] items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] cursor-pointer">
+              <label className="inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={r.allowTakeaway}
@@ -1282,6 +887,24 @@ export function ListingVerticalFieldsSection({
                   className="accent-[var(--ps-accent)]"
                 />
                 Counter Takeaway
+              </label>
+              <label
+                className={`inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] ${
+                  tableBookingEntitled
+                    ? 'cursor-pointer'
+                    : 'opacity-60 cursor-not-allowed'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={!tableBookingEntitled}
+                  checked={Boolean(r.allowTableBooking && tableBookingEntitled)}
+                  onChange={(e) =>
+                    setRest({ allowTableBooking: e.target.checked })
+                  }
+                  className="accent-[var(--ps-accent)]"
+                />
+                Table Reservations
               </label>
             </div>
           </div>
@@ -1515,7 +1138,6 @@ export function ListingVerticalFieldsSection({
 
     return (
       <div className="space-y-4">
-        {integrationsHeader}
         <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1973,7 +1595,6 @@ export function ListingVerticalFieldsSection({
 
   return (
     <div className="space-y-4">
-      {integrationsHeader}
       <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-4">
         <div>
           <h4 className="text-sm font-bold text-[var(--ps-text)]">

@@ -170,6 +170,8 @@ export interface BookingResourceFormState {
   baseRateInr: number;
   peakHourlyRateInr: number;
   advancePercent: number;
+  cancellationNote: string;
+  configuredUnitsCount?: number | null;
   isActive: boolean;
 }
 
@@ -383,6 +385,13 @@ export function createInitialVerticalBundle(
   const pp = listing?.publicPlaceDetails;
   const sp = listing?.sportsDetails;
   const sd = listing?.serviceDetails;
+  const vs = (listing?.vertical_summary || {}) as Record<string, unknown>;
+  const rawDepositPercent = Number(vs.booking_deposit_percent);
+  const initialBookingDepositPercent = Number.isFinite(rawDepositPercent)
+    ? Math.min(100, Math.max(0, Math.round(rawDepositPercent)))
+    : 0;
+  const initialBookingRulesNote =
+    typeof vs.booking_rules_note === 'string' ? vs.booking_rules_note : '';
 
   const mapUiPropertyType = (raw?: string): RealEstatePropertyType => {
     const t = (raw || '').toLowerCase();
@@ -430,7 +439,7 @@ export function createInitialVerticalBundle(
     },
     booking: {
       existingResourceId: null,
-      name: sp?.sportActivity ? `${listing?.title || 'Main'} Court` : 'Main Turf / Hall',
+      name: '',
       description: '',
       bookingUnit: 'hourly',
       slotDurationMins: 60,
@@ -438,10 +447,12 @@ export function createInitialVerticalBundle(
       closeHour: 22,
       totalUnits: 1,
       maxGuests: sp?.capacity || 14,
-      baseRateInr: 600,
-      peakHourlyRateInr: 800,
-      advancePercent: 30,
-      isActive: true,
+      baseRateInr: 0,
+      peakHourlyRateInr: 0,
+      advancePercent: initialBookingDepositPercent,
+      cancellationNote: initialBookingRulesNote,
+      configuredUnitsCount: null,
+      isActive: vs.is_accepting_bookings !== false,
     },
     hotel: {
       stayType: 'homestay',
@@ -552,6 +563,31 @@ export function createInitialVerticalBundle(
   };
 }
 
+export async function fetchConfiguredBookingUnitsCount(
+  supabase: typeof supabaseClient,
+  listingId: string
+): Promise<number | null> {
+  try {
+    const [{ count: resourceCount, error: resourceErr }, { count: fleetCount, error: fleetErr }] =
+      await Promise.all([
+        supabase
+          .from('listing_booking_resources')
+          .select('id', { count: 'exact', head: true })
+          .eq('listing_id', listingId),
+        supabase
+          .from('vehicle_listings')
+          .select('id', { count: 'exact', head: true })
+          .eq('linked_listing_id', listingId),
+      ]);
+    const validResources = !resourceErr && typeof resourceCount === 'number' ? resourceCount : 0;
+    const validFleet = !fleetErr && typeof fleetCount === 'number' ? fleetCount : 0;
+    if (resourceErr && fleetErr) return null;
+    return validResources + validFleet;
+  } catch {
+    return null;
+  }
+}
+
 export async function hydrateVerticalProfileFromSupabase(
   supabase: typeof supabaseClient,
   listingId: string,
@@ -605,33 +641,28 @@ export async function hydrateVerticalProfileFromSupabase(
         };
       }
     } else if (vertical === 'booking_venue') {
-      const { data } = await supabase
-        .from('listing_booking_resources')
-        .select('*')
-        .eq('listing_id', listingId)
-        .eq('resource_vertical', 'booking_venue')
-        .order('sort_order', { ascending: true })
-        .limit(1)
-        .maybeSingle();
-      if (data) {
-        next.booking = {
-          existingResourceId: String(data.id),
-          name: String(data.name || ''),
-          description: String(data.description || ''),
-          bookingUnit: (data.booking_unit as BookingUnit) || 'hourly',
-          slotDurationMins: Number(data.slot_duration_mins || 60),
-          openHour: Number(data.open_hour ?? 6),
-          closeHour: Number(data.close_hour ?? 22),
-          totalUnits: Number(data.total_units || 1),
-          maxGuests: Number(data.max_guests || 10),
-          baseRateInr: Number(data.base_hourly_rate_inr ?? data.base_rate_inr ?? 500),
-          peakHourlyRateInr: Number(
-            data.peak_hourly_rate_inr ?? data.peak_rate_inr ?? data.base_rate_inr ?? 600
-          ),
-          advancePercent: Number(data.deposit_percent ?? data.advance_percent ?? 30),
-          isActive: data.is_active !== false,
-        };
-      }
+      const [configuredCount, { data: listingRow }] = await Promise.all([
+        fetchConfiguredBookingUnitsCount(supabase, listingId),
+        supabase
+          .from('listings')
+          .select('vertical_summary')
+          .eq('id', listingId)
+          .maybeSingle(),
+      ]);
+      const vs = ((listingRow?.vertical_summary as Record<string, unknown> | null) || {});
+      const rawDeposit = Number(vs.booking_deposit_percent);
+      next.booking = {
+        ...next.booking,
+        advancePercent: Number.isFinite(rawDeposit)
+          ? Math.min(100, Math.max(0, Math.round(rawDeposit)))
+          : next.booking.advancePercent,
+        cancellationNote:
+          typeof vs.booking_rules_note === 'string'
+            ? vs.booking_rules_note
+            : next.booking.cancellationNote,
+        configuredUnitsCount: configuredCount,
+        isActive: vs.is_accepting_bookings !== false,
+      };
     } else if (vertical === 'hotel_stay') {
       const [{ data: hotel }, { data: room }] = await Promise.all([
         supabase
@@ -848,10 +879,21 @@ export function buildVerticalSummary(
   logoUrl?: string | null,
   primaryPhone?: string | null
 ): VerticalSummary {
-  const base: Record<string, unknown> = logoUrl ? { logo_url: logoUrl } : {};
+  const bookingPolicyMeta =
+    bundle.booking.isActive || bundle.booking.advancePercent > 0 || bundle.booking.cancellationNote
+      ? {
+          booking_deposit_percent: Math.min(
+            100,
+            Math.max(0, Math.round(Number(bundle.booking.advancePercent) || 0))
+          ),
+          booking_rules_note: bundle.booking.cancellationNote.trim() || null,
+        }
+      : {};
+
   if (vertical === 'print_digital') {
     return {
       ...base,
+      ...bookingPolicyMeta,
       is_official_printswift: bundle.print.isOfficialPrintswift,
       is_first_party_printswift: bundle.print.isOfficialPrintswift,
       is_accepting_orders: bundle.print.isAcceptingOrders,
@@ -863,15 +905,14 @@ export function buildVerticalSummary(
   if (vertical === 'booking_venue') {
     return {
       ...base,
-      resource_count: 1,
-      min_rate_inr: bundle.booking.baseRateInr,
-      primary_unit: bundle.booking.bookingUnit,
-      is_accepting_bookings: bundle.booking.isActive,
+      ...bookingPolicyMeta,
+      is_accepting_bookings: Boolean(bundle.booking.isActive),
     };
   }
   if (vertical === 'hotel_stay') {
     return {
       ...base,
+      ...bookingPolicyMeta,
       stay_type: bundle.hotel.stayType,
       min_rate_inr: bundle.hotel.starterNightlyRateInr,
       primary_unit: 'nightly',
@@ -885,6 +926,7 @@ export function buildVerticalSummary(
   if (vertical === 'shop_catalogue') {
     return {
       ...base,
+      ...bookingPolicyMeta,
       is_accepting_orders: bundle.shop.isAcceptingOrders,
       min_order_inr: bundle.shop.minOrderInr,
       prep_time_mins: bundle.shop.prepTimeMins,
@@ -894,6 +936,7 @@ export function buildVerticalSummary(
   if (vertical === 'restaurant_food') {
     return {
       ...base,
+      ...bookingPolicyMeta,
       is_pure_veg: bundle.restaurant.isPureVeg,
       is_kitchen_open: bundle.restaurant.isKitchenOpen,
       avg_cost_for_two_inr: bundle.restaurant.avgCostForTwoInr,
@@ -910,6 +953,7 @@ export function buildVerticalSummary(
           );
     return {
       ...base,
+      ...bookingPolicyMeta,
       deal_type: bundle.realEstate.dealType,
       property_type: bundle.realEstate.propertyType,
       price_inr: bundle.realEstate.priceInr,
@@ -935,7 +979,7 @@ export function buildVerticalSummary(
       checklist_count: bundle.civic.documentChecklists.length,
     };
   }
-  return base;
+  return { ...base, ...bookingPolicyMeta };
 }
 
 export async function saveVerticalProfileToSupabase(params: {
@@ -1045,39 +1089,11 @@ export async function saveVerticalProfileToSupabase(params: {
     }
 
     if (vertical === 'booking_venue') {
-      const b = bundle.booking;
-      const payload = {
-        listing_id: listingId,
-        hub_id: hubId,
-        resource_vertical: 'booking_venue',
-        name: b.name.trim() || 'Main Venue / Slot',
-        description: b.description.trim() || null,
-        booking_unit: b.bookingUnit,
-        slot_duration_mins: b.slotDurationMins,
-        open_hour: b.openHour,
-        close_hour: b.closeHour,
-        total_units: b.totalUnits,
-        max_guests: b.maxGuests,
-        base_rate_inr: b.baseRateInr,
-        base_hourly_rate_inr: b.baseRateInr,
-        peak_rate_inr: b.peakHourlyRateInr,
-        peak_hourly_rate_inr: b.peakHourlyRateInr,
-        advance_percent: b.advancePercent,
-        deposit_percent: b.advancePercent,
-        is_active: b.isActive,
-        updated_at: new Date().toISOString(),
-      };
-      if (b.existingResourceId) {
-        const { error } = await guardWrite(supabase
-          .from('listing_booking_resources')
-          .update(payload)
-          .eq('id', b.existingResourceId).select(), 'Listing booking resources');
-        return error ? error.message : null;
-      }
-      const { error } = await supabase
-        .from('listing_booking_resources')
-        .insert(payload);
-      return error ? error.message : null;
+      // Listing-level booking policy (deposit % & cancellation rules) is stored on
+      // `listings.vertical_summary`. Individual Turfs, Halls, Study Desks, Events &
+      // Fleet Routes are managed inside Owner Workspace -> Bookings & Fleet — never
+      // auto-create a placeholder row on create and never overwrite existing rows on edit.
+      return null;
     }
 
     if (vertical === 'hotel_stay') {

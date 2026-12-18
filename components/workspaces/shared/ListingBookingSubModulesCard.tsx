@@ -14,7 +14,6 @@ import {
   Ticket,
   Trophy,
 } from 'lucide-react';
-import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import {
   BOOKING_SUB_MODULE_KEYS_CAP,
   type BookingSubModuleKey,
@@ -22,10 +21,7 @@ import {
   type ResolvedBookingSubModulesMap,
 } from '@/lib/listings/resolve-capabilities';
 import { BOOKING_SUB_MODULE_META } from '@/lib/subscriptions/plan-form-serializer';
-import {
-  LISTING_BOOKING_MODE_OPTIONS,
-  type ListingBookingMode,
-} from '@/lib/bookings/bus-types';
+import type { ListingBookingMode } from '@/lib/bookings/bus-types';
 
 const MODULE_ICONS: Record<
   BookingSubModuleKey,
@@ -440,11 +436,9 @@ export interface BookingSubModulesStep3SetupCardProps {
   featureConfig: ListingFeatureConfig;
   planBookingModules: ResolvedBookingSubModulesMap;
   bookingEnabled: boolean;
-  bookingMode: ListingBookingMode;
   isSuperAdmin: boolean;
   isFreeDirectoryMode: boolean;
   planName: string;
-  onChangeBookingMode: (mode: ListingBookingMode) => void;
   onJumpToStep2: () => void;
 }
 
@@ -453,11 +447,9 @@ export function BookingSubModulesStep3SetupCard({
   featureConfig,
   planBookingModules,
   bookingEnabled,
-  bookingMode,
   isSuperAdmin,
   isFreeDirectoryMode,
   planName,
-  onChangeBookingMode,
   onJumpToStep2,
 }: BookingSubModulesStep3SetupCardProps) {
   // Zero orphaned Step 3 setup panels when parent Online Bookings is OFF
@@ -475,25 +467,6 @@ export function BookingSubModulesStep3SetupCard({
     return null;
   }
 
-  const compatibleModesSet = new Set<ListingBookingMode>();
-  for (const key of activeKeys) {
-    for (const m of MODULE_STEP3_GUIDANCE[key].compatibleModes) {
-      compatibleModesSet.add(m);
-    }
-  }
-
-  const seatBuilderAllowed = Boolean(
-    isSuperAdmin ||
-      Boolean(planBookingModules.fleet_routes?.enabled) ||
-      Boolean(planBookingModules.study_desks?.enabled)
-  );
-
-  const filteredModeOptions = LISTING_BOOKING_MODE_OPTIONS.filter((opt) => {
-    if (opt.value === 'none') return false;
-    if (compatibleModesSet.size === 0) return true;
-    return compatibleModesSet.has(opt.value);
-  });
-
   return (
     <div
       data-testid="listing-wizard-booking-mode-card"
@@ -503,10 +476,10 @@ export function BookingSubModulesStep3SetupCard({
         <div>
           <h4 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
             <CalendarDays className="w-4 h-4 text-[var(--ps-accent)]" />
-            <span>Online Bookings · Active Types &amp; Checkout Mode</span>
+            <span>Online Bookings · Active Types</span>
           </h4>
           <p className="text-[11px] text-[var(--ps-text-muted)]">
-            Showing setup controls strictly for the booking types enabled in Step 2.
+            Showing active booking types enabled in Step 2 (booking mode syncs automatically).
           </p>
         </div>
         <button
@@ -549,7 +522,7 @@ export function BookingSubModulesStep3SetupCard({
         })}
       </div>
 
-      {isFreeDirectoryMode && !isSuperAdmin ? (
+      {isFreeDirectoryMode && !isSuperAdmin && (
         <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
           <span>Not in current plan ({planName}).</span>
           <Link
@@ -559,29 +532,6 @@ export function BookingSubModulesStep3SetupCard({
             View Plans →
           </Link>
         </div>
-      ) : (
-        filteredModeOptions.length > 0 && (
-          <div className="space-y-1.5">
-            <CustomSelectModal
-              label="Primary Customer Booking Experience"
-              value={
-                filteredModeOptions.some((o) => o.value === bookingMode)
-                  ? bookingMode
-                  : filteredModeOptions[0].value
-              }
-              onChange={(val) => onChangeBookingMode(val as ListingBookingMode)}
-              options={filteredModeOptions.map((opt) => ({
-                value: opt.value,
-                label:
-                  opt.value === 'per_seat_matrix' && !seatBuilderAllowed
-                    ? `${opt.label} (Upgrade Required)`
-                    : opt.label,
-                description: opt.description,
-              }))}
-              testId="wizard-booking-mode-select"
-            />
-          </div>
-        )
       )}
     </div>
   );

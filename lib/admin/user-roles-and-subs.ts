@@ -232,6 +232,8 @@ export interface RawUserSubscriptionRecord {
   parent_subscription_id?: string | null;
   listing_id?: string | null;
   admin_notes?: string | null;
+  payment_ref?: string | null;
+  payment_reference?: string | null;
   plan?: SubscriptionPlanLite | SubscriptionPlanLite[] | null;
   subscription_plans?: SubscriptionPlanLite | SubscriptionPlanLite[] | null;
   matched_price_duration_days?: number | null;
@@ -310,17 +312,39 @@ export function isSubscriptionPaymentPurpose(
   );
 }
 
+const SUBMITTED_PENDING_INTENT_STATUSES = new Set<string>([
+  'pending_manual',
+  'utr_submitted',
+  'pending_verification',
+  'submitted',
+]);
+
+const TERMINAL_INTENT_STATUSES = new Set<string>([
+  'succeeded',
+  'failed',
+  'rejected',
+  'refunded',
+  'cancelled',
+  'expired',
+]);
+
+/**
+ * Strict Pending-Approval check for `payment_intents`.
+ * Only genuinely submitted verification intents (`pending_manual`, `utr_submitted`,
+ * `pending_verification`, `submitted`) or non-terminal intents with a non-empty UTR
+ * qualify — abandoned unpaid drafts (`pending`, `created`, `awaiting_payment`) never do.
+ */
 export function isPendingPaymentIntentStatus(
-  status: string | null | undefined
+  status: string | null | undefined,
+  utrRef?: string | null
 ): boolean {
   const norm = String(status || '').trim().toLowerCase();
-  return (
-    norm === 'pending' ||
-    norm === 'pending_manual' ||
-    norm === 'submitted' ||
-    norm === 'pending_verification' ||
-    norm === 'awaiting_payment'
-  );
+  if (TERMINAL_INTENT_STATUSES.has(norm)) return false;
+  if (SUBMITTED_PENDING_INTENT_STATUSES.has(norm)) return true;
+  if (typeof utrRef === 'string' && utrRef.trim().length > 0) {
+    return true;
+  }
+  return false;
 }
 
 export function isAddonPlanMeta(
@@ -563,19 +587,80 @@ export function summarizeUserSubscriptions(
   const activeBasePlans = activeBaseCandidates.filter((p) => !p.isDefaultFree);
   const activeBasePlan = activeBasePlans[0] ?? null;
 
-  // Build deduplicated pendingSubscriptions from both pending user_subscriptions
-  // and unapproved subscription payment_intents.
+  // Index ALL active/trialing subscriptions (Base Plans + Add-Ons) by plan_id
+  // so stale/already-approved pending intents for an already-active plan are never surfaced.
+  const activeSubsByPlanId = new Map<string, NormalizedSubscriptionSummaryRow[]>();
+  for (const sub of [...activeBasePlans, ...activeAddons]) {
+    if (!sub.planId) continue;
+    const list = activeSubsByPlanId.get(sub.planId) ?? [];
+    list.push(sub);
+    activeSubsByPlanId.set(sub.planId, list);
+  }
+
+  const SAME_SESSION_GRACE_MS = 5 * 60 * 1000;
+  const isSupersededByActiveSub = (
+    planId: string | null,
+    pendingCreatedAt: string | null,
+    paymentRefCode: string | null,
+    utrRef: string | null
+  ): boolean => {
+    if (!planId) return false;
+    const activeList = activeSubsByPlanId.get(planId);
+    if (!activeList || activeList.length === 0) return false;
+
+    const normRef = (paymentRefCode || '').trim().toLowerCase();
+    const normUtr = (utrRef || '').trim().toLowerCase();
+    const pendingTs = pendingCreatedAt ? Date.parse(pendingCreatedAt) : Number.NaN;
+
+    for (const activeSub of activeList) {
+      const activePayRef = String(
+        activeSub.raw.payment_ref || activeSub.raw.payment_reference || ''
+      )
+        .trim()
+        .toLowerCase();
+      const activeNotes = String(activeSub.raw.admin_notes || '').toLowerCase();
+
+      if (
+        normRef &&
+        (activePayRef === normRef || activeNotes.includes(normRef))
+      ) {
+        return true;
+      }
+      if (
+        normUtr &&
+        (activePayRef === normUtr || activeNotes.includes(normUtr))
+      ) {
+        return true;
+      }
+
+      const activeTs = Date.parse(
+        activeSub.createdAt || activeSub.startsAt || ''
+      );
+      if (Number.isFinite(activeTs)) {
+        if (!Number.isFinite(pendingTs) || activeTs >= pendingTs - SAME_SESSION_GRACE_MS) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  // Build deduplicated pendingSubscriptions strictly from genuinely submitted
+  // payment_intents + verified pending user_subscriptions (excluding abandoned drafts
+  // and already-approved/superseded plans).
   const intentByReferenceId = new Map<string, RawPendingPaymentIntentRecord>();
+  const abandonedOrClosedSubIds = new Set<string>();
   const validPendingIntents: RawPendingPaymentIntentRecord[] = [];
   for (const intent of pendingIntents) {
-    if (
-      !isSubscriptionPaymentPurpose(intent.purpose) ||
-      !isPendingPaymentIntentStatus(intent.status)
-    ) {
+    if (!isSubscriptionPaymentPurpose(intent.purpose)) {
+      continue;
+    }
+    const refId = String(intent.reference_id || '').trim();
+    if (!isPendingPaymentIntentStatus(intent.status, intent.upi_utr_ref)) {
+      if (refId) abandonedOrClosedSubIds.add(refId);
       continue;
     }
     validPendingIntents.push(intent);
-    const refId = String(intent.reference_id || '').trim();
     if (refId && !intentByReferenceId.has(refId)) {
       intentByReferenceId.set(refId, intent);
     }
@@ -583,6 +668,16 @@ export function summarizeUserSubscriptions(
 
   const pendingByKey = new Map<string, NormalizedPendingSubscription>();
   const registerPending = (item: NormalizedPendingSubscription) => {
+    if (
+      isSupersededByActiveSub(
+        item.planId,
+        item.createdAt,
+        item.paymentRefCode,
+        item.utrRef
+      )
+    ) {
+      return;
+    }
     const dedupeKey = item.planId ? `plan:${item.planId}` : `id:${item.id}`;
     const existing = pendingByKey.get(dedupeKey);
     if (!existing) {
@@ -614,7 +709,12 @@ export function summarizeUserSubscriptions(
   };
 
   for (const subRow of pendingSubRows) {
+    if (abandonedOrClosedSubIds.has(subRow.id)) continue;
     const matchedIntent = intentByReferenceId.get(subRow.id);
+    // Ignore abandoned unpaid draft `pending` user_subscriptions that have no submitted payment intent
+    if (!matchedIntent && subRow.status !== 'pending_verification') {
+      continue;
+    }
     registerPending({
       id: matchedIntent?.id ? String(matchedIntent.id) : subRow.id,
       planId: subRow.planId || null,
@@ -641,6 +741,13 @@ export function summarizeUserSubscriptions(
   for (const intent of validPendingIntents) {
     const refId = String(intent.reference_id || '').trim();
     const matchedSub = refId ? rowById.get(refId) : undefined;
+    // If the exact referenced subscription is already active/trialing, this intent is already fulfilled
+    if (
+      matchedSub &&
+      (matchedSub.status === 'active' || matchedSub.status === 'trialing')
+    ) {
+      continue;
+    }
     const resolvedPlanId =
       (typeof intent.plan_id === 'string' && intent.plan_id.trim()) ||
       matchedSub?.planId ||
