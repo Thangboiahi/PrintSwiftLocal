@@ -90,7 +90,7 @@ export const LISTING_FEATURE_LABELS: Record<ListingFeatureKey, string> = {
   bookings: 'Bookings, Tables & Stays',
   pick_n_drop: 'Pick N Drop Delivery',
   enquiries: 'Direct Call, WhatsApp & Enquiries',
-  pos_counter: 'Counter Billing (POS)',
+  pos_counter: 'Counter POS Desk & Barcode Billing',
   staffing: 'Staff Team Access',
 };
 
@@ -201,11 +201,13 @@ function readFlag(val: unknown): boolean | undefined {
 function readFeature(ent: VerticalEntitlementInput, ...keys: string[]): boolean | undefined {
   const feats = ent.features;
   if (!feats) return undefined;
+  let sawFalse = false;
   for (const k of keys) {
     const v = feats[k];
-    if (typeof v === 'boolean') return v;
+    if (v === true) return true;
+    if (v === false) sawFalse = true;
   }
-  return undefined;
+  return sawFalse ? false : undefined;
 }
 
 /** `null`/negative/≥9999 → unlimited (`null`), otherwise a non-negative integer. */
@@ -285,18 +287,24 @@ function planModuleFlags(ent: VerticalEntitlementInput): Record<PaidListingFeatu
     print_order: engineEntitled(ent, 'print_digital'),
     shop_catalogue: engineEntitled(ent, 'shop_catalogue'),
     restaurant_food: engineEntitled(ent, 'restaurant_food'),
-    bookings:
-      readFeature(ent, 'booking_slots', 'restaurant_table_booking', 'table_bookings', 'hotel_multi_room') ??
-      readFlag(ent.bookings) ??
-      false,
-    pick_n_drop:
-      readFeature(ent, 'pick_n_drop_merchant_dispatch', 'pick_n_drop_dispatch') ??
-      readFlag(ent.pnd_dispatch) ??
-      false,
-    pos_counter:
-      readFeature(ent, 'pos_counter', 'can_use_pos') ??
-      readFlag(ent.pos_counter) ??
-      Boolean(ent.can_use_pos),
+    bookings: Boolean(
+      readFeature(
+        ent,
+        'booking_slots',
+        'restaurant_table_booking',
+        'table_bookings',
+        'hotel_multi_room'
+      ) === true || readFlag(ent.bookings) === true
+    ),
+    pick_n_drop: Boolean(
+      readFeature(ent, 'pick_n_drop_merchant_dispatch', 'pick_n_drop_dispatch') === true ||
+        readFlag(ent.pnd_dispatch) === true
+    ),
+    pos_counter: Boolean(
+      readFeature(ent, 'pos_counter', 'can_use_pos', 'pos_barcode_billing') === true ||
+        readFlag(ent.pos_counter) === true ||
+        ent.can_use_pos === true
+    ),
     staffing: staffEnabled,
   };
 }

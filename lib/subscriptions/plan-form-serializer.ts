@@ -116,8 +116,8 @@ export const ADDON_TYPE_OPTIONS: readonly AddonTypeOptionMeta[] = [
   },
   {
     value: 'pos_desk',
-    label: 'Counter POS Desk',
-    description: 'Unlocks /workspace/pos billing, cash shifts & 80mm thermal receipts.',
+    label: 'Counter POS Desk & Barcode Billing',
+    description: 'Unlocks /workspace/pos camera & USB barcode billing, cash shifts & 80mm thermal receipts.',
   },
   {
     value: 'staff_seats',
@@ -347,8 +347,7 @@ export const QUOTA_SCOPE_META: Record<PlanQuotaKey, QuotaScopeMeta> = {
     scope: 'per_listing',
     scopeLabel: 'Per Listing',
     unit: 'videos / listing',
-    helperText:
-      'Lets owners embed showcase videos on listings (up to cap) and 1 demo video per shop product or menu dish.',
+    helperText: 'Maximum showcase videos per listing (0 = disabled).',
   },
   max_marketplace_items: {
     key: 'max_marketplace_items',
@@ -407,6 +406,7 @@ export const UNIVERSAL_CORE_CAPABILITIES: readonly PlanCapabilityFieldKey[] = [
   'allow_listing_youtube',
   'max_youtube_videos_per_listing',
   'online_payment',
+  'counter_qr_posters',
   'staffing_enabled',
   'max_staff',
   'can_post_bulletin',
@@ -414,10 +414,6 @@ export const UNIVERSAL_CORE_CAPABILITIES: readonly PlanCapabilityFieldKey[] = [
   'max_active_bulletins',
   'featured_boost_enabled',
   'active_boost_slots',
-  'counter_qr_posters',
-  'inventory_sku_scan',
-  'pos_barcode_billing',
-  'qr_checkin_gate',
   'auto_verify_listings',
   'auto_verify_bulletins',
 ] as const;
@@ -619,6 +615,7 @@ export interface PlanFormState {
   max_gallery_photos: PlanQuotaField;
   max_360_views: PlanQuotaField;
   allow_listing_youtube: boolean;
+  allow_product_youtube: boolean;
   max_youtube_videos_per_listing: PlanQuotaField;
 
   // Group 2 — Commerce & POS
@@ -883,6 +880,7 @@ export function createDefaultPlanFormState(
     max_gallery_photos: { value: 8, unlimited: false },
     max_360_views: { value: 2, unlimited: false },
     allow_listing_youtube: true,
+    allow_product_youtube: true,
     max_youtube_videos_per_listing: { value: 2, unlimited: false },
 
     // Commerce & POS
@@ -903,8 +901,8 @@ export function createDefaultPlanFormState(
     print_order: true,
     print_custom_digital: true,
     counter_qr_posters: true,
-    inventory_sku_scan: false,
-    pos_barcode_billing: false,
+    inventory_sku_scan: true,
+    pos_barcode_billing: true,
     qr_checkin_gate: true,
 
     // Growth, Staff & Trust
@@ -942,6 +940,7 @@ export function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState 
     max_gallery_photos: { value: 0, unlimited: false },
     max_360_views: { value: 0, unlimited: false },
     allow_listing_youtube: false,
+    allow_product_youtube: false,
     max_youtube_videos_per_listing: { value: 0, unlimited: false },
     online_payment: false,
     shop_basket_checkout: false,
@@ -1077,6 +1076,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       max_gallery_photos: { value: 12, unlimited: false },
       max_360_views: { value: 2, unlimited: false },
       allow_listing_youtube: true,
+      allow_product_youtube: true,
       max_youtube_videos_per_listing: { value: 2, unlimited: false },
       online_payment: true,
       shop_basket_checkout: true,
@@ -1093,8 +1093,8 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       print_order: false,
       print_custom_digital: false,
       counter_qr_posters: true,
-      inventory_sku_scan: false,
-      pos_barcode_billing: false,
+      inventory_sku_scan: true,
+      pos_barcode_billing: true,
       qr_checkin_gate: true,
       staffing_enabled: true,
       max_staff: { value: 3, unlimited: false },
@@ -1154,7 +1154,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       max_360_views: { value: 2, unlimited: false },
       online_payment: true,
       shop_basket_checkout: false,
-      max_marketplace_items: { value: 25, unlimited: false },
+      max_marketplace_items: { value: 0, unlimited: false },
       restaurant_menu_ordering: true,
       restaurant_table_booking: true,
       max_menu_items: { value: 150, unlimited: false },
@@ -1168,7 +1168,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       print_custom_digital: false,
       counter_qr_posters: true,
       inventory_sku_scan: false,
-      pos_barcode_billing: false,
+      pos_barcode_billing: true,
       qr_checkin_gate: true,
       staffing_enabled: true,
       max_staff: { value: 4, unlimited: false },
@@ -1226,6 +1226,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       max_gallery_photos: { value: 10, unlimited: false },
       max_360_views: { value: 1, unlimited: false },
       allow_listing_youtube: true,
+      allow_product_youtube: true,
       max_youtube_videos_per_listing: { value: 2, unlimited: false },
       online_payment: true,
       shop_basket_checkout: true,
@@ -1242,8 +1243,8 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       print_order: true,
       print_custom_digital: true,
       counter_qr_posters: true,
-      inventory_sku_scan: false,
-      pos_barcode_billing: false,
+      inventory_sku_scan: true,
+      pos_barcode_billing: true,
       qr_checkin_gate: true,
       staffing_enabled: true,
       max_staff: { value: 3, unlimited: false },
@@ -1312,6 +1313,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
       max_gallery_photos: { value: 15, unlimited: false },
       max_360_views: { value: 4, unlimited: false },
       allow_listing_youtube: true,
+      allow_product_youtube: false,
       max_youtube_videos_per_listing: { value: 3, unlimited: false },
       online_payment: false,
       shop_basket_checkout: false,
@@ -1419,6 +1421,7 @@ export const PLAN_QUICK_TEMPLATES: readonly PlanQuickTemplate[] = [
         },
       ],
       can_use_pos: true,
+      pos_barcode_billing: true,
     },
   }),
 ] as const;
@@ -1651,6 +1654,17 @@ export function hydratePlanFormState(
         ],
     maxYoutubeVideosPerListing.unlimited || maxYoutubeVideosPerListing.value > 0
   );
+  const allowProductYoutubeRaw = readBoolFlag(
+    [
+      ent.allow_product_youtube,
+      entYoutube.allow_on_products,
+      feat.product_youtube_embeds,
+    ],
+    allowListingYoutube
+  );
+  const allowProductYoutube = allowListingYoutube
+    ? Boolean(allowProductYoutubeRaw)
+    : false;
 
   // Commerce & POS
   const onlinePayment = readBoolFlag(
@@ -1741,10 +1755,22 @@ export function hydratePlanFormState(
     [feat.counter_qr_posters],
     !isAddon && !isDefaultFree
   );
-  // v40-S1 scanner entitlements (default off; plans opt in).
-  const inventorySkuScan = readBoolFlag([feat.inventory_sku_scan], false);
-  const posBarcodeBilling = readBoolFlag([feat.pos_barcode_billing], false);
-  const qrCheckinGate = readBoolFlag([feat.qr_checkin_gate], false);
+  // Unified automatic capability derivations (always in sync with parent modules)
+  const hasRealEstateSlots = isPositiveQuota(maxRealEstateListings);
+  const inventorySkuScan = isAddon
+    ? Boolean(shopBasketCheckout || isPositiveQuota(maxMarketplaceItems))
+    : Boolean(shopBasketCheckout);
+  const posBarcodeBilling = Boolean(canUsePos);
+  const qrCheckinGate = Boolean(
+    canAcceptBookings ||
+      (isAddon && isPositiveQuota(maxBookableResources)) ||
+      shopBasketCheckout ||
+      (isAddon && isPositiveQuota(maxMarketplaceItems)) ||
+      restaurantMenuOrdering ||
+      (isAddon && isPositiveQuota(maxMenuItems)) ||
+      printOrder ||
+      hasRealEstateSlots
+  );
 
   // Growth, Staff & Trust
   const maxStaff = parseQuotaFromSources(
@@ -1887,27 +1913,50 @@ export function hydratePlanFormState(
 
     max_listings: maxListings,
     max_real_estate_listings: maxRealEstateListings,
-    real_estate_poly: realEstatePoly,
+    real_estate_poly: isAddon
+      ? realEstatePoly
+      : Boolean(hasRealEstateSlots && realEstatePoly),
     max_gallery_photos: maxGalleryPhotos,
     max_360_views: max360Views,
     allow_listing_youtube: allowListingYoutube,
-    max_youtube_videos_per_listing: maxYoutubeVideosPerListing,
+    allow_product_youtube: allowProductYoutube,
+    max_youtube_videos_per_listing:
+      !isAddon && !allowListingYoutube
+        ? { value: 0, unlimited: false }
+        : maxYoutubeVideosPerListing,
 
     online_payment: onlinePayment,
     shop_basket_checkout: shopBasketCheckout,
-    max_marketplace_items: maxMarketplaceItems,
+    max_marketplace_items:
+      !isAddon && !shopBasketCheckout
+        ? { value: 0, unlimited: false }
+        : maxMarketplaceItems,
     restaurant_menu_ordering: restaurantMenuOrdering,
-    restaurant_table_booking: restaurantTableBooking,
-    max_menu_items: maxMenuItems,
+    restaurant_table_booking: isAddon
+      ? restaurantTableBooking
+      : Boolean(restaurantMenuOrdering && restaurantTableBooking),
+    max_menu_items:
+      !isAddon && !restaurantMenuOrdering
+        ? { value: 0, unlimited: false }
+        : maxMenuItems,
     can_use_pos: canUsePos,
     pnd_dispatch: pndDispatch,
 
     can_accept_bookings: canAcceptBookings,
-    hotel_multi_room: hotelMultiRoom,
-    max_bookable_resources: maxBookableResources,
-    can_use_seat_builder: canUseSeatBuilder,
+    hotel_multi_room: isAddon
+      ? hotelMultiRoom
+      : Boolean(canAcceptBookings && hotelMultiRoom),
+    max_bookable_resources:
+      !isAddon && !canAcceptBookings
+        ? { value: 0, unlimited: false }
+        : maxBookableResources,
+    can_use_seat_builder: isAddon
+      ? canUseSeatBuilder
+      : Boolean(canAcceptBookings && canUseSeatBuilder),
     print_order: printOrder,
-    print_custom_digital: printCustomDigital,
+    print_custom_digital: isAddon
+      ? printCustomDigital
+      : Boolean(printOrder && printCustomDigital),
     counter_qr_posters: counterQrPosters,
     inventory_sku_scan: inventorySkuScan,
     pos_barcode_billing: posBarcodeBilling,
@@ -2213,7 +2262,9 @@ export function serializePlanFormState(
       const ytCap = isPositiveQuota(state.max_youtube_videos_per_listing)
         ? quotaToEnt(state.max_youtube_videos_per_listing)
         : null;
+      const ytProd = Boolean(state.allow_product_youtube);
       entitlements.allow_listing_youtube = true;
+      entitlements.allow_product_youtube = ytProd;
       if (isPositiveQuota(state.max_youtube_videos_per_listing)) {
         entitlements.max_youtube_videos_per_listing = ytCap;
         limits.max_youtube_videos_per_listing = quotaToLimit(
@@ -2223,10 +2274,12 @@ export function serializePlanFormState(
       entitlements.youtube_embeds = {
         enabled: true,
         max_per_listing: ytCap,
-        allow_on_products: true,
+        allow_on_products: ytProd,
       };
       features.listing_youtube_embeds = true;
-      features.product_youtube_embeds = true;
+      if (ytProd) {
+        features.product_youtube_embeds = true;
+      }
     }
 
     if (state.online_payment) {
@@ -2234,6 +2287,9 @@ export function serializePlanFormState(
       features.online_payment = true;
       features.online_payments = true;
     }
+    const addonGrantsShop =
+      Boolean(state.shop_basket_checkout) ||
+      isPositiveQuota(state.max_marketplace_items);
     if (state.shop_basket_checkout) {
       features.shop_basket_checkout = true;
     }
@@ -2243,6 +2299,10 @@ export function serializePlanFormState(
       );
       limits.max_marketplace_items = quotaToLimit(state.max_marketplace_items);
       limits.max_catalogue_items = quotaToLimit(state.max_marketplace_items);
+    }
+    if (addonGrantsShop) {
+      entitlements.inventory_sku_scan = true;
+      features.inventory_sku_scan = true;
     }
     if (state.restaurant_menu_ordering) {
       features.restaurant_menu_ordering = true;
@@ -2257,8 +2317,10 @@ export function serializePlanFormState(
     if (state.can_use_pos) {
       entitlements.can_use_pos = true;
       entitlements.pos_counter = { enabled: true };
+      entitlements.pos_barcode_billing = true;
       features.pos_counter = true;
       features.can_use_pos = true;
+      features.pos_barcode_billing = true;
     }
     if (state.pnd_dispatch) {
       entitlements.pnd_dispatch = { enabled: true, limit: null };
@@ -2266,7 +2328,10 @@ export function serializePlanFormState(
       features.pick_n_drop_merchant_dispatch = true;
     }
 
-    if (state.can_accept_bookings || isPositiveQuota(state.max_bookable_resources)) {
+    const addonGrantsBookings =
+      Boolean(state.can_accept_bookings) ||
+      isPositiveQuota(state.max_bookable_resources);
+    if (addonGrantsBookings) {
       const bCap = isPositiveQuota(state.max_bookable_resources)
         ? quotaToEnt(state.max_bookable_resources)
         : null;
@@ -2294,13 +2359,16 @@ export function serializePlanFormState(
     if (state.counter_qr_posters) {
       features.counter_qr_posters = true;
     }
-    if (state.inventory_sku_scan) {
-      features.inventory_sku_scan = true;
-    }
-    if (state.pos_barcode_billing) {
-      features.pos_barcode_billing = true;
-    }
-    if (state.qr_checkin_gate) {
+    const addonGrantsQrCheckin = Boolean(
+      addonGrantsBookings ||
+        addonGrantsShop ||
+        state.restaurant_menu_ordering ||
+        isPositiveQuota(state.max_menu_items) ||
+        state.print_order ||
+        isPositiveQuota(state.max_real_estate_listings)
+    );
+    if (addonGrantsQrCheckin) {
+      entitlements.qr_checkin_gate = true;
       features.qr_checkin_gate = true;
     }
 
@@ -2368,43 +2436,95 @@ export function serializePlanFormState(
     }
   } else {
     // BASE PLAN MODE: Write complete canonical 3-way entitlements, features & limits
-    const staffEntQuota = state.staffing_enabled ? quotaToEnt(state.max_staff) : 0;
-    const staffLimQuota = state.staffing_enabled
-      ? quotaToLimit(state.max_staff)
+    // Enforce unified automatic derivations & strict Parent-Off zeroing so zero conflicting states can be saved.
+    const posEnabled = Boolean(state.can_use_pos);
+    const derivedPosBarcode = posEnabled;
+
+    const shopEnabled = Boolean(state.shop_basket_checkout);
+    const derivedInventorySku = shopEnabled;
+    const shopEntQuota = shopEnabled ? quotaToEnt(state.max_marketplace_items) : 0;
+    const shopLimQuota = shopEnabled ? quotaToLimit(state.max_marketplace_items) : 0;
+
+    const restaurantEnabled = Boolean(state.restaurant_menu_ordering);
+    const menuEntQuota = restaurantEnabled ? quotaToEnt(state.max_menu_items) : 0;
+    const menuLimQuota = restaurantEnabled ? quotaToLimit(state.max_menu_items) : 0;
+    const tableBookingEnabled = Boolean(
+      restaurantEnabled && state.restaurant_table_booking
+    );
+
+    const bookingsEnabled = Boolean(state.can_accept_bookings);
+    const bookEntQuota = bookingsEnabled
+      ? quotaToEnt(state.max_bookable_resources)
       : 0;
-    const bulEntQuota = state.can_post_bulletin
+    const bookLimQuota = bookingsEnabled
+      ? quotaToLimit(state.max_bookable_resources)
+      : 0;
+    const seatBuilderEnabled = Boolean(
+      bookingsEnabled && state.can_use_seat_builder
+    );
+    const hotelMultiRoomEnabled = Boolean(
+      bookingsEnabled && state.hotel_multi_room
+    );
+
+    const printEnabled = Boolean(state.print_order);
+    const printCustomDigitalEnabled = Boolean(
+      printEnabled && state.print_custom_digital
+    );
+
+    const hasRealEstateSlots = isPositiveQuota(state.max_real_estate_listings);
+    const realEstatePolyEnabled = Boolean(
+      hasRealEstateSlots && state.real_estate_poly
+    );
+
+    const derivedQrCheckin = Boolean(
+      bookingsEnabled ||
+        shopEnabled ||
+        restaurantEnabled ||
+        printEnabled ||
+        hasRealEstateSlots
+    );
+
+    const staffEnabled = Boolean(state.staffing_enabled);
+    const staffEntQuota = staffEnabled ? quotaToEnt(state.max_staff) : 0;
+    const staffLimQuota = staffEnabled ? quotaToLimit(state.max_staff) : 0;
+
+    const bulletinEnabled = Boolean(state.can_post_bulletin);
+    const bulEntQuota = bulletinEnabled
       ? quotaToEnt(state.monthly_bulletin_posts)
       : 0;
-    const bulLimQuota = state.can_post_bulletin
+    const bulLimQuota = bulletinEnabled
       ? quotaToLimit(state.monthly_bulletin_posts)
       : 0;
-    const activeBulLimQuota = state.can_post_bulletin
+    const activeBulLimQuota = bulletinEnabled
       ? quotaToLimit(
           isPositiveQuota(state.max_active_bulletins)
             ? state.max_active_bulletins
             : state.monthly_bulletin_posts
         )
       : 0;
-    const bookEntQuota = state.can_accept_bookings
-      ? quotaToEnt(state.max_bookable_resources)
+    const bulMaxImages = bulletinEnabled
+      ? Math.max(0, Math.min(10, Math.floor(Number(state.max_images_per_post) || 0)))
       : 0;
-    const bookLimQuota = state.can_accept_bookings
-      ? quotaToLimit(state.max_bookable_resources)
-      : 0;
+    const bulAllowYoutube = Boolean(bulletinEnabled && state.allow_youtube);
+
     const panoEnabled = isPositiveQuota(state.max_360_views);
     const panoEntQuota = panoEnabled ? quotaToEnt(state.max_360_views) : 0;
     const panoLimQuota = panoEnabled ? quotaToLimit(state.max_360_views) : 0;
+
     const ytEnabled = Boolean(state.allow_listing_youtube);
+    const ytProductEnabled = Boolean(ytEnabled && state.allow_product_youtube);
     const ytEntQuota = ytEnabled
       ? quotaToEnt(state.max_youtube_videos_per_listing)
       : 0;
     const ytLimQuota = ytEnabled
       ? quotaToLimit(state.max_youtube_videos_per_listing)
       : 0;
-    const boostEntQuota = state.featured_boost_enabled
+
+    const boostEnabled = Boolean(state.featured_boost_enabled);
+    const boostEntQuota = boostEnabled
       ? quotaToEnt(state.active_boost_slots)
       : 0;
-    const boostLimQuota = state.featured_boost_enabled
+    const boostLimQuota = boostEnabled
       ? quotaToLimit(state.active_boost_slots)
       : 0;
 
@@ -2413,41 +2533,45 @@ export function serializePlanFormState(
         targetVerticals.length > 0 ? targetVerticals : [...ALL_VERTICAL_KEYS],
       max_listings: quotaToEnt(state.max_listings),
       max_real_estate_listings: quotaToEnt(state.max_real_estate_listings),
-      max_marketplace_items: quotaToEnt(state.max_marketplace_items),
-      max_menu_items: quotaToEnt(state.max_menu_items),
+      max_marketplace_items: shopEntQuota,
+      max_menu_items: menuEntQuota,
       max_gallery_photos: quotaToEnt(state.max_gallery_photos),
       max_360_views: panoEntQuota,
       allow_listing_youtube: ytEnabled,
+      allow_product_youtube: ytProductEnabled,
       max_youtube_videos_per_listing: ytEntQuota,
       youtube_embeds: {
         enabled: ytEnabled,
         max_per_listing: ytEntQuota,
-        allow_on_products: ytEnabled,
+        allow_on_products: ytProductEnabled,
       },
-      can_use_pos: Boolean(state.can_use_pos),
-      pos_counter: { enabled: Boolean(state.can_use_pos) },
+      can_use_pos: posEnabled,
+      pos_counter: { enabled: posEnabled },
+      pos_barcode_billing: derivedPosBarcode,
+      inventory_sku_scan: derivedInventorySku,
+      qr_checkin_gate: derivedQrCheckin,
       online_payment: { enabled: Boolean(state.online_payment), limit: null },
       pnd_dispatch: { enabled: Boolean(state.pnd_dispatch), limit: null },
-      print_order: { enabled: Boolean(state.print_order), limit: null },
+      print_order: { enabled: printEnabled, limit: null },
       bookings: {
-        enabled: Boolean(state.can_accept_bookings),
+        enabled: bookingsEnabled,
         limit: bookEntQuota,
       },
       real_estate_poly: {
-        enabled: Boolean(state.real_estate_poly),
+        enabled: realEstatePolyEnabled,
         limit: null,
       },
       staffing: {
-        enabled: Boolean(state.staffing_enabled),
+        enabled: staffEnabled,
         limit: staffEntQuota,
         max_staff: staffEntQuota,
       },
       bulletins: {
-        enabled: Boolean(state.can_post_bulletin),
+        enabled: bulletinEnabled,
         limit: bulEntQuota,
         monthly_limit: bulEntQuota,
-        max_images: Math.max(0, state.max_images_per_post),
-        allow_youtube: Boolean(state.allow_youtube),
+        max_images: bulMaxImages,
+        allow_youtube: bulAllowYoutube,
       },
       panorama_360: {
         enabled: panoEnabled,
@@ -2455,7 +2579,7 @@ export function serializePlanFormState(
         max_per_listing: panoEntQuota,
       },
       featured_boost: {
-        enabled: Boolean(state.featured_boost_enabled),
+        enabled: boostEnabled,
         limit: boostEntQuota,
         monthly_limit: boostEntQuota,
       },
@@ -2464,36 +2588,36 @@ export function serializePlanFormState(
     };
 
     features = {
-      pos_counter: Boolean(state.can_use_pos),
-      can_use_pos: Boolean(state.can_use_pos),
+      pos_counter: posEnabled,
+      can_use_pos: posEnabled,
       online_payment: Boolean(state.online_payment),
       online_payments: Boolean(state.online_payment),
-      shop_basket_checkout: Boolean(state.shop_basket_checkout),
-      restaurant_menu_ordering: Boolean(state.restaurant_menu_ordering),
-      restaurant_table_booking: Boolean(state.restaurant_table_booking),
-      print_online_orders: Boolean(state.print_order),
-      print_custom_digital: Boolean(state.print_custom_digital),
-      booking_slots: Boolean(state.can_accept_bookings),
-      table_bookings: Boolean(state.can_accept_bookings),
-      hotel_multi_room: Boolean(state.hotel_multi_room),
-      seat_builder: Boolean(state.can_use_seat_builder),
+      shop_basket_checkout: shopEnabled,
+      restaurant_menu_ordering: restaurantEnabled,
+      restaurant_table_booking: tableBookingEnabled,
+      print_online_orders: printEnabled,
+      print_custom_digital: printCustomDigitalEnabled,
+      booking_slots: bookingsEnabled,
+      table_bookings: bookingsEnabled,
+      hotel_multi_room: hotelMultiRoomEnabled,
+      seat_builder: seatBuilderEnabled,
       pick_n_drop_dispatch: Boolean(state.pnd_dispatch),
       pick_n_drop_merchant_dispatch: Boolean(state.pnd_dispatch),
-      real_estate_polygon: Boolean(state.real_estate_poly),
-      real_estate_polygon_overlay: Boolean(state.real_estate_poly),
-      staff_delegation: Boolean(state.staffing_enabled),
-      bulletin_posting: Boolean(state.can_post_bulletin),
+      real_estate_polygon: realEstatePolyEnabled,
+      real_estate_polygon_overlay: realEstatePolyEnabled,
+      staff_delegation: staffEnabled,
+      bulletin_posting: bulletinEnabled,
       panorama_360: panoEnabled,
       panorama_360_showcase: panoEnabled,
       listing_youtube_embeds: ytEnabled,
-      product_youtube_embeds: ytEnabled,
-      featured_boost: Boolean(state.featured_boost_enabled),
-      featured_map_pin: Boolean(state.featured_boost_enabled),
-      featured_slot_requests: Boolean(state.featured_boost_enabled),
+      product_youtube_embeds: ytProductEnabled,
+      featured_boost: boostEnabled,
+      featured_map_pin: boostEnabled,
+      featured_slot_requests: boostEnabled,
       counter_qr_posters: Boolean(state.counter_qr_posters),
-      inventory_sku_scan: Boolean(state.inventory_sku_scan),
-      pos_barcode_billing: Boolean(state.pos_barcode_billing),
-      qr_checkin_gate: Boolean(state.qr_checkin_gate),
+      inventory_sku_scan: derivedInventorySku,
+      pos_barcode_billing: derivedPosBarcode,
+      qr_checkin_gate: derivedQrCheckin,
       auto_verify_listings: Boolean(state.auto_verify_listings),
       auto_verify_bulletins: Boolean(state.auto_verify_bulletins),
     };
@@ -2502,9 +2626,9 @@ export function serializePlanFormState(
       max_listings: quotaToLimit(state.max_listings),
       max_active_listings: quotaToLimit(state.max_listings),
       max_real_estate_listings: quotaToLimit(state.max_real_estate_listings),
-      max_marketplace_items: quotaToLimit(state.max_marketplace_items),
-      max_catalogue_items: quotaToLimit(state.max_marketplace_items),
-      max_menu_items: quotaToLimit(state.max_menu_items),
+      max_marketplace_items: shopLimQuota,
+      max_catalogue_items: shopLimQuota,
+      max_menu_items: menuLimQuota,
       max_bookable_resources: bookLimQuota,
       max_booking_resources: bookLimQuota,
       max_staff_members: staffLimQuota,
@@ -2590,17 +2714,24 @@ export function serializePlanFormState(
     monthly_bulletin_posts: topMonthlyBulletins,
     max_active_bulletins: topActiveBulletins,
     max_monthly_posts: topMonthlyBulletins,
-    max_images_per_post: Math.max(
-      0,
-      Math.min(10, Math.floor(Number(state.max_images_per_post) || 0))
+    max_images_per_post:
+      isAddon || state.can_post_bulletin
+        ? Math.max(
+            0,
+            Math.min(10, Math.floor(Number(state.max_images_per_post) || 0))
+          )
+        : 0,
+    allow_youtube: Boolean(
+      (isAddon || state.can_post_bulletin) && state.allow_youtube
     ),
-    allow_youtube: Boolean(state.allow_youtube),
     allow_listing_youtube: topAllowListingYoutube,
     max_youtube_videos_per_listing: topMaxYoutubeVideosPerListing,
     max_gallery_photos: topGalleryPhotos,
     max_360_views: top360Views,
     can_accept_bookings: Boolean(state.can_accept_bookings),
-    can_use_seat_builder: Boolean(state.can_use_seat_builder),
+    can_use_seat_builder: Boolean(
+      (isAddon || state.can_accept_bookings) && state.can_use_seat_builder
+    ),
     max_bookable_resources: topBookableResources,
     can_use_pos: Boolean(state.can_use_pos),
     entitlements,
@@ -2753,9 +2884,17 @@ export function computeStackedEntitlements(
     basePlanState.print_custom_digital || addonState.print_custom_digital;
   const counter_qr_posters =
     basePlanState.counter_qr_posters || addonState.counter_qr_posters;
-  const inventory_sku_scan = basePlanState.inventory_sku_scan || addonState.inventory_sku_scan;
-  const pos_barcode_billing = basePlanState.pos_barcode_billing || addonState.pos_barcode_billing;
-  const qr_checkin_gate = basePlanState.qr_checkin_gate || addonState.qr_checkin_gate;
+  const inventory_sku_scan = Boolean(
+    shop_basket_checkout || isPositiveQuota(max_marketplace_items)
+  );
+  const pos_barcode_billing = Boolean(can_use_pos);
+  const qr_checkin_gate = Boolean(
+    can_accept_bookings ||
+      shop_basket_checkout ||
+      restaurant_menu_ordering ||
+      print_order ||
+      isPositiveQuota(max_real_estate_listings)
+  );
   const staffing_enabled =
     basePlanState.staffing_enabled ||
     addonState.staffing_enabled ||
@@ -2768,6 +2907,10 @@ export function computeStackedEntitlements(
     basePlanState.allow_listing_youtube ||
     addonState.allow_listing_youtube ||
     isPositiveQuota(addonState.max_youtube_videos_per_listing);
+  const allow_product_youtube = Boolean(
+    allow_listing_youtube &&
+      (basePlanState.allow_product_youtube || addonState.allow_product_youtube)
+  );
   const allow_youtube = basePlanState.allow_youtube || addonState.allow_youtube;
   const featured_boost_enabled =
     basePlanState.featured_boost_enabled ||
@@ -2786,6 +2929,7 @@ export function computeStackedEntitlements(
     max_gallery_photos,
     max_360_views,
     allow_listing_youtube,
+    allow_product_youtube,
     max_youtube_videos_per_listing,
     online_payment,
     shop_basket_checkout,
@@ -2942,28 +3086,25 @@ export function computeStackedEntitlements(
     });
   };
 
-  pushFeatureDiff('can_use_pos', 'Counter POS Desk', basePlanState.can_use_pos, addonState.can_use_pos);
+  pushFeatureDiff('can_use_pos', 'Counter POS Desk & Barcode Billing', basePlanState.can_use_pos, addonState.can_use_pos);
   pushFeatureDiff('online_payment', 'Online UPI Payments', basePlanState.online_payment, addonState.online_payment);
-  pushFeatureDiff('shop_basket_checkout', 'Shop Basket Checkout', basePlanState.shop_basket_checkout, addonState.shop_basket_checkout);
+  pushFeatureDiff('shop_basket_checkout', 'Shop Catalogue & SKU Barcode Scan', basePlanState.shop_basket_checkout, addonState.shop_basket_checkout);
   pushFeatureDiff('restaurant_menu_ordering', 'Restaurant Digital Menu', basePlanState.restaurant_menu_ordering, addonState.restaurant_menu_ordering);
   pushFeatureDiff('restaurant_table_booking', 'Dine-In Table Booking', basePlanState.restaurant_table_booking, addonState.restaurant_table_booking);
   pushFeatureDiff('pnd_dispatch', 'Pick N Drop Dispatch', basePlanState.pnd_dispatch, addonState.pnd_dispatch);
   pushFeatureDiff('can_accept_bookings', 'Online Bookings Engine', basePlanState.can_accept_bookings, addonState.can_accept_bookings);
   pushFeatureDiff('hotel_multi_room', 'Multi-Room Hotel Inventory', basePlanState.hotel_multi_room, addonState.hotel_multi_room);
-  pushFeatureDiff('can_use_seat_builder', '2D Bus Seat Map Builder', basePlanState.can_use_seat_builder, addonState.can_use_seat_builder);
+  pushFeatureDiff('can_use_seat_builder', '2D Seat & Desk Map Builder', basePlanState.can_use_seat_builder, addonState.can_use_seat_builder);
   pushFeatureDiff('print_order', 'Online Print Ordering', basePlanState.print_order, addonState.print_order);
   pushFeatureDiff('print_custom_digital', 'Custom Design & Flex Quotes', basePlanState.print_custom_digital, addonState.print_custom_digital);
   pushFeatureDiff('real_estate_poly', 'Real Estate Boundary Polygons', basePlanState.real_estate_poly, addonState.real_estate_poly);
-  pushFeatureDiff('counter_qr_posters', 'Counter & Table QR Posters', basePlanState.counter_qr_posters, addonState.counter_qr_posters);
-  pushFeatureDiff('inventory_sku_scan', 'Inventory SKU Barcode Scan', basePlanState.inventory_sku_scan, addonState.inventory_sku_scan);
-  pushFeatureDiff('pos_barcode_billing', 'POS Barcode Billing', basePlanState.pos_barcode_billing, addonState.pos_barcode_billing);
-  pushFeatureDiff('qr_checkin_gate', 'QR Check-in & Event Gate', basePlanState.qr_checkin_gate, addonState.qr_checkin_gate);
+  pushFeatureDiff('counter_qr_posters', 'Printable QR Kit Studio', basePlanState.counter_qr_posters, addonState.counter_qr_posters);
   pushFeatureDiff('staffing_enabled', 'Staff Delegation', basePlanState.staffing_enabled, addonState.staffing_enabled);
   pushFeatureDiff('can_post_bulletin', 'Community Bulletins', basePlanState.can_post_bulletin, addonState.can_post_bulletin);
   pushFeatureDiff('featured_boost_enabled', 'Featured Spotlight Boost', basePlanState.featured_boost_enabled, addonState.featured_boost_enabled);
   pushFeatureDiff('auto_verify_listings', 'Auto-Verify Listings', basePlanState.auto_verify_listings, addonState.auto_verify_listings);
   pushFeatureDiff('auto_verify_bulletins', 'Auto-Verify Bulletins', basePlanState.auto_verify_bulletins, addonState.auto_verify_bulletins);
-  pushFeatureDiff('allow_listing_youtube', 'YouTube Video Embeds (Listings & Products)', basePlanState.allow_listing_youtube, addonState.allow_listing_youtube);
+  pushFeatureDiff('allow_listing_youtube', 'YouTube Video Embeds', basePlanState.allow_listing_youtube, addonState.allow_listing_youtube);
 
   return {
     effective,
@@ -3410,7 +3551,7 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
   }
 
   if (state.can_use_pos) {
-    lines.push('Counter POS Billing & 80mm Thermal Receipts');
+    lines.push('Counter POS Desk, Barcode Billing & 80mm Receipts');
   }
   if (state.online_payment) {
     lines.push('Protected Online UPI Checkout');
@@ -3420,7 +3561,7 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
     isPositiveQuota(state.max_marketplace_items)
   ) {
     lines.push(
-      `${prefix}${formatQuotaLabel(state.max_marketplace_items)} Shop & Catalogue Items`
+      `${prefix}${formatQuotaLabel(state.max_marketplace_items)} Shop Catalogue Items + SKU Scan`
     );
   }
   if (state.restaurant_menu_ordering && isPositiveQuota(state.max_menu_items)) {
@@ -3468,16 +3609,17 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
     );
   }
   if (state.allow_listing_youtube) {
+    const itemSuffix = state.allow_product_youtube ? ' + Item Videos' : '';
     if (state.max_youtube_videos_per_listing.unlimited) {
       lines.push(
-        `${prefix}Unlimited YouTube Videos / listing + Item Videos`
+        `${prefix}Unlimited YouTube Videos / listing${itemSuffix}`
       );
     } else if (state.max_youtube_videos_per_listing.value > 0) {
       lines.push(
-        `${state.is_addon ? '+' : 'Up to '}${formatQuotaLabel(state.max_youtube_videos_per_listing)} YouTube Videos / listing + Item Videos`
+        `${state.is_addon ? '+' : 'Up to '}${formatQuotaLabel(state.max_youtube_videos_per_listing)} YouTube Videos / listing${itemSuffix}`
       );
     } else {
-      lines.push('YouTube Video Embeds (Listings & Item Videos)');
+      lines.push(`YouTube Video Embeds${itemSuffix}`);
     }
   }
   if (state.featured_boost_enabled && isPositiveQuota(state.active_boost_slots)) {

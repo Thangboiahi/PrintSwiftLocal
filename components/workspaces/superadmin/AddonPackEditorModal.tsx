@@ -376,16 +376,13 @@ type ExtraComboFieldKey =
   | 'online_payment'
   | 'pnd_dispatch'
   | 'monthly_bulletin_posts'
-  | 'counter_qr_posters'
-  | 'inventory_sku_scan'
-  | 'pos_barcode_billing'
-  | 'qr_checkin_gate';
+  | 'counter_qr_posters';
 
 const PRIMARY_DELTA_KEYS_BY_TYPE: Record<AddonTypeKey, readonly ExtraComboFieldKey[]> = {
   storefront_slot: ['max_listings'],
   property_pack: ['max_real_estate_listings', 'real_estate_poly'],
   staff_seats: ['max_staff'],
-  pos_desk: ['can_use_pos', 'counter_qr_posters', 'pos_barcode_billing', 'inventory_sku_scan', 'qr_checkin_gate'],
+  pos_desk: ['can_use_pos', 'counter_qr_posters'],
   print_ordering: ['print_order', 'print_custom_digital'],
   catalogue_items: ['max_marketplace_items', 'max_menu_items'],
   boost: ['active_boost_slots'],
@@ -413,9 +410,6 @@ const ALL_COMBO_DELTA_KEYS: readonly ExtraComboFieldKey[] = [
   'pnd_dispatch',
   'monthly_bulletin_posts',
   'counter_qr_posters',
-  'inventory_sku_scan',
-  'pos_barcode_billing',
-  'qr_checkin_gate',
 ];
 
 function isDeltaKeyActive(
@@ -489,16 +483,27 @@ function isDeltaKeyActive(
       );
     case 'counter_qr_posters':
       return state.counter_qr_posters;
-    case 'inventory_sku_scan':
-      return state.inventory_sku_scan;
-    case 'pos_barcode_billing':
-      return state.pos_barcode_billing;
-    case 'qr_checkin_gate':
-      return state.qr_checkin_gate;
   }
 }
 
 function lockAddonPackState(state: PlanFormState): PlanFormState {
+  const grantsShop = Boolean(
+    state.shop_basket_checkout ||
+      state.max_marketplace_items.unlimited ||
+      state.max_marketplace_items.value > 0
+  );
+  const grantsQr = Boolean(
+    state.can_accept_bookings ||
+      state.max_bookable_resources.unlimited ||
+      state.max_bookable_resources.value > 0 ||
+      grantsShop ||
+      state.restaurant_menu_ordering ||
+      state.max_menu_items.unlimited ||
+      state.max_menu_items.value > 0 ||
+      state.print_order ||
+      state.max_real_estate_listings.unlimited ||
+      state.max_real_estate_listings.value > 0
+  );
   return {
     ...state,
     is_default_free: false,
@@ -509,6 +514,9 @@ function lockAddonPackState(state: PlanFormState): PlanFormState {
     grace_period_days: 0,
     is_featured: false,
     is_popular: false,
+    pos_barcode_billing: Boolean(state.can_use_pos),
+    inventory_sku_scan: grantsShop,
+    qr_checkin_gate: grantsQr,
   };
 }
 
@@ -539,13 +547,14 @@ function createFallbackFreeTierBaseline(): PlanFormState {
     max_gallery_photos: { value: 4, unlimited: false },
     max_360_views: { value: 0, unlimited: false },
     allow_listing_youtube: false,
+    allow_product_youtube: false,
     max_youtube_videos_per_listing: { value: 0, unlimited: false },
     online_payment: false,
     shop_basket_checkout: false,
-    max_marketplace_items: { value: 5, unlimited: false },
+    max_marketplace_items: { value: 0, unlimited: false },
     restaurant_menu_ordering: false,
     restaurant_table_booking: false,
-    max_menu_items: { value: 5, unlimited: false },
+    max_menu_items: { value: 0, unlimited: false },
     can_use_pos: false,
     pnd_dispatch: false,
     can_accept_bookings: false,
@@ -1710,12 +1719,16 @@ export function AddonPackEditorModal({
         return (
           <PillSwitch
             key={key}
-            label="Unlock Counter POS Desk"
-            description="Rapid POS billing, cash shifts & 80mm thermal receipts"
+            label="Unlock Counter POS Desk & Barcode Billing"
+            description="Unlocks /workspace/pos, camera & USB barcode billing, cash shifts & 80mm thermal receipts"
             badge="POS"
             checked={state.can_use_pos}
             onChange={(next) =>
-              setState((prev) => ({ ...prev, can_use_pos: next }))
+              setState((prev) => ({
+                ...prev,
+                can_use_pos: next,
+                pos_barcode_billing: next,
+              }))
             }
             testId="addon-delta-can-use-pos"
           />
@@ -1724,55 +1737,13 @@ export function AddonPackEditorModal({
         return (
           <PillSwitch
             key={key}
-            label="Unlock Counter & Table QR Posters"
-            description="Printable storefront & table QR kits"
-            badge="Counter"
+            label="Unlock Printable QR Kit Studio"
+            description="Standees, numbered table tents & property signboards"
+            badge="QR Kit"
             checked={state.counter_qr_posters}
             onChange={(next) =>
               setState((prev) => ({ ...prev, counter_qr_posters: next }))
             }
-          />
-        );
-      case 'inventory_sku_scan':
-        return (
-          <PillSwitch
-            key={key}
-            label="Unlock Inventory SKU Scan"
-            description="Scan shelf barcodes to find & restock products"
-            badge="SKU"
-            checked={state.inventory_sku_scan}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, inventory_sku_scan: next }))
-            }
-            testId="addon-delta-inventory-sku-scan"
-          />
-        );
-      case 'pos_barcode_billing':
-        return (
-          <PillSwitch
-            key={key}
-            label="Unlock POS Barcode Billing"
-            description="Camera & USB scanner billing at the counter"
-            badge="Scan"
-            checked={state.pos_barcode_billing}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, pos_barcode_billing: next }))
-            }
-            testId="addon-delta-pos-barcode-billing"
-          />
-        );
-      case 'qr_checkin_gate':
-        return (
-          <PillSwitch
-            key={key}
-            label="Unlock QR Check-in & Event Gate"
-            description="Scan guest passes, tickets & site-visit QRs"
-            badge="Gate"
-            checked={state.qr_checkin_gate}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, qr_checkin_gate: next }))
-            }
-            testId="addon-delta-qr-checkin-gate"
           />
         );
       case 'print_order':
@@ -1864,14 +1835,15 @@ export function AddonPackEditorModal({
         return (
           <PillSwitch
             key={key}
-            label="Unlock YouTube Video Embeds (Listings & Products)"
-            description="Unlocks showcase videos on listings & 1 demo video per shop product or dish"
+            label="Unlock YouTube Video Embeds"
+            description="Click-to-play showcase videos on listings & 1 demo video per shop product or dish"
             badge="Per Listing"
             checked={state.allow_listing_youtube}
             onChange={(next) =>
               setState((prev) => ({
                 ...prev,
                 allow_listing_youtube: next,
+                allow_product_youtube: next,
                 max_youtube_videos_per_listing:
                   next &&
                   !prev.max_youtube_videos_per_listing.unlimited &&

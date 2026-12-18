@@ -459,7 +459,7 @@ export function QrKitStudioModal({
                 <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs" data-testid="qr-kit-locked">
                   <p className="font-extrabold">Branded templates are on paid plans</p>
                   <p className="mt-1 text-[var(--ps-text-muted)]">
-                    Table tents, review cards, print-drop and check-in standees need the Counter &amp; Table QR Posters feature. Your Free Basic QR below works on every plan.
+                    Table tents, review cards, print-drop and check-in standees need the Printable QR Kit Studio feature. Your Free Basic QR below works on every plan.
                   </p>
                   {onUpgrade && (
                     <button type="button" onClick={onUpgrade} className="mt-2 inline-flex min-h-[44px] items-center rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-4 text-xs font-extrabold text-[var(--btn-primary-fg,var(--ps-accent-fg))] cursor-pointer">

@@ -1029,21 +1029,34 @@ export function OwnerOverviewAndPlanPanel({
     );
   }, [v15bEntitlements, can]);
 
+  const MERGED_DERIVED_FEATURE_KEYS = useMemo(
+    () =>
+      new Set<SubscriptionFeatureKey>([
+        'inventory_sku_scan',
+        'pos_barcode_billing',
+        'qr_checkin_gate',
+      ]),
+    []
+  );
+
   const activeFeatures = useMemo(
     () =>
       SUBSCRIPTION_FEATURE_CATALOG.filter(
         (f) =>
+          !MERGED_DERIVED_FEATURE_KEYS.has(f.key) &&
           can(f.key as SubscriptionFeatureKey) &&
           (f.key !== 'product_youtube_embeds' || planAllowsProductsOrMenu)
       ),
-    [can, planAllowsProductsOrMenu]
+    [can, planAllowsProductsOrMenu, MERGED_DERIVED_FEATURE_KEYS]
   );
   const lockedFeatures = useMemo(
     () =>
       SUBSCRIPTION_FEATURE_CATALOG.filter(
-        (f) => !can(f.key as SubscriptionFeatureKey)
+        (f) =>
+          !MERGED_DERIVED_FEATURE_KEYS.has(f.key) &&
+          !can(f.key as SubscriptionFeatureKey)
       ),
-    [can]
+    [can, MERGED_DERIVED_FEATURE_KEYS]
   );
 
   const activeSub = summary?.active_subscription;
@@ -1163,7 +1176,7 @@ export function OwnerOverviewAndPlanPanel({
         `${savedProductsCount} saved product${savedProductsCount === 1 ? '' : 's'}`
       );
     }
-    if (!can('pos_counter' as SubscriptionFeatureKey)) {
+    if (!v15bEntitlements.can_use_pos && !can('pos_barcode_billing')) {
       parts.push('Counter POS locked');
     } else if (lockedFeatures.length > 0) {
       parts.push(`${lockedFeatures.length} advanced tools locked`);
@@ -1174,6 +1187,7 @@ export function OwnerOverviewAndPlanPanel({
     pausedPropertiesCount,
     pausedStaffCount,
     savedProductsCount,
+    v15bEntitlements.can_use_pos,
     can,
     lockedFeatures.length,
   ]);

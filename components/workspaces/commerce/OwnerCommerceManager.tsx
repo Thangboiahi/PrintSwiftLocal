@@ -549,14 +549,41 @@ export function OwnerCommerceManager({
     selectedListingOwnerId,
     selectedListing?.id || null
   );
-  const itemYoutubeEntitled = Boolean(
-    user?.role === 'super_admin' ||
-      entitlements?.is_super_admin_bypass ||
-      canFeature('product_youtube_embeds') ||
+  const itemYoutubeEntitled = useMemo(() => {
+    if (user?.role === 'super_admin' || entitlements?.is_super_admin_bypass) {
+      return true;
+    }
+    const rawEnt = (entitlements ?? null) as unknown as Record<string, unknown> | null;
+    const rawFeats = (entitlements?.features ?? null) as Record<string, unknown> | null;
+    const ytObj =
+      rawEnt?.youtube_embeds && typeof rawEnt.youtube_embeds === 'object'
+        ? (rawEnt.youtube_embeds as Record<string, unknown>)
+        : null;
+    const parentListingYt = Boolean(
       canFeature('listing_youtube_embeds') ||
-      (entitlements as unknown as Record<string, unknown> | null)
-        ?.allow_listing_youtube === true
-  );
+        rawEnt?.allow_listing_youtube === true ||
+        ytObj?.enabled === true
+    );
+    if (!parentListingYt) return false;
+    if (
+      rawFeats?.product_youtube_embeds === false ||
+      ytObj?.allow_on_products === false
+    ) {
+      return false;
+    }
+    if (
+      canFeature('product_youtube_embeds') ||
+      ytObj?.allow_on_products === true
+    ) {
+      return true;
+    }
+    // Backward compatibility: legacy plans that only had allow_listing_youtube=true
+    return (
+      rawFeats?.product_youtube_embeds === undefined &&
+      ytObj?.allow_on_products === undefined &&
+      parentListingYt
+    );
+  }, [user?.role, entitlements, canFeature]);
   const maxMenuItemsLimit = getLimit(entitlements, 'max_menu_items');
   const maxCatalogueItemsLimit = getLimit(entitlements, 'max_catalogue_items');
 

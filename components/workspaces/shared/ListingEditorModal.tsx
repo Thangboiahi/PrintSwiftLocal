@@ -758,6 +758,9 @@ export function ListingEditorModal({
     ? FREE_DIRECTORY_LIMITS.maxPhotos
     : planMediaQuota;
   const max360Quota = isFreeDirectoryMode ? FREE_DIRECTORY_LIMITS.max360 : plan360Quota;
+  const effectiveYoutubeEntitled = Boolean(
+    !isFreeDirectoryMode && ownerYoutubeEntitled
+  );
   const maxYoutubeVideosQuota: number | null = isFreeDirectoryMode
     ? FREE_DIRECTORY_LIMITS.maxYoutube
     : planYoutubeVideosQuota;
@@ -969,6 +972,10 @@ export function ListingEditorModal({
         restaurant: {
           ...prev.restaurant,
           isKitchenOpen: Boolean(nextConfig.restaurant_food),
+          allowTableBooking:
+            vertical === 'restaurant_food'
+              ? Boolean(nextConfig.bookings)
+              : prev.restaurant.allowTableBooking,
           allowPickNDrop: Boolean(nextConfig.pick_n_drop),
         },
         print: {
@@ -988,6 +995,69 @@ export function ListingEditorModal({
       markDirty();
     },
     [bookingMode, markDirty, vertical]
+  );
+
+  // Keep Step 3 vertical switches bidirectionally synced with Step 2 Feature Switchboard.
+  const handleBundleChange = useCallback(
+    (nextBundle: VerticalFormBundle) => {
+      const prev = bundle;
+      const patch: Partial<ListingFeatureConfig> = {};
+      if (nextBundle.shop.isAcceptingOrders !== prev.shop.isAcceptingOrders) {
+        patch.shop_catalogue = Boolean(nextBundle.shop.isAcceptingOrders);
+      }
+      if (nextBundle.restaurant.isKitchenOpen !== prev.restaurant.isKitchenOpen) {
+        patch.restaurant_food = Boolean(nextBundle.restaurant.isKitchenOpen);
+      }
+      if (nextBundle.print.isAcceptingOrders !== prev.print.isAcceptingOrders) {
+        patch.print_order = Boolean(nextBundle.print.isAcceptingOrders);
+      }
+      let nextBookingsValue: boolean | null = null;
+      if (
+        nextBundle.booking.isActive !== prev.booking.isActive ||
+        nextBundle.hotel.isAcceptingBookings !== prev.hotel.isAcceptingBookings ||
+        nextBundle.restaurant.allowTableBooking !== prev.restaurant.allowTableBooking
+      ) {
+        nextBookingsValue =
+          nextBundle.booking.isActive !== prev.booking.isActive
+            ? Boolean(nextBundle.booking.isActive)
+            : nextBundle.hotel.isAcceptingBookings !== prev.hotel.isAcceptingBookings
+              ? Boolean(nextBundle.hotel.isAcceptingBookings)
+              : Boolean(nextBundle.restaurant.allowTableBooking);
+        patch.bookings = nextBookingsValue;
+      }
+      if (
+        nextBundle.shop.allowPickNDrop !== prev.shop.allowPickNDrop ||
+        nextBundle.restaurant.allowPickNDrop !== prev.restaurant.allowPickNDrop ||
+        nextBundle.print.supportsPickNDrop !== prev.print.supportsPickNDrop
+      ) {
+        const nextPnd =
+          nextBundle.shop.allowPickNDrop !== prev.shop.allowPickNDrop
+            ? Boolean(nextBundle.shop.allowPickNDrop)
+            : nextBundle.restaurant.allowPickNDrop !== prev.restaurant.allowPickNDrop
+              ? Boolean(nextBundle.restaurant.allowPickNDrop)
+              : Boolean(nextBundle.print.supportsPickNDrop);
+        patch.pick_n_drop = nextPnd;
+      }
+
+      setBundle(nextBundle);
+      if (nextBookingsValue !== null) {
+        setBookingEnabled(nextBookingsValue);
+        if (nextBookingsValue && bookingMode === 'none') {
+          setBookingMode(
+            vertical === 'hotel_stay'
+              ? 'nightly_stay'
+              : vertical === 'booking_venue'
+                ? 'slot_hourly'
+                : 'appointment_slot'
+          );
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        setFeatureConfig((curr) => ({ ...curr, ...patch }));
+      }
+      markDirty();
+    },
+    [bookingMode, bundle, markDirty, vertical]
   );
 
   // Load owner workspace quota summary (Base Plan + Active Add-Ons + Storefront usage)
@@ -2167,12 +2237,14 @@ export function ListingEditorModal({
         bound.canAcceptBookings &&
         (ownerCaps.canAcceptBookings ||
           canCheck('booking_slots') ||
-          canCheck('hotel_multi_room')),
+          canCheck('hotel_multi_room') ||
+          canCheck('restaurant_table_booking')),
       canUsePos:
         bound.canUsePos &&
-        (canCheck('pos_counter') ||
-          canCheck('shop_basket_checkout') ||
-          canCheck('restaurant_menu_ordering')),
+        (ownerCaps.canUsePos ||
+          Boolean(v15bEntitlements.can_use_pos) ||
+          canCheck('pos_counter') ||
+          canCheck('pos_barcode_billing')),
       canPostBulletins: canCheck('bulletin_posting'),
       canDelegateStaff:
         bound.canDelegateStaff &&
@@ -2195,6 +2267,7 @@ export function ListingEditorModal({
     workspaceQuotaSummary?.basePlanName,
     ownerPlanTierLabel,
     ownerCaps.canAcceptBookings,
+    ownerCaps.canUsePos,
   ]);
 
   const setupReadiness = useMemo(
@@ -2646,7 +2719,7 @@ export function ListingEditorModal({
         // v21a (P0-07): `listings.thumbnail_url` does not exist — cover_image/logo_url are canonical.
         gallery_images: finalGalleryUrls,
         panoramas_360: finalPanoramas360,
-        ...(ownerYoutubeEntitled
+        ...(effectiveYoutubeEntitled
           ? {
               youtube_urls: extractValidYouTubeUrls(
                 youtubeUrls,
@@ -3996,7 +4069,7 @@ export function ListingEditorModal({
                           <label
                             className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] ${
                               !ownerCaps.isLoading &&
-                              !ownerCaps.canAcceptBookings &&
+                              !planEntitlementSnapshot.canAcceptBookings &&
                               !bookingEnabled &&
                               !isSuperAdmin
                                 ? 'opacity-60 cursor-not-allowed'
@@ -4008,7 +4081,7 @@ export function ListingEditorModal({
                               checked={bookingEnabled}
                               disabled={
                                 !ownerCaps.isLoading &&
-                                !ownerCaps.canAcceptBookings &&
+                                !planEntitlementSnapshot.canAcceptBookings &&
                                 !bookingEnabled &&
                                 !isSuperAdmin
                               }
@@ -4017,29 +4090,20 @@ export function ListingEditorModal({
                                 if (
                                   next &&
                                   !ownerCaps.isLoading &&
-                                  !ownerCaps.canAcceptBookings &&
+                                  !planEntitlementSnapshot.canAcceptBookings &&
                                   !isSuperAdmin
                                 ) {
                                   toast.error(
-                                    `Your active plan (${ownerCaps.planName}) does not include Online Bookings. Upgrade your plan on /pricing.`
+                                    isFreeDirectoryMode
+                                      ? 'Online Bookings are disabled in Free Directory Mode. Upgrade your plan on /pricing.'
+                                      : `Your active plan (${ownerCaps.planName}) does not include Online Bookings. Upgrade your plan on /pricing.`
                                   );
                                   return;
                                 }
-                                setBookingEnabled(next);
-                                setFeatureConfig((prev) => ({
-                                  ...prev,
+                                handleFeatureConfigChange({
+                                  ...featureConfig,
                                   bookings: next,
-                                }));
-                                if (next && bookingMode === 'none') {
-                                  setBookingMode(
-                                    vertical === 'hotel_stay'
-                                      ? 'nightly_stay'
-                                      : vertical === 'booking_venue'
-                                        ? 'slot_hourly'
-                                        : 'appointment_slot'
-                                  );
-                                }
-                                markDirty();
+                                });
                               }}
                               className="h-4 w-4 accent-emerald-600"
                             />
@@ -4048,11 +4112,13 @@ export function ListingEditorModal({
                         </div>
 
                         {!ownerCaps.isLoading &&
-                          !ownerCaps.canAcceptBookings &&
+                          !planEntitlementSnapshot.canAcceptBookings &&
                           !isSuperAdmin && (
                             <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
                               <span>
-                                Online Bookings require a plan with <strong>can_accept_bookings</strong> enabled (active: {ownerCaps.planName}).
+                                {isFreeDirectoryMode
+                                  ? 'Online Bookings are locked in Free Directory Mode for this business type.'
+                                  : `Online Bookings require a plan with Bookings & Stays enabled (active: ${ownerCaps.planName}).`}
                               </span>
                               <Link
                                 href="/pricing"
@@ -4115,10 +4181,7 @@ export function ListingEditorModal({
                   <ListingVerticalFieldsSection
                     vertical={vertical}
                     bundle={bundle}
-                    onChangeBundle={(nextBundle) => {
-                      setBundle(nextBundle);
-                      markDirty();
-                    }}
+                    onChangeBundle={handleBundleChange}
                     isPrivilegedOfficialRole={isPrivilegedOfficialRole}
                     canUseFeature={(featureKey) =>
                       can(featureKey as Parameters<typeof can>[0])
@@ -4139,10 +4202,7 @@ export function ListingEditorModal({
                         <ListingVerticalFieldsSection
                           vertical="shop_catalogue"
                           bundle={bundle}
-                          onChangeBundle={(nextBundle) => {
-                            setBundle(nextBundle);
-                            markDirty();
-                          }}
+                          onChangeBundle={handleBundleChange}
                           isPrivilegedOfficialRole={isPrivilegedOfficialRole}
                           canUseFeature={(featureKey) =>
                             can(featureKey as Parameters<typeof can>[0])
@@ -4164,10 +4224,7 @@ export function ListingEditorModal({
                         <ListingVerticalFieldsSection
                           vertical="restaurant_food"
                           bundle={bundle}
-                          onChangeBundle={(nextBundle) => {
-                            setBundle(nextBundle);
-                            markDirty();
-                          }}
+                          onChangeBundle={handleBundleChange}
                           isPrivilegedOfficialRole={isPrivilegedOfficialRole}
                           canUseFeature={(featureKey) =>
                             can(featureKey as Parameters<typeof can>[0])
@@ -4189,10 +4246,7 @@ export function ListingEditorModal({
                         <ListingVerticalFieldsSection
                           vertical="print_digital"
                           bundle={bundle}
-                          onChangeBundle={(nextBundle) => {
-                            setBundle(nextBundle);
-                            markDirty();
-                          }}
+                          onChangeBundle={handleBundleChange}
                           isPrivilegedOfficialRole={isPrivilegedOfficialRole}
                           canUseFeature={(featureKey) =>
                             can(featureKey as Parameters<typeof can>[0])
@@ -4215,10 +4269,7 @@ export function ListingEditorModal({
                         <ListingVerticalFieldsSection
                           vertical="booking_venue"
                           bundle={bundle}
-                          onChangeBundle={(nextBundle) => {
-                            setBundle(nextBundle);
-                            markDirty();
-                          }}
+                          onChangeBundle={handleBundleChange}
                           isPrivilegedOfficialRole={isPrivilegedOfficialRole}
                           canUseFeature={(featureKey) =>
                             can(featureKey as Parameters<typeof can>[0])
@@ -4331,7 +4382,7 @@ export function ListingEditorModal({
                   markDirty();
                 }}
                 maxVideos={maxYoutubeVideosQuota}
-                entitled={ownerYoutubeEntitled}
+                entitled={effectiveYoutubeEntitled}
                 entitlementLoading={ownerCaps.isLoading}
                 disabled={isSubmitting}
               />
@@ -4401,34 +4452,6 @@ export function ListingEditorModal({
                 </div>
               </div>
 
-              {/* Optional Collapsible Staff Delegation Manager */}
-              {!isStaffMode && (
-                <details className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5">
-                  <summary className="cursor-pointer text-xs font-bold text-[var(--ps-text)] flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                      Delegate Team / Staff Accounts (Optional)
-                    </span>
-                    <span className="text-[11px] font-normal text-[var(--ps-text-muted)]">
-                      {stagedStaff.length > 0
-                        ? `${stagedStaff.length} staged`
-                        : 'Click to expand'}
-                    </span>
-                  </summary>
-                  <div className="pt-3">
-                    <StaffDelegationManager
-                      listingId={existingListingId}
-                      listingTitle={cleanPreviewTitle}
-                      listingVertical={vertical}
-                      stagedStaff={stagedStaff}
-                      onChangeStagedStaff={(nextStaged) => {
-                        setStagedStaff(nextStaged);
-                        markDirty();
-                      }}
-                    />
-                  </div>
-                </details>
-              )}
             </div>
           )}
         </div>

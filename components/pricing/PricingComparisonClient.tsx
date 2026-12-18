@@ -1035,8 +1035,8 @@ export function PricingComparisonClient({
     const ADDON_BADGE_MAP: Record<string, string> = {
       storefront_slot: '+Storefront Slot',
       extra_storefront: '+Storefront Slot',
-      pos_desk: 'POS Billing & Receipts',
-      counter_pos: 'POS Billing & Receipts',
+      pos_desk: 'POS & Barcode Billing',
+      counter_pos: 'POS & Barcode Billing',
       staff_seats: 'Team Seats',
       extra_staff: 'Team Seats',
       print_ordering: 'Print & Digital Suite',
@@ -1978,9 +1978,9 @@ export function PricingComparisonClient({
                   {anyShopItems && (
                     <tr>
                       <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                        <div>Shop Catalogue Items</div>
+                        <div>Shop Catalogue &amp; SKU Scan</div>
                         <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                          Per shop
+                          Per shop · includes barcode scan
                         </div>
                       </td>
                       {filteredPlans.map((p) => (
@@ -2002,7 +2002,7 @@ export function PricingComparisonClient({
                   {anyMenuItems && (
                     <tr>
                       <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                        <div>Restaurant Digital Menu</div>
+                        <div>Restaurant Menu &amp; Dining</div>
                         <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
                           Per restaurant
                         </div>
@@ -2012,7 +2012,11 @@ export function PricingComparisonClient({
                           {p.planState.restaurant_menu_ordering &&
                           (p.planState.max_menu_items.unlimited ||
                             p.planState.max_menu_items.value > 0) ? (
-                            `${formatQuotaLabel(p.planState.max_menu_items)} dishes`
+                            `${formatQuotaLabel(p.planState.max_menu_items)} dishes${
+                              p.planState.restaurant_table_booking
+                                ? ' + Tables'
+                                : ''
+                            }`
                           ) : (
                             <span className="font-sans text-[var(--ps-text-muted)]">
                               —
@@ -2050,29 +2054,34 @@ export function PricingComparisonClient({
                   {anyBookings && (
                     <tr>
                       <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                        <div>Online Bookings &amp; Seat Map</div>
+                        <div>Online Bookings &amp; Venues</div>
                         <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
                           Per listing
                         </div>
                       </td>
-                      {filteredPlans.map((p) => (
-                        <td key={p.id} className="py-3 px-4">
-                          {p.planState.can_accept_bookings ? (
-                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
-                              <CheckCircle2 className="h-4 w-4 shrink-0" />
-                              <span>
-                                {formatQuotaLabel(p.planState.max_bookable_resources)}{' '}
-                                Units
-                                {p.planState.can_use_seat_builder ? ' + Seat Map' : ''}
+                      {filteredPlans.map((p) => {
+                        const extras: string[] = [];
+                        if (p.planState.can_use_seat_builder) extras.push('Seat Map');
+                        if (p.planState.hotel_multi_room) extras.push('Multi-Room');
+                        return (
+                          <td key={p.id} className="py-3 px-4">
+                            {p.planState.can_accept_bookings ? (
+                              <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                <span>
+                                  {formatQuotaLabel(p.planState.max_bookable_resources)}{' '}
+                                  Units
+                                  {extras.length > 0 ? ` + ${extras.join(' & ')}` : ''}
+                                </span>
                               </span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
-                              <Minus className="h-4 w-4" />
-                            </span>
-                          )}
-                        </td>
-                      ))}
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                                <Minus className="h-4 w-4" />
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                   )}
 
@@ -2118,19 +2127,22 @@ export function PricingComparisonClient({
                       <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
                         <div>YouTube Video Embeds</div>
                         <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
-                          Listings + 1 demo video / product or dish
+                          Listing showcase &amp; item demo videos
                         </div>
                       </td>
                       {filteredPlans.map((p) => {
                         const enabled = p.planState.allow_listing_youtube;
                         const cap = p.planState.max_youtube_videos_per_listing;
+                        const itemSuffix = p.planState.allow_product_youtube
+                          ? ' + Item Videos'
+                          : '';
                         const label = !enabled
                           ? null
                           : cap.unlimited
-                            ? 'Included (Unlimited)'
+                            ? `Unlimited${itemSuffix}`
                             : cap.value > 0
-                              ? `Included (up to ${cap.value}/listing)`
-                              : 'Included';
+                              ? `Up to ${cap.value}/listing${itemSuffix}`
+                              : `Included${itemSuffix}`;
                         return (
                           <td key={p.id} className="py-3 px-4 font-medium">
                             {label ? (
@@ -2219,7 +2231,10 @@ export function PricingComparisonClient({
                   {anyPos && (
                     <tr>
                       <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
-                        Counter POS Desk &amp; Thermal Receipts
+                        <div>Counter POS Desk &amp; Barcode Billing</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Camera &amp; USB scan · 80mm receipts
+                        </div>
                       </td>
                       {filteredPlans.map((p) => (
                         <td key={p.id} className="py-3 px-4">

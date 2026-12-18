@@ -317,10 +317,10 @@ export const SUBSCRIPTION_FEATURE_CATALOG: readonly SubscriptionFeatureMeta[] =
     },
     {
       key: 'counter_qr_posters',
-      label: 'Printable Counter & Table QR Posters',
+      label: 'Printable QR Kit Studio',
       group: 'Team & Growth',
       verticalGroup: 'Team & Growth',
-      description: 'Generate print-ready QR storefront & restaurant table ordering posters.',
+      description: 'Standees, numbered table tents & property signboards ready to print.',
       defaultValue: false,
     },
     {
@@ -449,9 +449,93 @@ export function hasFeature(
 ): boolean {
   if (!entitlements) return false;
   if (entitlements.is_super_admin_bypass) return true;
+  const raw = entitlements as unknown as Record<string, unknown>;
+  const feats = (entitlements.features || {}) as Record<string, unknown>;
+  const lims = (entitlements.limits || {}) as Record<string, unknown>;
+  const flag = (k: string) => raw[k] === true || feats[k] === true;
+  const modOn = (k: string) => {
+    const m = raw[k];
+    return m === true || Boolean(m && typeof m === 'object' && (m as { enabled?: unknown }).enabled === true);
+  };
+  if (key === 'product_youtube_embeds') {
+    const ytObj =
+      raw.youtube_embeds && typeof raw.youtube_embeds === 'object'
+        ? (raw.youtube_embeds as Record<string, unknown>)
+        : null;
+    const parentEnabled =
+      flag('listing_youtube_embeds') ||
+      raw.allow_listing_youtube === true ||
+      ytObj?.enabled === true;
+    const parentExplicitlyOff =
+      feats.listing_youtube_embeds === false &&
+      raw.allow_listing_youtube !== true &&
+      ytObj?.enabled !== true;
+    if (parentExplicitlyOff) return false;
+    if (feats.product_youtube_embeds === false || ytObj?.allow_on_products === false) {
+      return false;
+    }
+    if (feats.product_youtube_embeds === true || ytObj?.allow_on_products === true) {
+      return parentEnabled || feats.listing_youtube_embeds !== false;
+    }
+    return false;
+  }
   const direct = entitlements.features?.[key];
-  if (typeof direct === 'boolean') return direct;
+  if (direct === true) return true;
   const alias = FEATURE_KEY_ALIASES[key];
+  if (alias && entitlements.features?.[alias] === true) {
+    return true;
+  }
+  const hasQuota = (k: string) => {
+    for (const src of [lims, raw]) {
+      if (k in src) {
+        const v = src[k];
+        if (v === null) return true;
+        if (typeof v === 'number' && Number.isFinite(v) && (v > 0 || v < 0)) return true;
+      }
+    }
+    return false;
+  };
+  if (key === 'pos_barcode_billing') {
+    if (flag('can_use_pos') || flag('pos_counter') || modOn('pos_counter')) return true;
+  }
+  if (key === 'inventory_sku_scan') {
+    if (
+      flag('shop_basket_checkout') ||
+      flag('shop_catalogue') ||
+      flag('can_sell_products') ||
+      modOn('shop_catalogue') ||
+      hasQuota('max_marketplace_items') ||
+      hasQuota('max_catalogue_items')
+    ) {
+      return true;
+    }
+  }
+  if (key === 'qr_checkin_gate') {
+    if (
+      flag('can_accept_bookings') ||
+      flag('booking_slots') ||
+      flag('hotel_multi_room') ||
+      modOn('bookings') ||
+      hasQuota('max_bookable_resources') ||
+      hasQuota('max_booking_resources') ||
+      flag('shop_basket_checkout') ||
+      flag('shop_catalogue') ||
+      modOn('shop_catalogue') ||
+      hasQuota('max_marketplace_items') ||
+      hasQuota('max_catalogue_items') ||
+      flag('restaurant_menu_ordering') ||
+      flag('restaurant_table_booking') ||
+      modOn('restaurant_menu') ||
+      hasQuota('max_menu_items') ||
+      flag('print_online_orders') ||
+      flag('print_order') ||
+      modOn('print_order') ||
+      hasQuota('max_real_estate_listings')
+    ) {
+      return true;
+    }
+  }
+  if (typeof direct === 'boolean') return direct;
   if (alias && typeof entitlements.features?.[alias] === 'boolean') {
     return Boolean(entitlements.features[alias]);
   }

@@ -185,7 +185,7 @@ function renderToggleGrid(items: IntegratedFeatureToggleItem[]) {
                   Requires {item.planHint === 'Included' ? 'a paid plan for this business type' : item.planHint}
                 </span>
                 <Link
-                  href="/onboarding?track=business"
+                  href="/pricing"
                   className="font-bold text-[var(--ps-accent)] hover:underline"
                 >
                   Upgrade →
@@ -247,8 +247,8 @@ function VerticalFeatureIntegrationsCard({
         id: 'rest_pnd_delivery',
         label: 'Pick N Drop Food Delivery',
         description: 'Connect your kitchen to live Pick N Drop food riders',
-        entitled: isEntitled(),
-        planHint: 'Included',
+        entitled: isEntitled('pick_n_drop_merchant_dispatch'),
+        planHint: 'Pick N Drop Dispatch Plan',
         checked: r.allowPickNDrop,
         onToggle: (next) => setRest({ allowPickNDrop: next }),
       },
@@ -280,8 +280,8 @@ function VerticalFeatureIntegrationsCard({
         id: 'shop_pnd_dispatch',
         label: 'Pick N Drop Dispatch',
         description: 'Enable instant courier pickup from your shop counter',
-        entitled: isEntitled(),
-        planHint: 'Included',
+        entitled: isEntitled('pick_n_drop_merchant_dispatch'),
+        planHint: 'Pick N Drop Dispatch Plan',
         checked: s.allowPickNDrop,
         onToggle: (next) => setShop({ allowPickNDrop: next }),
       },
@@ -472,7 +472,7 @@ function VerticalFeatureIntegrationsCard({
           </p>
         </div>
         <Link
-          href="/onboarding?track=business"
+          href="/pricing"
           className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
         >
           View Plans →
@@ -583,8 +583,8 @@ export function ListingVerticalFieldsSection({
         label: 'Pick N Drop Delivery Dispatch',
         description:
           'Allow customers to book a Pick N Drop rider from your print counter',
-        entitled: isEntitled(),
-        planHint: 'Included',
+        entitled: isEntitled('pick_n_drop_merchant_dispatch'),
+        planHint: 'Pick N Drop Dispatch Plan',
         checked: p.supportsPickNDrop,
         onToggle: (next) => setPrint({ supportsPickNDrop: next }),
       },
@@ -609,7 +609,7 @@ export function ListingVerticalFieldsSection({
               </p>
             </div>
             <Link
-              href="/onboarding?track=business"
+              href="/pricing"
               className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline"
             >
               View Plans →

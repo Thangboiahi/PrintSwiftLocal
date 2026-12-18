@@ -132,23 +132,42 @@ const PRICE_PRESETS: ReadonlyArray<{
 
 const TRIAL_PRESETS = [0, 7, 14, 30] as const;
 
-const ALL_VERTICAL_CAPABILITY_FIELDS: readonly PlanCapabilityFieldKey[] = [
-  'shop_basket_checkout',
-  'max_marketplace_items',
-  'restaurant_menu_ordering',
-  'restaurant_table_booking',
-  'max_menu_items',
-  'can_use_pos',
+type VerticalCardId =
+  | 'bookings_venues'
+  | 'shop_catalogue'
+  | 'restaurant_dining'
+  | 'print_digital'
+  | 'pos_desk'
+  | 'pnd_dispatch'
+  | 'real_estate';
+
+const ALL_VERTICAL_CARDS: readonly VerticalCardId[] = [
+  'shop_catalogue',
+  'restaurant_dining',
+  'bookings_venues',
+  'print_digital',
+  'pos_desk',
   'pnd_dispatch',
-  'can_accept_bookings',
-  'hotel_multi_room',
-  'max_bookable_resources',
-  'can_use_seat_builder',
-  'print_order',
-  'print_custom_digital',
-  'max_real_estate_listings',
-  'real_estate_poly',
+  'real_estate',
 ] as const;
+
+const FIELD_TO_VERTICAL_CARD: Partial<Record<PlanCapabilityFieldKey, VerticalCardId>> = {
+  shop_basket_checkout: 'shop_catalogue',
+  max_marketplace_items: 'shop_catalogue',
+  restaurant_menu_ordering: 'restaurant_dining',
+  restaurant_table_booking: 'restaurant_dining',
+  max_menu_items: 'restaurant_dining',
+  can_use_pos: 'pos_desk',
+  pnd_dispatch: 'pnd_dispatch',
+  can_accept_bookings: 'bookings_venues',
+  hotel_multi_room: 'bookings_venues',
+  max_bookable_resources: 'bookings_venues',
+  can_use_seat_builder: 'bookings_venues',
+  print_order: 'print_digital',
+  print_custom_digital: 'print_digital',
+  max_real_estate_listings: 'real_estate',
+  real_estate_poly: 'real_estate',
+};
 
 const VALID_ROOT_KEY_SET = new Set<PlanRootVerticalKey>(
   PLAN_VERTICAL_OPTIONS.map((v) => v.key)
@@ -157,6 +176,9 @@ const VALID_ROOT_KEY_SET = new Set<PlanRootVerticalKey>(
 const BASE_QUICK_TEMPLATES = PLAN_QUICK_TEMPLATES.filter((t) => !t.is_addon);
 
 function lockBasePlanState(state: PlanFormState): PlanFormState {
+  const hasRealEstateSlots =
+    state.max_real_estate_listings.unlimited ||
+    state.max_real_estate_listings.value > 0;
   return {
     ...state,
     is_addon: false,
@@ -164,6 +186,15 @@ function lockBasePlanState(state: PlanFormState): PlanFormState {
       state.plan_scope && state.plan_scope !== 'addon_pack'
         ? state.plan_scope
         : 'merchant_all_in_one',
+    pos_barcode_billing: Boolean(state.can_use_pos),
+    inventory_sku_scan: Boolean(state.shop_basket_checkout),
+    qr_checkin_gate: Boolean(
+      state.can_accept_bookings ||
+        state.shop_basket_checkout ||
+        state.restaurant_menu_ordering ||
+        state.print_order ||
+        hasRealEstateSlots
+    ),
   };
 }
 
@@ -192,102 +223,28 @@ function validateSlug(
   return null;
 }
 
-function isCapabilityFieldActive(
+function isVerticalCardActive(
   state: PlanFormState,
-  field: PlanCapabilityFieldKey
+  card: VerticalCardId
 ): boolean {
-  switch (field) {
-    case 'max_listings':
-      return state.max_listings.unlimited || state.max_listings.value > 0;
-    case 'max_real_estate_listings':
+  switch (card) {
+    case 'shop_catalogue':
+      return Boolean(state.shop_basket_checkout);
+    case 'restaurant_dining':
+      return Boolean(state.restaurant_menu_ordering);
+    case 'bookings_venues':
+      return Boolean(state.can_accept_bookings);
+    case 'print_digital':
+      return Boolean(state.print_order);
+    case 'pos_desk':
+      return Boolean(state.can_use_pos);
+    case 'pnd_dispatch':
+      return Boolean(state.pnd_dispatch);
+    case 'real_estate':
       return (
         state.max_real_estate_listings.unlimited ||
         state.max_real_estate_listings.value > 0
       );
-    case 'real_estate_poly':
-      return state.real_estate_poly;
-    case 'max_gallery_photos':
-      return (
-        state.max_gallery_photos.unlimited || state.max_gallery_photos.value > 0
-      );
-    case 'max_360_views':
-      return state.max_360_views.unlimited || state.max_360_views.value > 0;
-    case 'allow_listing_youtube':
-      return state.allow_listing_youtube;
-    case 'max_youtube_videos_per_listing':
-      return (
-        state.allow_listing_youtube &&
-        (state.max_youtube_videos_per_listing.unlimited ||
-          state.max_youtube_videos_per_listing.value > 0)
-      );
-    case 'online_payment':
-      return state.online_payment;
-    case 'shop_basket_checkout':
-      return state.shop_basket_checkout;
-    case 'max_marketplace_items':
-      return (
-        state.max_marketplace_items.unlimited ||
-        state.max_marketplace_items.value > 0
-      );
-    case 'restaurant_menu_ordering':
-      return state.restaurant_menu_ordering;
-    case 'restaurant_table_booking':
-      return state.restaurant_table_booking;
-    case 'max_menu_items':
-      return state.max_menu_items.unlimited || state.max_menu_items.value > 0;
-    case 'can_use_pos':
-      return state.can_use_pos;
-    case 'pnd_dispatch':
-      return state.pnd_dispatch;
-    case 'can_accept_bookings':
-      return state.can_accept_bookings;
-    case 'hotel_multi_room':
-      return state.hotel_multi_room;
-    case 'max_bookable_resources':
-      return (
-        state.max_bookable_resources.unlimited ||
-        state.max_bookable_resources.value > 0
-      );
-    case 'can_use_seat_builder':
-      return state.can_use_seat_builder;
-    case 'print_order':
-      return state.print_order;
-    case 'print_custom_digital':
-      return state.print_custom_digital;
-    case 'counter_qr_posters':
-      return state.counter_qr_posters;
-    case 'inventory_sku_scan':
-      return state.inventory_sku_scan;
-    case 'pos_barcode_billing':
-      return state.pos_barcode_billing;
-    case 'qr_checkin_gate':
-      return state.qr_checkin_gate;
-    case 'staffing_enabled':
-      return state.staffing_enabled;
-    case 'max_staff':
-      return state.max_staff.unlimited || state.max_staff.value > 0;
-    case 'can_post_bulletin':
-      return state.can_post_bulletin;
-    case 'monthly_bulletin_posts':
-      return (
-        state.monthly_bulletin_posts.unlimited ||
-        state.monthly_bulletin_posts.value > 0
-      );
-    case 'max_active_bulletins':
-      return (
-        state.max_active_bulletins.unlimited ||
-        state.max_active_bulletins.value > 0
-      );
-    case 'featured_boost_enabled':
-      return state.featured_boost_enabled;
-    case 'active_boost_slots':
-      return (
-        state.active_boost_slots.unlimited || state.active_boost_slots.value > 0
-      );
-    case 'auto_verify_listings':
-      return state.auto_verify_listings;
-    case 'auto_verify_bulletins':
-      return state.auto_verify_bulletins;
   }
 }
 
@@ -668,39 +625,40 @@ export function BasePlanEditorModal({
     );
   }, [isAllVerticals, state.applicable_root_keys]);
 
-  const { primaryVerticalFields, hybridVerticalFields, activeHybridCount } =
+  const { primaryVerticalCards, hybridVerticalCards, activeHybridCount } =
     useMemo(() => {
       if (isAllVerticals || selectedVerticalRoots.length === 0) {
         return {
-          primaryVerticalFields: [...ALL_VERTICAL_CAPABILITY_FIELDS],
-          hybridVerticalFields: [] as PlanCapabilityFieldKey[],
+          primaryVerticalCards: [...ALL_VERTICAL_CARDS],
+          hybridVerticalCards: [] as VerticalCardId[],
           activeHybridCount: 0,
         };
       }
 
-      const primarySet = new Set<PlanCapabilityFieldKey>();
-      const primaryOrdered: PlanCapabilityFieldKey[] = [];
+      const primarySet = new Set<VerticalCardId>();
+      const primaryOrdered: VerticalCardId[] = [];
       for (const root of selectedVerticalRoots) {
         const profile = VERTICAL_CAPABILITY_MAP[root];
         if (!profile) continue;
         for (const field of profile.verticalPrimary) {
-          if (!primarySet.has(field)) {
-            primarySet.add(field);
-            primaryOrdered.push(field);
+          const card = FIELD_TO_VERTICAL_CARD[field];
+          if (card && !primarySet.has(card)) {
+            primarySet.add(card);
+            primaryOrdered.push(card);
           }
         }
       }
 
-      const hybridOrdered = ALL_VERTICAL_CAPABILITY_FIELDS.filter(
-        (field) => !primarySet.has(field)
+      const hybridOrdered = ALL_VERTICAL_CARDS.filter(
+        (card) => !primarySet.has(card)
       );
-      const activeHybrid = hybridOrdered.filter((field) =>
-        isCapabilityFieldActive(state, field)
+      const activeHybrid = hybridOrdered.filter((card) =>
+        isVerticalCardActive(state, card)
       ).length;
 
       return {
-        primaryVerticalFields: primaryOrdered,
-        hybridVerticalFields: hybridOrdered,
+        primaryVerticalCards: primaryOrdered,
+        hybridVerticalCards: hybridOrdered,
         activeHybridCount: activeHybrid,
       };
     }, [isAllVerticals, selectedVerticalRoots, state]);
@@ -877,206 +835,276 @@ export function BasePlanEditorModal({
   const isPrivateTarget = state.target_scope === 'selected_users';
   const isNewPlan = !state.id && !state.is_default_free;
 
-  const renderVerticalCapabilityField = (field: PlanCapabilityFieldKey) => {
-    switch (field) {
-      case 'shop_basket_checkout':
+  const renderVerticalCard = (card: VerticalCardId) => {
+    switch (card) {
+      case 'bookings_venues':
+        return (
+          <div
+            key={card}
+            className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5"
+          >
+            <PillSwitch
+              label="Online Bookings & Venues"
+              description="Powers /bookings slots, rooms, courts, bus seats & study desks"
+              badge="Bookings"
+              checked={state.can_accept_bookings}
+              onChange={(next) =>
+                setState((prev) => ({
+                  ...prev,
+                  can_accept_bookings: next,
+                  max_bookable_resources: next
+                    ? !prev.max_bookable_resources.unlimited &&
+                      prev.max_bookable_resources.value <= 0
+                      ? { value: 5, unlimited: false }
+                      : prev.max_bookable_resources
+                    : { value: 0, unlimited: false },
+                  can_use_seat_builder: next ? prev.can_use_seat_builder : false,
+                  hotel_multi_room: next ? prev.hotel_multi_room : false,
+                }))
+              }
+            />
+            {state.can_accept_bookings && (
+              <div className="space-y-2 pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                <QuotaCapRow
+                  quotaKey="max_bookable_resources"
+                  quota={state.max_bookable_resources}
+                  onChange={(q) =>
+                    setState((prev) => ({ ...prev, max_bookable_resources: q }))
+                  }
+                />
+                <PillSwitch
+                  label="2D Seat & Desk Map Builder"
+                  description="Interactive bus, coach & study-desk seat layout designer"
+                  badge="Sub-Module"
+                  checked={state.can_use_seat_builder}
+                  onChange={(next) =>
+                    setState((prev) => ({ ...prev, can_use_seat_builder: next }))
+                  }
+                />
+                <PillSwitch
+                  label="Hotel Multi-Room Inventory"
+                  description="Nightly stay availability, room types & check-in OTP desk"
+                  badge="Sub-Module"
+                  checked={state.hotel_multi_room}
+                  onChange={(next) =>
+                    setState((prev) => ({ ...prev, hotel_multi_room: next }))
+                  }
+                />
+              </div>
+            )}
+          </div>
+        );
+
+      case 'shop_catalogue':
+        return (
+          <div
+            key={card}
+            className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5"
+          >
+            <PillSwitch
+              label="Shop Catalogue & Basket Checkout"
+              description="0% commission storefront cart + EAN/UPC SKU barcode shelf scanning"
+              badge="Shop"
+              checked={state.shop_basket_checkout}
+              onChange={(next) =>
+                setState((prev) => ({
+                  ...prev,
+                  shop_basket_checkout: next,
+                  inventory_sku_scan: next,
+                  max_marketplace_items: next
+                    ? !prev.max_marketplace_items.unlimited &&
+                      prev.max_marketplace_items.value <= 0
+                      ? { value: 50, unlimited: false }
+                      : prev.max_marketplace_items
+                    : { value: 0, unlimited: false },
+                }))
+              }
+            />
+            {state.shop_basket_checkout && (
+              <div className="pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                <QuotaCapRow
+                  quotaKey="max_marketplace_items"
+                  quota={state.max_marketplace_items}
+                  onChange={(q) =>
+                    setState((prev) => ({ ...prev, max_marketplace_items: q }))
+                  }
+                />
+              </div>
+            )}
+          </div>
+        );
+
+      case 'restaurant_dining':
+        return (
+          <div
+            key={card}
+            className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5"
+          >
+            <PillSwitch
+              label="Restaurant Menu & Dining"
+              description="Digital veg/non-veg menu, portions, kitchen KOT & orders"
+              badge="Food & Dining"
+              checked={state.restaurant_menu_ordering}
+              onChange={(next) =>
+                setState((prev) => ({
+                  ...prev,
+                  restaurant_menu_ordering: next,
+                  max_menu_items: next
+                    ? !prev.max_menu_items.unlimited &&
+                      prev.max_menu_items.value <= 0
+                      ? { value: 50, unlimited: false }
+                      : prev.max_menu_items
+                    : { value: 0, unlimited: false },
+                  restaurant_table_booking: next
+                    ? prev.restaurant_table_booking
+                    : false,
+                }))
+              }
+            />
+            {state.restaurant_menu_ordering && (
+              <div className="space-y-2 pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                <QuotaCapRow
+                  quotaKey="max_menu_items"
+                  quota={state.max_menu_items}
+                  onChange={(q) =>
+                    setState((prev) => ({ ...prev, max_menu_items: q }))
+                  }
+                />
+                <PillSwitch
+                  label="Restaurant Table Reservations"
+                  description="Accept & manage guest party dine-in booking requests"
+                  badge="Sub-Module"
+                  checked={state.restaurant_table_booking}
+                  onChange={(next) =>
+                    setState((prev) => ({
+                      ...prev,
+                      restaurant_table_booking: next,
+                    }))
+                  }
+                />
+              </div>
+            )}
+          </div>
+        );
+
+      case 'print_digital':
+        return (
+          <div
+            key={card}
+            className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5"
+          >
+            <PillSwitch
+              label="Online Print & Digital Orders"
+              description="Accept PDF/photo document print jobs with instant rate cards"
+              badge="Print"
+              checked={state.print_order}
+              onChange={(next) =>
+                setState((prev) => ({
+                  ...prev,
+                  print_order: next,
+                  print_custom_digital: next ? prev.print_custom_digital : false,
+                }))
+              }
+            />
+            {state.print_order && (
+              <div className="pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                <PillSwitch
+                  label="Custom Design & Flex Quotes"
+                  description="Manual quoting for banners, cards & digital artwork"
+                  badge="Sub-Module"
+                  checked={state.print_custom_digital}
+                  onChange={(next) =>
+                    setState((prev) => ({ ...prev, print_custom_digital: next }))
+                  }
+                />
+              </div>
+            )}
+          </div>
+        );
+
+      case 'pos_desk':
         return (
           <PillSwitch
-            key={field}
-            label="Shop Catalogue & Basket Checkout"
-            description="Enable storefront cart & 0% commission checkout"
-            badge="Shop"
-            checked={state.shop_basket_checkout}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, shop_basket_checkout: next }))
-            }
-          />
-        );
-      case 'max_marketplace_items':
-        return (
-          <QuotaCapRow
-            key={field}
-            quotaKey="max_marketplace_items"
-            quota={state.max_marketplace_items}
-            onChange={(q) =>
-              setState((prev) => ({ ...prev, max_marketplace_items: q }))
-            }
-          />
-        );
-      case 'restaurant_menu_ordering':
-        return (
-          <PillSwitch
-            key={field}
-            label="Restaurant Digital Menu & Orders"
-            description="Kitchen order queue, veg/non-veg dishes & portions"
-            badge="Food & Dining"
-            checked={state.restaurant_menu_ordering}
-            onChange={(next) =>
-              setState((prev) => ({
-                ...prev,
-                restaurant_menu_ordering: next,
-              }))
-            }
-          />
-        );
-      case 'restaurant_table_booking':
-        return (
-          <PillSwitch
-            key={field}
-            label="Restaurant Table Reservations"
-            description="Accept guest party dine-in booking requests"
-            badge="Food & Dining"
-            checked={state.restaurant_table_booking}
-            onChange={(next) =>
-              setState((prev) => ({
-                ...prev,
-                restaurant_table_booking: next,
-              }))
-            }
-          />
-        );
-      case 'max_menu_items':
-        return (
-          <QuotaCapRow
-            key={field}
-            quotaKey="max_menu_items"
-            quota={state.max_menu_items}
-            onChange={(q) =>
-              setState((prev) => ({ ...prev, max_menu_items: q }))
-            }
-          />
-        );
-      case 'can_use_pos':
-        return (
-          <PillSwitch
-            key={field}
-            label="Counter POS Desk"
-            description="Unlocks /workspace/pos billing, cash shifts & 80mm thermal receipts"
+            key={card}
+            label="Counter POS Desk & Barcode Billing"
+            description="Unlocks /workspace/pos, camera & USB barcode billing, cash shifts & 80mm receipts"
             badge="POS"
             checked={state.can_use_pos}
             onChange={(next) =>
-              setState((prev) => ({ ...prev, can_use_pos: next }))
+              setState((prev) => ({
+                ...prev,
+                can_use_pos: next,
+                pos_barcode_billing: next,
+              }))
             }
             testId="plan-toggle-can-use-pos"
           />
         );
-      case 'pnd_dispatch':
-        return (
-          <PillSwitch
-            key={field}
-            label="Pick N Drop Dispatch"
-            description="1-tap local rider courier dispatch for orders"
-            badge="Delivery"
-            checked={state.pnd_dispatch}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, pnd_dispatch: next }))
-            }
-          />
+
+      case 'pnd_dispatch': {
+        const hasAnyOrderModule = Boolean(
+          state.shop_basket_checkout ||
+            state.restaurant_menu_ordering ||
+            state.print_order
         );
-      case 'can_accept_bookings':
         return (
-          <PillSwitch
-            key={field}
-            label="Online Bookings / Slots / Rooms"
-            description="Powers /bookings turfs, halls, clinics & rooms"
-            badge="Bookings"
-            checked={state.can_accept_bookings}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, can_accept_bookings: next }))
-            }
-          />
+          <div key={card} className="space-y-1.5">
+            <PillSwitch
+              label="Pick N Drop Dispatch"
+              description="1-tap local rider courier dispatch for storefront orders"
+              badge="Delivery"
+              checked={state.pnd_dispatch}
+              onChange={(next) =>
+                setState((prev) => ({ ...prev, pnd_dispatch: next }))
+              }
+            />
+            {state.pnd_dispatch && !hasAnyOrderModule && (
+              <p className="px-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                Note: Shop Catalogue, Restaurant Menu, and Online Print are currently OFF — enable at least one order module so merchants can dispatch orders.
+              </p>
+            )}
+          </div>
         );
-      case 'hotel_multi_room':
+      }
+
+      case 'real_estate': {
+        const hasSlots =
+          state.max_real_estate_listings.unlimited ||
+          state.max_real_estate_listings.value > 0;
         return (
-          <PillSwitch
-            key={field}
-            label="Hotel Multi-Room Inventory"
-            description="Nightly stay availability & check-in OTP desk"
-            badge="Hotels"
-            checked={state.hotel_multi_room}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, hotel_multi_room: next }))
-            }
-          />
+          <div
+            key={card}
+            className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5"
+          >
+            <QuotaCapRow
+              quotaKey="max_real_estate_listings"
+              quota={state.max_real_estate_listings}
+              onChange={(q) =>
+                setState((prev) => ({
+                  ...prev,
+                  max_real_estate_listings: q,
+                  real_estate_poly:
+                    q.unlimited || q.value > 0 ? prev.real_estate_poly : false,
+                }))
+              }
+              testId="quota-max-real-estate"
+            />
+            {hasSlots && (
+              <div className="pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                <PillSwitch
+                  label="Real Estate Boundary Polygons & Colony Layouts"
+                  description="Interactive plot boundary overlays & area readout on map"
+                  badge="Real Estate"
+                  checked={state.real_estate_poly}
+                  onChange={(next) =>
+                    setState((prev) => ({ ...prev, real_estate_poly: next }))
+                  }
+                />
+              </div>
+            )}
+          </div>
         );
-      case 'max_bookable_resources':
-        return (
-          <QuotaCapRow
-            key={field}
-            quotaKey="max_bookable_resources"
-            quota={state.max_bookable_resources}
-            disabled={!state.can_accept_bookings}
-            onChange={(q) =>
-              setState((prev) => ({ ...prev, max_bookable_resources: q }))
-            }
-          />
-        );
-      case 'can_use_seat_builder':
-        return (
-          <PillSwitch
-            key={field}
-            label="2D Bus Seat Map Builder"
-            description="Interactive bus & sumo coach seat layout designer"
-            badge="Fleet / Venue"
-            checked={state.can_use_seat_builder}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, can_use_seat_builder: next }))
-            }
-          />
-        );
-      case 'print_order':
-        return (
-          <PillSwitch
-            key={field}
-            label="Online Print & Digital Orders"
-            description="Accept PDF/photo document print jobs with rate cards"
-            badge="Print"
-            checked={state.print_order}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, print_order: next }))
-            }
-          />
-        );
-      case 'print_custom_digital':
-        return (
-          <PillSwitch
-            key={field}
-            label="Custom Design & Flex Quotes"
-            description="Manual quoting for banners, cards & digital artwork"
-            badge="Print"
-            checked={state.print_custom_digital}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, print_custom_digital: next }))
-            }
-          />
-        );
-      case 'max_real_estate_listings':
-        return (
-          <QuotaCapRow
-            key={field}
-            quotaKey="max_real_estate_listings"
-            quota={state.max_real_estate_listings}
-            onChange={(q) =>
-              setState((prev) => ({ ...prev, max_real_estate_listings: q }))
-            }
-            testId="quota-max-real-estate"
-          />
-        );
-      case 'real_estate_poly':
-        return (
-          <PillSwitch
-            key={field}
-            label="Real Estate Boundary Polygons"
-            description="Interactive plot boundary overlays & area readout"
-            badge="Real Estate"
-            checked={state.real_estate_poly}
-            onChange={(next) =>
-              setState((prev) => ({ ...prev, real_estate_poly: next }))
-            }
-          />
-        );
-      default:
-        return null;
+      }
     }
   };
 
@@ -2167,35 +2195,62 @@ export function BasePlanEditorModal({
                               }))
                             }
                           />
-                          <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/40 p-2.5">
+                          <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5">
                             <PillSwitch
-                              label="YouTube Video Embeds (Listings & Products)"
-                              description="Lets owners embed showcase videos on listings (up to cap) and 1 demo video per shop product or menu dish."
+                              label="YouTube Video Embeds"
+                              description="Click-to-play showcase videos on listings & optional product demos"
                               checked={state.allow_listing_youtube}
                               onChange={(next) =>
                                 setState((prev) => ({
                                   ...prev,
                                   allow_listing_youtube: next,
-                                  max_youtube_videos_per_listing:
-                                    next &&
-                                    !prev.max_youtube_videos_per_listing.unlimited &&
-                                    prev.max_youtube_videos_per_listing.value <= 0
+                                  allow_product_youtube: next
+                                    ? prev.allow_product_youtube || true
+                                    : false,
+                                  max_youtube_videos_per_listing: next
+                                    ? !prev.max_youtube_videos_per_listing.unlimited &&
+                                      prev.max_youtube_videos_per_listing.value <= 0
                                       ? { value: 2, unlimited: false }
-                                      : prev.max_youtube_videos_per_listing,
+                                      : prev.max_youtube_videos_per_listing
+                                    : { value: 0, unlimited: false },
                                 }))
                               }
                             />
                             {state.allow_listing_youtube && (
-                              <QuotaCapRow
-                                quotaKey="max_youtube_videos_per_listing"
-                                quota={state.max_youtube_videos_per_listing}
-                                onChange={(q) =>
-                                  setState((prev) => ({
-                                    ...prev,
-                                    max_youtube_videos_per_listing: q,
-                                  }))
-                                }
-                              />
+                              <div className="space-y-2 pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                                <QuotaCapRow
+                                  quotaKey="max_youtube_videos_per_listing"
+                                  quota={state.max_youtube_videos_per_listing}
+                                  onChange={(q) =>
+                                    setState((prev) => ({
+                                      ...prev,
+                                      max_youtube_videos_per_listing: q,
+                                    }))
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={state.allow_product_youtube}
+                                  onClick={() =>
+                                    setState((prev) => ({
+                                      ...prev,
+                                      allow_product_youtube:
+                                        !prev.allow_product_youtube,
+                                    }))
+                                  }
+                                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                    state.allow_product_youtube
+                                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                                  }`}
+                                >
+                                  {state.allow_product_youtube && (
+                                    <Check className="h-3 w-3" />
+                                  )}
+                                  <span>Demo video on products &amp; dishes</span>
+                                </button>
+                              </div>
                             )}
                           </div>
                           <PillSwitch
@@ -2210,8 +2265,8 @@ export function BasePlanEditorModal({
                             }
                           />
                           <PillSwitch
-                            label="Counter & Table QR Posters"
-                            description="Printable A4/A5 storefront QR kits"
+                            label="Printable QR Kit Studio"
+                            description="Standees, numbered table tents & property signboards"
                             checked={state.counter_qr_posters}
                             onChange={(next) =>
                               setState((prev) => ({
@@ -2220,178 +2275,175 @@ export function BasePlanEditorModal({
                               }))
                             }
                           />
-                          <PillSwitch
-                            label="Inventory SKU Barcode Scan"
-                            description="Scan EAN/UPC shelf codes to find & restock products"
-                            checked={state.inventory_sku_scan}
-                            onChange={(next) =>
-                              setState((prev) => ({
-                                ...prev,
-                                inventory_sku_scan: next,
-                              }))
-                            }
-                          />
-                          <PillSwitch
-                            label="POS Barcode Billing"
-                            description="Camera & USB scanner billing at the counter"
-                            checked={state.pos_barcode_billing}
-                            onChange={(next) =>
-                              setState((prev) => ({
-                                ...prev,
-                                pos_barcode_billing: next,
-                              }))
-                            }
-                          />
-                          <PillSwitch
-                            label="QR Check-in & Event Gate"
-                            description="Scan guest passes, tickets & site-visit QRs"
-                            checked={state.qr_checkin_gate}
-                            onChange={(next) =>
-                              setState((prev) => ({
-                                ...prev,
-                                qr_checkin_gate: next,
-                              }))
-                            }
-                          />
 
-                          <PillSwitch
-                            label="Enable Staff Delegation"
-                            description="Invite cashiers, operators & managers"
-                            checked={state.staffing_enabled}
-                            onChange={(next) =>
-                              setState((prev) => ({
-                                ...prev,
-                                staffing_enabled: next,
-                                max_staff:
-                                  next &&
-                                  prev.max_staff.value === 0 &&
-                                  !prev.max_staff.unlimited
-                                    ? { value: 2, unlimited: false }
-                                    : prev.max_staff,
-                              }))
-                            }
-                          />
-                          <QuotaCapRow
-                            quotaKey="max_staff_members"
-                            quota={state.max_staff}
-                            disabled={!state.staffing_enabled}
-                            onChange={(q) =>
-                              setState((prev) => ({ ...prev, max_staff: q }))
-                            }
-                          />
-
-                          <PillSwitch
-                            label="Community Bulletin Posting"
-                            description="Publish local notices & business flyers"
-                            checked={state.can_post_bulletin}
-                            onChange={(next) =>
-                              setState((prev) => ({
-                                ...prev,
-                                can_post_bulletin: next,
-                              }))
-                            }
-                          />
-                          <QuotaCapRow
-                            quotaKey="monthly_bulletin_posts"
-                            quota={state.monthly_bulletin_posts}
-                            disabled={!state.can_post_bulletin}
-                            onChange={(q) =>
-                              setState((prev) => ({
-                                ...prev,
-                                monthly_bulletin_posts: q,
-                              }))
-                            }
-                          />
-                          <QuotaCapRow
-                            quotaKey="max_active_bulletins"
-                            quota={state.max_active_bulletins}
-                            disabled={!state.can_post_bulletin}
-                            onChange={(q) =>
-                              setState((prev) => ({
-                                ...prev,
-                                max_active_bulletins: q,
-                              }))
-                            }
-                          />
-
-                          {state.can_post_bulletin && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-semibold text-[var(--ps-text)]">
-                                  Bulletin Images / Post
-                                </span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={10}
-                                  value={state.max_images_per_post}
-                                  onChange={(e) =>
+                          <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5">
+                            <PillSwitch
+                              label="Staff Delegation"
+                              description="Invite cashiers, operators & managers with scoped roles"
+                              checked={state.staffing_enabled}
+                              onChange={(next) =>
+                                setState((prev) => ({
+                                  ...prev,
+                                  staffing_enabled: next,
+                                  max_staff: next
+                                    ? prev.max_staff.value === 0 &&
+                                      !prev.max_staff.unlimited
+                                      ? { value: 2, unlimited: false }
+                                      : prev.max_staff
+                                    : { value: 0, unlimited: false },
+                                }))
+                              }
+                            />
+                            {state.staffing_enabled && (
+                              <div className="pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                                <QuotaCapRow
+                                  quotaKey="max_staff_members"
+                                  quota={state.max_staff}
+                                  onChange={(q) =>
                                     setState((prev) => ({
                                       ...prev,
-                                      max_images_per_post: Math.min(
-                                        10,
-                                        Math.max(
-                                          0,
-                                          parseInt(e.target.value, 10) || 0
-                                        )
-                                      ),
+                                      max_staff: q,
                                     }))
                                   }
-                                  className="h-7 w-14 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-right font-mono text-xs font-bold text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
                                 />
                               </div>
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={state.allow_youtube}
-                                onClick={() =>
-                                  setState((prev) => ({
-                                    ...prev,
-                                    allow_youtube: !prev.allow_youtube,
-                                  }))
-                                }
-                                className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold cursor-pointer ${
-                                  state.allow_youtube
-                                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                                }`}
-                              >
-                                {state.allow_youtube && (
-                                  <Check className="h-3 w-3" />
-                                )}
-                                <span>Allow YouTube Embeds</span>
-                              </button>
-                            </div>
-                          )}
+                            )}
+                          </div>
 
-                          <PillSwitch
-                            label="Featured Spotlight Boost"
-                            description="Priority map pins & homepage spotlight"
-                            checked={state.featured_boost_enabled}
-                            onChange={(next) =>
-                              setState((prev) => ({
-                                ...prev,
-                                featured_boost_enabled: next,
-                                active_boost_slots:
-                                  next &&
-                                  prev.active_boost_slots.value === 0 &&
-                                  !prev.active_boost_slots.unlimited
-                                    ? { value: 1, unlimited: false }
-                                    : prev.active_boost_slots,
-                              }))
-                            }
-                          />
-                          <QuotaCapRow
-                            quotaKey="active_boost_slots"
-                            quota={state.active_boost_slots}
-                            disabled={!state.featured_boost_enabled}
-                            onChange={(q) =>
-                              setState((prev) => ({
-                                ...prev,
-                                active_boost_slots: q,
-                              }))
-                            }
-                          />
+                          <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5">
+                            <PillSwitch
+                              label="Community Bulletin Posting"
+                              description="Publish local notices, offers & business flyers"
+                              checked={state.can_post_bulletin}
+                              onChange={(next) =>
+                                setState((prev) => ({
+                                  ...prev,
+                                  can_post_bulletin: next,
+                                  monthly_bulletin_posts: next
+                                    ? prev.monthly_bulletin_posts.value === 0 &&
+                                      !prev.monthly_bulletin_posts.unlimited
+                                      ? { value: 5, unlimited: false }
+                                      : prev.monthly_bulletin_posts
+                                    : { value: 0, unlimited: false },
+                                  max_active_bulletins: next
+                                    ? prev.max_active_bulletins.value === 0 &&
+                                      !prev.max_active_bulletins.unlimited
+                                      ? { value: 5, unlimited: false }
+                                      : prev.max_active_bulletins
+                                    : { value: 0, unlimited: false },
+                                  max_images_per_post: next
+                                    ? Math.max(1, prev.max_images_per_post || 3)
+                                    : 0,
+                                  allow_youtube: next ? prev.allow_youtube : false,
+                                }))
+                              }
+                            />
+                            {state.can_post_bulletin && (
+                              <div className="space-y-2 pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                                <QuotaCapRow
+                                  quotaKey="monthly_bulletin_posts"
+                                  quota={state.monthly_bulletin_posts}
+                                  onChange={(q) =>
+                                    setState((prev) => ({
+                                      ...prev,
+                                      monthly_bulletin_posts: q,
+                                    }))
+                                  }
+                                />
+                                <QuotaCapRow
+                                  quotaKey="max_active_bulletins"
+                                  quota={state.max_active_bulletins}
+                                  onChange={(q) =>
+                                    setState((prev) => ({
+                                      ...prev,
+                                      max_active_bulletins: q,
+                                    }))
+                                  }
+                                />
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-semibold text-[var(--ps-text)]">
+                                      Images / Post
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={10}
+                                      value={state.max_images_per_post}
+                                      onChange={(e) =>
+                                        setState((prev) => ({
+                                          ...prev,
+                                          max_images_per_post: Math.min(
+                                            10,
+                                            Math.max(
+                                              0,
+                                              parseInt(e.target.value, 10) || 0
+                                            )
+                                          ),
+                                        }))
+                                      }
+                                      className="h-7 w-14 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-right font-mono text-xs font-bold text-[var(--ps-text)] focus:border-[var(--ps-accent)] focus:outline-none"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={state.allow_youtube}
+                                    onClick={() =>
+                                      setState((prev) => ({
+                                        ...prev,
+                                        allow_youtube: !prev.allow_youtube,
+                                      }))
+                                    }
+                                    className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold cursor-pointer ${
+                                      state.allow_youtube
+                                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                                    }`}
+                                  >
+                                    {state.allow_youtube && (
+                                      <Check className="h-3 w-3" />
+                                    )}
+                                    <span>Allow YouTube</span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5">
+                            <PillSwitch
+                              label="Featured Spotlight Boost"
+                              description="Priority map pins & homepage spotlight placement"
+                              checked={state.featured_boost_enabled}
+                              onChange={(next) =>
+                                setState((prev) => ({
+                                  ...prev,
+                                  featured_boost_enabled: next,
+                                  active_boost_slots: next
+                                    ? prev.active_boost_slots.value === 0 &&
+                                      !prev.active_boost_slots.unlimited
+                                      ? { value: 1, unlimited: false }
+                                      : prev.active_boost_slots
+                                    : { value: 0, unlimited: false },
+                                }))
+                              }
+                            />
+                            {state.featured_boost_enabled && (
+                              <div className="pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                                <QuotaCapRow
+                                  quotaKey="active_boost_slots"
+                                  quota={state.active_boost_slots}
+                                  onChange={(q) =>
+                                    setState((prev) => ({
+                                      ...prev,
+                                      active_boost_slots: q,
+                                    }))
+                                  }
+                                />
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         {/* Auto-Verify Trust (Amber Caution Box) */}
@@ -2453,14 +2505,14 @@ export function BasePlanEditorModal({
                           )}
                         </div>
                         <div className="grid grid-cols-1 gap-2">
-                          {primaryVerticalFields.map((field) =>
-                            renderVerticalCapabilityField(field)
+                          {primaryVerticalCards.map((card) =>
+                            renderVerticalCard(card)
                           )}
                         </div>
                       </div>
 
                       {/* C. Cross-Vertical / Hybrid Capabilities */}
-                      {hybridVerticalFields.length > 0 && (
+                      {hybridVerticalCards.length > 0 && (
                         <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)]/30 overflow-hidden">
                           <button
                             type="button"
@@ -2498,8 +2550,8 @@ export function BasePlanEditorModal({
                                 Optional tools from other verticals (for hybrid plans like Shop + Print or Café + Turf).
                               </p>
                               <div className="grid grid-cols-1 gap-2">
-                                {hybridVerticalFields.map((field) =>
-                                  renderVerticalCapabilityField(field)
+                                {hybridVerticalCards.map((card) =>
+                                  renderVerticalCard(card)
                                 )}
                               </div>
                             </div>

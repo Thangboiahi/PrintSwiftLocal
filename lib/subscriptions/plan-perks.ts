@@ -384,11 +384,19 @@ export function extractPlanDisplayPerks(
     const val = formatQuotaLabel(state.max_marketplace_items);
     perks.push({
       key: 'max_marketplace_items',
-      label: 'Shop Catalogue Items',
+      label: 'Shop Catalogue & SKU Scan',
       valueLabel: `${prefix}${val} / shop`,
       scope: 'per_listing',
       category: 'shop',
-      text: `${prefix}${val} Shop Catalogue Items / shop`,
+      text: `${prefix}${val} Shop Catalogue Items / shop + SKU Barcode Scan`,
+    });
+  } else if (state.shop_basket_checkout) {
+    perks.push({
+      key: 'shop_basket_checkout',
+      label: 'Shop Catalogue & SKU Scan',
+      scope: 'feature',
+      category: 'shop',
+      text: '0% Commission Shop Cart & SKU Barcode Scan',
     });
   }
 
@@ -436,10 +444,10 @@ export function extractPlanDisplayPerks(
   if (state.can_use_pos) {
     perks.push({
       key: 'can_use_pos',
-      label: 'Counter POS Desk',
+      label: 'Counter POS & Barcode Billing',
       scope: 'feature',
       category: 'pos',
-      text: 'Counter POS Desk & Thermal Receipts',
+      text: 'Counter POS Desk, Barcode Billing & 80mm Receipts',
     });
   }
 
@@ -532,11 +540,12 @@ export function extractPlanDisplayPerks(
     const isUnlimitedYt = state.max_youtube_videos_per_listing.unlimited;
     const hasCountYt = state.max_youtube_videos_per_listing.value > 0;
     const ytVal = formatQuotaLabel(state.max_youtube_videos_per_listing);
+    const itemSuffix = state.allow_product_youtube ? ' + Item Videos' : '';
     const ytText = isUnlimitedYt
-      ? `${prefix}Unlimited YouTube Videos / listing + Item Videos`
+      ? `${prefix}Unlimited YouTube Videos / listing${itemSuffix}`
       : hasCountYt
-        ? `${state.is_addon ? `+${ytVal}` : `Up to ${ytVal}`} YouTube Videos / listing + Item Videos`
-        : 'YouTube Video Embeds (Listings & Items)';
+        ? `${state.is_addon ? `+${ytVal}` : `Up to ${ytVal}`} YouTube Videos / listing${itemSuffix}`
+        : `YouTube Video Embeds${itemSuffix}`;
 
     perks.push({
       key: 'youtube_embeds',
@@ -581,40 +590,10 @@ export function extractPlanDisplayPerks(
   if (state.counter_qr_posters) {
     perks.push({
       key: 'counter_qr_posters',
-      label: 'Counter QR Posters',
+      label: 'Printable QR Kit Studio',
       scope: 'feature',
       category: 'qr',
-      text: 'Printable Counter & Table QR Posters',
-    });
-  }
-
-  if (state.inventory_sku_scan) {
-    perks.push({
-      key: 'inventory_sku_scan',
-      label: 'SKU Barcode Scan',
-      scope: 'feature',
-      category: 'qr',
-      text: 'Inventory SKU Barcode Scan & Restock',
-    });
-  }
-
-  if (state.pos_barcode_billing) {
-    perks.push({
-      key: 'pos_barcode_billing',
-      label: 'Barcode Billing',
-      scope: 'feature',
-      category: 'qr',
-      text: 'POS Barcode Billing (camera + USB scanner)',
-    });
-  }
-
-  if (state.qr_checkin_gate) {
-    perks.push({
-      key: 'qr_checkin_gate',
-      label: 'QR Check-in & Gate',
-      scope: 'feature',
-      category: 'qr',
-      text: 'QR Check-in, Event Gate & Site-Visit Scanner',
+      text: 'Printable QR Kit Studio (Standees, Table Tents & Signboards)',
     });
   }
 

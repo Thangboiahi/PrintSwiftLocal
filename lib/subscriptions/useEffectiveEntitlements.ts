@@ -65,12 +65,37 @@ export function resolveEffectiveFeature(
     }
   }
   if (entitlements.is_super_admin_bypass) return true;
+  if (key === 'product_youtube_embeds') {
+    const raw = entitlements as unknown as Record<string, unknown>;
+    const feats = (entitlements.features || {}) as Record<string, unknown>;
+    const ytObj =
+      raw.youtube_embeds && typeof raw.youtube_embeds === 'object'
+        ? (raw.youtube_embeds as Record<string, unknown>)
+        : null;
+    const parentExplicitlyOff =
+      feats.listing_youtube_embeds === false &&
+      raw.allow_listing_youtube !== true &&
+      ytObj?.enabled !== true;
+    if (parentExplicitlyOff) return false;
+    if (feats.product_youtube_embeds === false || ytObj?.allow_on_products === false) {
+      return false;
+    }
+    if (feats.product_youtube_embeds === true || ytObj?.allow_on_products === true) {
+      return true;
+    }
+    return false;
+  }
   // v40q1 (C4-04): a module grant (e.g. print_digital_starter -> print_order.enabled) also
   // unlocks its feature flag, even when another plan's merged `features` map says false.
   if (moduleGrantsFeature(entitlements, key)) return true;
   const direct = entitlements.features?.[key];
-  if (typeof direct === 'boolean') return direct;
+  if (direct === true) return true;
   const alias = FEATURE_KEY_ALIASES[key];
+  if (alias && entitlements.features?.[alias] === true) {
+    return true;
+  }
+  if (deriveMergedFeatureFallback(entitlements, key)) return true;
+  if (typeof direct === 'boolean') return direct;
   if (alias && typeof entitlements.features?.[alias] === 'boolean') {
     return Boolean(entitlements.features[alias]);
   }
@@ -82,18 +107,106 @@ const FEATURE_MODULE_GRANTS: Partial<Record<SubscriptionFeatureKey, string>> = {
   print_online_orders: 'print_order',
 };
 
+function isModuleObjectEnabled(
+  raw: Record<string, unknown>,
+  moduleKey: string
+): boolean {
+  const mod = raw[moduleKey];
+  if (mod === true) return true;
+  return (
+    typeof mod === 'object' &&
+    mod !== null &&
+    (mod as { enabled?: unknown }).enabled === true
+  );
+}
+
+function hasPositiveOrUnlimitedQuota(
+  raw: Record<string, unknown>,
+  limits: Record<string, unknown>,
+  limitKey: string
+): boolean {
+  for (const src of [limits, raw]) {
+    if (limitKey in src) {
+      const val = src[limitKey];
+      if (val === null) return true;
+      if (typeof val === 'number' && Number.isFinite(val) && (val > 0 || val < 0)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function deriveMergedFeatureFallback(
+  entitlements: EffectiveEntitlementsWithOverrides,
+  key: SubscriptionFeatureKey
+): boolean {
+  if (
+    key !== 'pos_barcode_billing' &&
+    key !== 'inventory_sku_scan' &&
+    key !== 'qr_checkin_gate'
+  ) {
+    return false;
+  }
+  const raw = entitlements as unknown as Record<string, unknown>;
+  const feats = (entitlements.features || {}) as Record<string, unknown>;
+  const lims = (entitlements.limits || {}) as Record<string, unknown>;
+  const flag = (k: string) => raw[k] === true || feats[k] === true;
+
+  if (key === 'pos_barcode_billing') {
+    return (
+      flag('can_use_pos') ||
+      flag('pos_counter') ||
+      isModuleObjectEnabled(raw, 'pos_counter')
+    );
+  }
+
+  const hasShop =
+    flag('shop_basket_checkout') ||
+    flag('shop_catalogue') ||
+    flag('can_sell_products') ||
+    isModuleObjectEnabled(raw, 'shop_catalogue') ||
+    hasPositiveOrUnlimitedQuota(raw, lims, 'max_marketplace_items') ||
+    hasPositiveOrUnlimitedQuota(raw, lims, 'max_catalogue_items');
+
+  if (key === 'inventory_sku_scan') {
+    return hasShop;
+  }
+
+  const hasBookings =
+    flag('can_accept_bookings') ||
+    flag('booking_slots') ||
+    flag('hotel_multi_room') ||
+    isModuleObjectEnabled(raw, 'bookings') ||
+    hasPositiveOrUnlimitedQuota(raw, lims, 'max_bookable_resources') ||
+    hasPositiveOrUnlimitedQuota(raw, lims, 'max_booking_resources');
+  const hasRestaurant =
+    flag('restaurant_menu_ordering') ||
+    flag('restaurant_table_booking') ||
+    isModuleObjectEnabled(raw, 'restaurant_menu') ||
+    hasPositiveOrUnlimitedQuota(raw, lims, 'max_menu_items');
+  const hasPrint =
+    flag('print_online_orders') ||
+    flag('print_order') ||
+    isModuleObjectEnabled(raw, 'print_order');
+  const hasRealEstate = hasPositiveOrUnlimitedQuota(
+    raw,
+    lims,
+    'max_real_estate_listings'
+  );
+
+  return hasBookings || hasShop || hasRestaurant || hasPrint || hasRealEstate;
+}
+
 function moduleGrantsFeature(
   entitlements: EffectiveEntitlementsWithOverrides,
   key: SubscriptionFeatureKey
 ): boolean {
   const moduleKey = FEATURE_MODULE_GRANTS[key];
   if (!moduleKey) return false;
-  const mod = (entitlements as unknown as Record<string, unknown>)[moduleKey];
-  if (mod === true) return true;
-  return (
-    typeof mod === 'object' &&
-    mod !== null &&
-    (mod as { enabled?: unknown }).enabled === true
+  return isModuleObjectEnabled(
+    entitlements as unknown as Record<string, unknown>,
+    moduleKey
   );
 }
 

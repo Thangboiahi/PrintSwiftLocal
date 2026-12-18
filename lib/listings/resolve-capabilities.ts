@@ -279,7 +279,7 @@ const MODULE_META: Record<
   shop_catalogue: {
     label: 'Retail Shop Catalogue',
     description:
-      'Let customers browse products, build baskets, and place pickup or local delivery orders.',
+      'Let customers browse products, build baskets, scan SKU barcodes for stock, and place pickup or delivery orders.',
     recommendedAddonSlug: null,
     recommendedAddonLabel: 'Upgrade Base Plan',
   },
@@ -319,9 +319,9 @@ const MODULE_META: Record<
     recommendedAddonLabel: null,
   },
   pos_counter: {
-    label: 'Counter POS Billing Desk',
+    label: 'Counter POS Desk & Barcode Billing',
     description:
-      'Run walk-in counter billing, barcode/item lookup, and instant thermal/PDF receipts.',
+      'Run walk-in counter billing, camera/USB barcode scanning, and instant thermal/PDF receipts.',
     recommendedAddonSlug: 'addon_pos_counter',
     recommendedAddonLabel: 'Counter POS Desk Add-On (₹249/mo)',
   },
@@ -539,10 +539,17 @@ function checkPlanEntitlement(
   switch (key) {
     case 'shop_catalogue': {
       if (typeof ent.canShopCheckout === 'boolean') return ent.canShopCheckout;
+      if (feat.shop_basket_checkout === true || feat.shop_catalogue === true) {
+        return true;
+      }
+      if (feat.shop_basket_checkout === false && feat.shop_catalogue !== true) {
+        return false;
+      }
       if (typeof feat.shop_catalogue === 'boolean') return feat.shop_catalogue;
       const cap =
         readNumericLimit(ent.max_marketplace_items) ??
-        readNumericLimit(lim.max_marketplace_items);
+        readNumericLimit(lim.max_marketplace_items) ??
+        readNumericLimit(lim.max_catalogue_items);
       if (cap === null) return true;
       if (typeof cap === 'number') return cap > 0;
       return true;
@@ -550,11 +557,17 @@ function checkPlanEntitlement(
     case 'restaurant_food': {
       if (typeof ent.canKitchenOrdering === 'boolean')
         return ent.canKitchenOrdering;
+      if (feat.restaurant_menu_ordering === true || feat.restaurant_food === true) {
+        return true;
+      }
+      if (feat.restaurant_menu_ordering === false && feat.restaurant_food !== true) {
+        return false;
+      }
       if (typeof feat.restaurant_food === 'boolean')
         return feat.restaurant_food;
       const cap =
-        readNumericLimit(ent.max_marketplace_items) ??
-        readNumericLimit(lim.max_marketplace_items);
+        readNumericLimit((ent as Record<string, unknown>).max_menu_items) ??
+        readNumericLimit(lim.max_menu_items);
       if (cap === null) return true;
       if (typeof cap === 'number') return cap > 0;
       return true;
@@ -573,6 +586,7 @@ function checkPlanEntitlement(
       // hotel_multi_room / restaurant_table_booking, not only table_bookings.
       return (
         readBoolFlag(ent.bookings) === true ||
+        readBoolFlag((ent as Record<string, unknown>).can_accept_bookings) === true ||
         readBoolFlag((ent as Record<string, unknown>).booking_slots) === true ||
         feat.table_bookings === true ||
         feat.booking_slots === true ||
@@ -585,6 +599,7 @@ function checkPlanEntitlement(
         return ent.canDispatchPickNDrop;
       return (
         readBoolFlag(ent.pnd_dispatch) === true ||
+        feat.pick_n_drop_merchant_dispatch === true ||
         feat.pick_n_drop_dispatch === true
       );
     }
@@ -594,6 +609,7 @@ function checkPlanEntitlement(
         ent.can_use_pos === true ||
         readBoolFlag(ent.pos_counter) === true ||
         feat.pos_counter === true ||
+        feat.pos_barcode_billing === true ||
         feat.can_use_pos === true
       );
     }
