@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Check,
   Info,
+  Lock,
   MapPin,
   Plus,
   ShieldCheck,
@@ -47,7 +48,11 @@ import {
   type ListingVertical,
 } from '@/lib/verticals/types';
 import type { PrintTurnaroundBadge } from '@/lib/print-orders/types';
-import type { VerticalFormBundle } from './listingVerticalProfiles';
+import {
+  resolveBookingDepositPolicy,
+  type BookingDepositPolicyMode,
+  type VerticalFormBundle,
+} from './listingVerticalProfiles';
 
 export interface ListingVerticalFieldsSectionProps {
   vertical: ListingVertical;
@@ -61,6 +66,7 @@ export interface ListingVerticalFieldsSectionProps {
   editorMode?: 'create' | 'edit';
   listingId?: string | null;
   configuredBookingUnitsCount?: number | null;
+  paymentMode?: 'manual' | 'upi' | 'both';
 }
 
 const INPUT_CLASS =
@@ -101,6 +107,7 @@ export function ListingVerticalFieldsSection({
   editorMode = 'create',
   listingId = null,
   configuredBookingUnitsCount = null,
+  paymentMode,
 }: ListingVerticalFieldsSectionProps) {
   const [customHighlightDraft, setCustomHighlightDraft] = useState('');
   const [customCuisineDraft, setCustomCuisineDraft] = useState('');
@@ -389,16 +396,11 @@ export function ListingVerticalFieldsSection({
     const setBooking = (patch: Partial<typeof b>) =>
       onChangeBundle({ ...bundle, booking: { ...b, ...patch } });
 
-    const normalizedDeposit = Math.min(
-      100,
-      Math.max(0, Math.round(Number(b.advancePercent) || 0))
-    );
-    const depositPolicyMode: 'counter' | 'deposit' | 'full' =
-      normalizedDeposit <= 0
-        ? 'counter'
-        : normalizedDeposit >= 100
-          ? 'full'
-          : 'deposit';
+    const isManualOnly = paymentMode === 'manual';
+    const isUpiOnly = paymentMode === 'upi';
+
+    const { depositPct: normalizedDeposit, depositPolicy: depositPolicyMode } =
+      resolveBookingDepositPolicy(b.advancePercent, paymentMode);
 
     const effectiveUnitsCount =
       typeof configuredBookingUnitsCount === 'number'
@@ -408,13 +410,18 @@ export function ListingVerticalFieldsSection({
           : null;
 
     const policyOptions: Array<{
-      id: 'counter' | 'deposit' | 'full';
+      id: BookingDepositPolicyMode;
       label: string;
-    }> = [
-      { id: 'counter', label: 'Pay at Counter (0%)' },
-      { id: 'deposit', label: 'Advance Deposit (%)' },
-      { id: 'full', label: 'Full Online (100%)' },
-    ];
+    }> = isUpiOnly
+      ? [
+          { id: 'deposit', label: 'Advance Deposit (%)' },
+          { id: 'full', label: 'Full Online (100%)' },
+        ]
+      : [
+          { id: 'counter', label: 'Pay at Counter (0%)' },
+          { id: 'deposit', label: 'Advance Deposit (%)' },
+          { id: 'full', label: 'Full Online (100%)' },
+        ];
 
     return (
       <div className="space-y-4">
@@ -432,80 +439,100 @@ export function ListingVerticalFieldsSection({
             </p>
           </div>
 
-          <div className="space-y-2.5">
-            <label className={LABEL_CLASS}>Default Payment / Deposit Policy</label>
-            <div
-              role="radiogroup"
-              aria-label="Default Payment or Deposit Policy"
-              className="grid grid-cols-1 sm:grid-cols-3 gap-2"
-            >
-              {policyOptions.map((opt) => {
-                const isSelected = depositPolicyMode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    data-testid={`booking-deposit-policy-${opt.id}`}
-                    onClick={() => {
-                      if (opt.id === 'counter') {
-                        setBooking({ advancePercent: 0 });
-                      } else if (opt.id === 'full') {
-                        setBooking({ advancePercent: 100 });
-                      } else {
-                        setBooking({
-                          advancePercent:
-                            normalizedDeposit > 0 && normalizedDeposit < 100
-                              ? normalizedDeposit
-                              : 30,
-                        });
-                      }
-                    }}
-                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] border-transparent shadow-xs'
-                        : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {depositPolicyMode === 'deposit' && (
-              <div className="max-w-xs pt-1">
-                <label
-                  htmlFor="booking-advance-deposit-percent"
-                  className={LABEL_CLASS}
+          {isManualOnly ? (
+            <div className="space-y-2">
+              <label className={LABEL_CLASS}>Default Payment / Deposit Policy</label>
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3 space-y-1.5">
+                <span
+                  data-testid="booking-deposit-policy-counter-locked"
+                  className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1.5 text-xs font-bold text-[var(--ps-text)] shadow-xs"
                 >
-                  Advance Deposit Percentage (1–99%)
-                </label>
-                <div className="relative">
-                  <input
-                    id="booking-advance-deposit-percent"
-                    data-testid="booking-advance-deposit-input"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={99}
-                    value={normalizedDeposit}
-                    onChange={(e) => {
-                      const raw = Math.round(Number(e.target.value) || 0);
-                      setBooking({
-                        advancePercent: Math.min(99, Math.max(1, raw)),
-                      });
-                    }}
-                    className={`${INPUT_CLASS} pr-8`}
-                  />
-                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--ps-text-muted)]">
-                    %
-                  </span>
-                </div>
+                  <Lock className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                  <span>Pay at Counter (0% online)</span>
+                </span>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Manual Only is active above. Switch Checkout Payment Mode to UPI Online or UPI + Manual to enable online deposits or full prepayment.
+                </p>
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <label className={LABEL_CLASS}>Default Payment / Deposit Policy</label>
+              <div
+                role="radiogroup"
+                aria-label="Default Payment or Deposit Policy"
+                className={`grid grid-cols-1 ${
+                  isUpiOnly ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                } gap-2`}
+              >
+                {policyOptions.map((opt) => {
+                  const isSelected = depositPolicyMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      data-testid={`booking-deposit-policy-${opt.id}`}
+                      onClick={() => {
+                        if (opt.id === 'counter') {
+                          setBooking({ advancePercent: 0 });
+                        } else if (opt.id === 'full') {
+                          setBooking({ advancePercent: 100 });
+                        } else {
+                          setBooking({
+                            advancePercent:
+                              normalizedDeposit > 0 && normalizedDeposit < 100
+                                ? normalizedDeposit
+                                : 30,
+                          });
+                        }
+                      }}
+                      className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] border-transparent shadow-xs'
+                          : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {depositPolicyMode === 'deposit' && (
+                <div className="max-w-xs pt-1">
+                  <label
+                    htmlFor="booking-advance-deposit-percent"
+                    className={LABEL_CLASS}
+                  >
+                    Advance Deposit Percentage (1–99%)
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="booking-advance-deposit-percent"
+                      data-testid="booking-advance-deposit-input"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={99}
+                      value={normalizedDeposit}
+                      onChange={(e) => {
+                        const raw = Math.round(Number(e.target.value) || 0);
+                        setBooking({
+                          advancePercent: Math.min(99, Math.max(1, raw)),
+                        });
+                      }}
+                      className={`${INPUT_CLASS} pr-8`}
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--ps-text-muted)]">
+                      %
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div>
             <label

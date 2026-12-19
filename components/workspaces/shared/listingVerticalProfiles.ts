@@ -873,11 +873,41 @@ export async function hydrateVerticalProfileFromSupabase(
   return next;
 }
 
+export type BookingDepositPolicyMode = 'counter' | 'deposit' | 'full';
+
+export function resolveBookingDepositPolicy(
+  advancePercent: number | null | undefined,
+  paymentMode?: 'manual' | 'upi' | 'both' | null
+): { depositPct: number; depositPolicy: BookingDepositPolicyMode } {
+  const rawAdvance = Math.min(
+    100,
+    Math.max(0, Math.round(Number(advancePercent) || 0))
+  );
+
+  if (paymentMode === 'manual') {
+    return { depositPct: 0, depositPolicy: 'counter' };
+  }
+  if (paymentMode === 'upi' && rawAdvance <= 0) {
+    return { depositPct: 100, depositPolicy: 'full' };
+  }
+  if (rawAdvance <= 0) {
+    return { depositPct: 0, depositPolicy: 'counter' };
+  }
+  if (rawAdvance >= 100) {
+    return { depositPct: 100, depositPolicy: 'full' };
+  }
+  return {
+    depositPct: Math.min(99, Math.max(1, Math.round(rawAdvance || 30))),
+    depositPolicy: 'deposit',
+  };
+}
+
 export function buildVerticalSummary(
   vertical: ListingVertical,
   bundle: VerticalFormBundle,
   logoUrl?: string | null,
-  primaryPhone?: string | null
+  primaryPhone?: string | null,
+  paymentMode?: 'manual' | 'upi' | 'both' | null
 ): VerticalSummary {
   const base: Record<string, unknown> = {
     vertical,
@@ -885,13 +915,15 @@ export function buildVerticalSummary(
     ...(primaryPhone ? { primary_phone: primaryPhone } : {}),
   };
 
+  // Enforce strict payment_mode <-> booking deposit policy cascade in saved vertical_summary
+  const { depositPct: effectiveDepositPercent, depositPolicy } =
+    resolveBookingDepositPolicy(bundle.booking.advancePercent, paymentMode);
+
   const bookingPolicyMeta =
-    bundle.booking.isActive || bundle.booking.advancePercent > 0 || bundle.booking.cancellationNote
+    bundle.booking.isActive || effectiveDepositPercent > 0 || bundle.booking.cancellationNote
       ? {
-          booking_deposit_percent: Math.min(
-            100,
-            Math.max(0, Math.round(Number(bundle.booking.advancePercent) || 0))
-          ),
+          booking_deposit_percent: effectiveDepositPercent,
+          booking_deposit_policy: depositPolicy,
           booking_rules_note: bundle.booking.cancellationNote.trim() || null,
         }
       : {};

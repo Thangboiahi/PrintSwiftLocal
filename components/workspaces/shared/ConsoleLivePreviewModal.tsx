@@ -24,6 +24,7 @@ import { ListingSummarySheetPreviewContext } from '@/components/discovery/Listin
 import { MapCardRegistry } from '@/components/verticals/MapCardRegistry';
 import { SummaryModalRegistry } from '@/components/verticals/SummaryModalRegistry';
 import { useModalLock } from '@/hooks/useModalLock';
+import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import { supabaseMediaImageLoader } from '@/lib/supabase/storage';
 import type { Listing } from '@/lib/types';
 
@@ -103,6 +104,8 @@ export type ConsolePreviewTarget =
   | {
       kind: 'listing';
       listing: Listing;
+      printProfile?: PrintProfileBadgeSummary | null;
+      isNewBookingListing?: boolean;
       isDraft?: boolean;
       subtitle?: string;
     }
@@ -768,7 +771,7 @@ export function ConsoleLivePreviewModal({
   onClose,
 }: ConsoleLivePreviewModalProps) {
   const isOpen = Boolean(target);
-  const [listingPreviewMode, setListingPreviewMode] = useState<'summary' | 'card'>('summary');
+  const [listingPreviewMode, setListingPreviewMode] = useState<'card' | 'summary'>('card');
   useModalLock(isOpen, onClose);
 
   const targetKey =
@@ -777,7 +780,7 @@ export function ConsoleLivePreviewModal({
       : target?.kind ?? 'none';
 
   useEffect(() => {
-    setListingPreviewMode('summary');
+    setListingPreviewMode('card');
   }, [targetKey]);
 
   useEffect(() => {
@@ -836,20 +839,6 @@ export function ConsoleLivePreviewModal({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={listingPreviewMode === 'summary'}
-                  onClick={() => setListingPreviewMode('summary')}
-                  className={`inline-flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
-                    listingPreviewMode === 'summary'
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
-                      : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                  }`}
-                >
-                  <PanelTop className="h-3.5 w-3.5" />
-                  <span>Summary</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
                   aria-selected={listingPreviewMode === 'card'}
                   onClick={() => setListingPreviewMode('card')}
                   className={`inline-flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
@@ -860,6 +849,20 @@ export function ConsoleLivePreviewModal({
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
                   <span>Card</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listingPreviewMode === 'summary'}
+                  onClick={() => setListingPreviewMode('summary')}
+                  className={`inline-flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                    listingPreviewMode === 'summary'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                      : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  <PanelTop className="h-3.5 w-3.5" />
+                  <span>Summary</span>
                 </button>
               </div>
             )}
@@ -894,27 +897,36 @@ export function ConsoleLivePreviewModal({
               </ListingSummarySheetPreviewContext.Provider>
             ) : (
               <div className="mx-auto max-w-md px-3 py-6 space-y-3">
-                <MapCardRegistry
-                  item={target.listing}
-                  isSaved={false}
-                  isHovered={false}
-                  isSelected={false}
-                  isInlineHighlighted={false}
-                  isMobileLandscape={false}
-                  areaUnit="sqft"
-                  onMouseEnter={() => {}}
-                  onMouseLeave={() => {}}
-                  onSelect={() => setListingPreviewMode('summary')}
-                  onCenterOnMap={() => {}}
-                  onToggleSave={() => {}}
-                  onExpandDetails={() => setListingPreviewMode('summary')}
-                  onOpenSummary={() => setListingPreviewMode('summary')}
-                  onZoomToItem={() => {}}
-                  onGetDirections={() => {}}
-                  onClearSelection={() => {}}
-                />
+                <div className="pointer-events-none select-none">
+                  <MapCardRegistry
+                    item={target.listing}
+                    printProfile={target.printProfile ?? null}
+                    isSaved={false}
+                    isHovered={false}
+                    isSelected={false}
+                    isInlineHighlighted={false}
+                    isMobileLandscape={false}
+                    areaUnit="sqft"
+                    onMouseEnter={() => {}}
+                    onMouseLeave={() => {}}
+                    onSelect={() => {}}
+                    onCenterOnMap={() => {}}
+                    onToggleSave={() => {}}
+                    onExpandDetails={() => {}}
+                    onOpenSummary={() => {}}
+                    onZoomToItem={() => {}}
+                    onGetDirections={() => {}}
+                    onStartPickNDrop={() => {}}
+                    onBook={() => {}}
+                    onClearSelection={() => {}}
+                    onDismiss={() => {}}
+                  />
+                </div>
                 <p className="text-center text-[11px] text-[var(--ps-text-muted)]">
-                  Tap the card to inspect the full Explore summary sheet.
+                  Exact card visitors see on Explore.
+                  {Boolean(target.isNewBookingListing)
+                    ? ' Online Bookings activates once you add ≥1 unit in Bookings & Fleet.'
+                    : ''}
                 </p>
               </div>
             ))}

@@ -993,7 +993,7 @@ export function ListingMediaEditor({
             className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
-            + Add 4:3 Photo ({draft.gallery.length}/{effectiveGalleryCap})
+            Add 4:3 Photo ({draft.gallery.length}/{effectiveGalleryCap})
           </button>
         </div>
 
@@ -1098,7 +1098,7 @@ export function ListingMediaEditor({
               className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer hover:bg-emerald-500 disabled:opacity-50"
             >
               <Plus className="w-3.5 h-3.5" />
-              + Add 360° View ({activePanoramas.length}/{effective360Cap})
+              Add 360° View ({activePanoramas.length}/{effective360Cap})
             </button>
           </div>
 
@@ -1125,7 +1125,7 @@ export function ListingMediaEditor({
             <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
               {effective360Cap === 0
                 ? 'Upgrade your plan to unlock interactive 2:1 Equirectangular 360° Virtual Tour views.'
-                : 'No 360° views added yet. Click + Add 360° View to crop and stage named 2:1 panoramic scenes.'}
+                : 'No 360° views added yet. Click Add 360° View to crop and stage named 2:1 panoramic scenes.'}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -45,6 +45,8 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
+import { MapCardRegistry } from '@/components/verticals/MapCardRegistry';
+import type { PrintProfileBadgeSummary } from '@/lib/print-orders/client-helpers';
 import { ConsoleLivePreviewModal } from '@/components/workspaces/shared/ConsoleLivePreviewModal';
 import { PayPerCheckoutModal } from '@/components/monetization/PayPerCheckoutModal';
 import {
@@ -1276,6 +1278,28 @@ export function ListingEditorModal({
     };
   }, [isOpen, vertical]);
 
+  // Enforce strict payment_mode <-> booking deposit policy reactive sync
+  useEffect(() => {
+    if (!isOpen) return;
+    setBundle((prev) => {
+      const curr = Math.round(Number(prev.booking.advancePercent) || 0);
+      if (paymentMode === 'manual') {
+        if (curr === 0) return prev;
+        return {
+          ...prev,
+          booking: { ...prev.booking, advancePercent: 0 },
+        };
+      }
+      if (paymentMode === 'upi' && curr <= 0) {
+        return {
+          ...prev,
+          booking: { ...prev.booking, advancePercent: 100 },
+        };
+      }
+      return prev;
+    });
+  }, [isOpen, paymentMode]);
+
   // Initialize state cleanly whenever modal opens or target listing changes
   useEffect(() => {
     if (!isOpen) return;
@@ -2160,29 +2184,86 @@ export function ListingEditorModal({
             : 'available';
 
     const plainDesc = stripRichTextToPlain(description);
+    const liveTitle = title.trim() || 'Your Business Name';
+    const hubLabel = selectedHubObj?.name?.trim() || '';
+    const locTrimmed = localityName.trim();
+    const liveLocality = locTrimmed
+      ? hubLabel && !locTrimmed.toLowerCase().includes(hubLabel.toLowerCase())
+        ? `${locTrimmed} · ${hubLabel}`
+        : locTrimmed
+      : hubLabel || 'Select Locality';
+    const liveAddress = address.trim() || liveLocality;
+    const rawCover = (
+      mediaDraft.cover?.previewUrl ||
+      initialListing?.coverImage ||
+      ''
+    ).trim();
+    const liveCoverUrl = rawCover.length > 0 ? rawCover : undefined;
+    const rawLogo = (
+      mediaDraft.logo?.previewUrl ||
+      initialListing?.logo_url ||
+      ''
+    ).trim();
+    const liveLogoUrl: string | null = rawLogo.length > 0 ? rawLogo : null;
+    const liveGalleryUrls = mediaDraft.gallery.map((g) => g.previewUrl);
+
+    const liveSummary = buildVerticalSummary(
+      vertical,
+      bundle,
+      liveLogoUrl,
+      contactPhone.trim(),
+      paymentMode
+    );
 
     const mockListing: Listing = {
       id: existingListingId || 'draft',
-      hub_id: hubId || null,
+      hub_id: hubId || selectedHubObj?.id || null,
+      category_id: categoryId ?? null,
       locality_id: localityId,
+      root_key: vertical,
       listing_vertical: vertical,
-      title: title.trim(),
+      title: liveTitle,
       category: legacyCategory,
       subcategory: subcategory.trim() || 'General',
       shortDescription: shortDescription.trim(),
       description: plainDesc,
-      locality: localityName.trim(),
-      address: address.trim(),
+      locality: liveLocality,
+      address: liveAddress,
       coordinates,
-      status: 'draft',
-      verificationStatus: 'unverified_sample',
+      status: 'published',
+      lifecycle_status: 'active',
+      verificationStatus: initialListing?.verificationStatus || 'pending_review',
+      is_verified: initialListing?.is_verified,
+      is_founding_partner: initialListing?.is_founding_partner,
+      founding_partner_number: initialListing?.founding_partner_number,
+      paid_until: initialListing?.paid_until ?? null,
       ownerId: entitlementOwnerId || '',
       ownerName: resolvedActorName || 'Owner',
       assignedStaffIds: [],
       contactPhone: contactPhone.trim(),
+      whatsapp: whatsapp.trim() || undefined,
       contactEmail: contactEmail.trim(),
-      coverImage: mediaDraft.cover?.previewUrl || '',
-      galleryImages: mediaDraft.gallery.map((g) => g.previewUrl),
+      payment_mode: paymentMode,
+      logo_url: liveLogoUrl,
+      coverImage: liveCoverUrl as unknown as string,
+      galleryImages: liveGalleryUrls,
+      panoramas_360: (mediaDraft.panoramas360 || []).map((p, idx) => ({
+        id: p.id || `draft-pano-${idx}`,
+        label: p.label,
+        url: p.previewUrl,
+      })),
+      opening_hours: openingHours,
+      daywise_hours: daywiseHours,
+      booking_enabled: bookingEnabled,
+      booking_mode: bookingEnabled
+        ? bookingMode === 'none'
+          ? vertical === 'hotel_stay'
+            ? 'nightly_stay'
+            : 'slot_hourly'
+          : bookingMode
+        : 'none',
+      feature_config: sanitizeFeatureConfigForSave(featureConfig),
+      vertical_summary: liveSummary,
       rating: 5,
       reviewCount: 0,
       viewsCount: 0,
@@ -2257,16 +2338,14 @@ export function ListingEditorModal({
     };
     return {
       completeness: calculateListingCompleteness(mockListing),
-      previewListing: {
-        ...mockListing,
-        title: mockListing.title || 'Untitled Draft Listing',
-        locality: mockListing.locality || 'Lamka',
-        address: mockListing.address || mockListing.locality || 'Churachandpur',
-      } as Listing,
+      previewListing: mockListing,
     };
   }, [
     existingListingId,
     hubId,
+    selectedHubObj?.id,
+    selectedHubObj?.name,
+    categoryId,
     localityId,
     vertical,
     title,
@@ -2280,17 +2359,64 @@ export function ListingEditorModal({
     entitlementOwnerId,
     resolvedActorName,
     contactPhone,
+    whatsapp,
     contactEmail,
+    paymentMode,
+    bookingEnabled,
+    bookingMode,
+    featureConfig,
+    sanitizeFeatureConfigForSave,
+    mediaDraft.logo?.previewUrl,
     mediaDraft.cover?.previewUrl,
     mediaDraft.gallery,
     mediaDraft.panoramas360,
+    initialListing?.coverImage,
+    initialListing?.logo_url,
+    initialListing?.verificationStatus,
+    initialListing?.is_verified,
+    initialListing?.is_founding_partner,
+    initialListing?.founding_partner_number,
+    initialListing?.paid_until,
     openingHours,
+    daywiseHours,
     bundle,
     mappedUiPropertyType,
   ]);
 
   const liveCompleteness = liveEditorSnapshot.completeness;
   const livePreviewListing = liveEditorSnapshot.previewListing;
+  const isNewBookingListing = Boolean(
+    !existingListingId && (featureConfig.bookings || bookingEnabled)
+  );
+
+  const previewPrintProfile = useMemo<PrintProfileBadgeSummary | null>(() => {
+    if (vertical !== 'print_digital') return null;
+    return {
+      listingId: existingListingId || 'draft',
+      isFirstParty: Boolean(bundle.print.isOfficialPrintswift),
+      isAcceptingOrders: Boolean(bundle.print.isAcceptingOrders),
+      hasActiveEntitlement: true,
+      isBusyPaused: false,
+      turnaroundBadge: bundle.print.turnaroundBadge,
+      capabilities: bundle.print.capabilities,
+      verifiedCapabilities: bundle.print.capabilities,
+      rateCard: {
+        bw_a4_single_inr: bundle.print.bwA4SingleInr,
+        bw_a4_duplex_inr: bundle.print.bwA4DuplexInr,
+        color_a4_single_inr: bundle.print.colorA4SingleInr,
+        color_a4_duplex_inr: bundle.print.colorA4DuplexInr,
+        spiral_binding_inr: bundle.print.spiralBindingInr,
+        lamination_per_sheet_inr: bundle.print.laminationPerSheetInr,
+        a3_bw_inr: bundle.print.a3BwInr,
+        a3_color_inr: bundle.print.a3ColorInr,
+        sealed_envelope_inr: bundle.print.sealedEnvelopeInr,
+        custom_digital_note: bundle.print.customDigitalNote,
+      },
+      directPayMaxInr: bundle.print.directPayMaxInr,
+      shopUpiVerified: Boolean(bundle.print.shopUpiId),
+      allowEscrow: bundle.print.allowEscrow,
+    };
+  }, [vertical, existingListingId, bundle.print]);
   const [isLivePreviewOpen, setIsLivePreviewOpen] = useState(false);
 
   const jumpToMissingSection = (section: string) => {
@@ -2868,11 +2994,19 @@ export function ListingEditorModal({
             }
           : resolvedRealEstateJson;
 
+      const resolvedPaymentMode: 'manual' | 'upi' | 'both' =
+        verticalPaymentPolicy &&
+        (!verticalPaymentPolicy.upi_enabled || !ownerOnlinePaymentEntitled) &&
+        (paymentMode === 'upi' || paymentMode === 'both')
+          ? 'manual'
+          : paymentMode;
+
       const summary = buildVerticalSummary(
         vertical,
         bundle,
         finalLogoUrl,
-        contactPhone.trim()
+        contactPhone.trim(),
+        resolvedPaymentMode
       );
 
       // STEP C: Update listings core record with resolved media URLs + vertical summary + panoramas_360 + category_id + root_key
@@ -2886,12 +3020,7 @@ export function ListingEditorModal({
         feature_config: sanitizeFeatureConfigForSave(featureConfig),
         is_civic_record: vertical === 'public_civic',
         vertical_summary: summary,
-        payment_mode:
-          verticalPaymentPolicy &&
-          (!verticalPaymentPolicy.upi_enabled || !ownerOnlinePaymentEntitled) &&
-          (paymentMode === 'upi' || paymentMode === 'both')
-            ? 'manual'
-            : paymentMode,
+        payment_mode: resolvedPaymentMode,
         title: title.trim(),
         category: legacyCategory,
         subcategory: subcategory.trim() || 'General',
@@ -4224,6 +4353,27 @@ export function ListingEditorModal({
                             onClick={() => {
                               setPaymentMode(opt.id);
                               markDirty();
+                              if (opt.id === 'manual') {
+                                if (bundle.booking.advancePercent !== 0) {
+                                  setBundle((prev) => ({
+                                    ...prev,
+                                    booking: {
+                                      ...prev.booking,
+                                      advancePercent: 0,
+                                    },
+                                  }));
+                                }
+                              } else if (opt.id === 'upi') {
+                                if (bundle.booking.advancePercent <= 0) {
+                                  setBundle((prev) => ({
+                                    ...prev,
+                                    booking: {
+                                      ...prev.booking,
+                                      advancePercent: 100,
+                                    },
+                                  }));
+                                }
+                              }
                             }}
                             className={`flex min-h-[44px] flex-col items-start justify-between rounded-xl border p-3 text-left transition ${
                               isSelected
@@ -4373,6 +4523,7 @@ export function ListingEditorModal({
                             configuredBookingUnitsCount={
                               bundle.booking.configuredUnitsCount ?? null
                             }
+                            paymentMode={paymentMode}
                           />
                         )}
 
@@ -4399,6 +4550,7 @@ export function ListingEditorModal({
                               configuredBookingUnitsCount={
                                 bundle.booking.configuredUnitsCount ?? null
                               }
+                              paymentMode={paymentMode}
                             />
                           </div>
                         )}
@@ -4425,6 +4577,7 @@ export function ListingEditorModal({
                               configuredBookingUnitsCount={
                                 bundle.booking.configuredUnitsCount ?? null
                               }
+                              paymentMode={paymentMode}
                             />
                           </div>
                         )}
@@ -4451,6 +4604,7 @@ export function ListingEditorModal({
                               configuredBookingUnitsCount={
                                 bundle.booking.configuredUnitsCount ?? null
                               }
+                              paymentMode={paymentMode}
                             />
                           </div>
                         )}
@@ -4477,6 +4631,7 @@ export function ListingEditorModal({
                               configuredBookingUnitsCount={
                                 bundle.booking.configuredUnitsCount ?? null
                               }
+                              paymentMode={paymentMode}
                             />
                           </div>
                         )}
@@ -4503,6 +4658,7 @@ export function ListingEditorModal({
                               configuredBookingUnitsCount={
                                 bundle.booking.configuredUnitsCount ?? null
                               }
+                              paymentMode={paymentMode}
                             />
                           </div>
                         )}
@@ -4640,7 +4796,7 @@ export function ListingEditorModal({
                 disabled={isSubmitting}
               />
 
-              {/* Compact Visitor Preview: Primary CTA + Secondary Hybrid Capability Badges */}
+              {/* Live Visitor Preview: Real Explore Card via MapCardRegistry */}
               <div
                 data-testid="step4-visitor-preview-card"
                 className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3.5 space-y-2.5"
@@ -4648,61 +4804,48 @@ export function ListingEditorModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-bold text-[var(--ps-text)] flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
-                    Visitor Preview (Primary CTA &amp; Hybrid Capabilities)
+                    Visitor Preview
                   </h4>
                   <span className="text-[11px] font-mono text-[var(--ps-text-muted)]">
                     {coordinates.lat.toFixed(4)}, {coordinates.lng.toFixed(4)}
                   </span>
                 </div>
 
-                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-11 h-11 rounded-full border-2 border-[var(--ps-accent)] bg-[var(--ps-bg)] overflow-hidden shrink-0 flex items-center justify-center">
-                      {mediaDraft.logo?.previewUrl ? (
-                        <img
-                          src={mediaDraft.logo.previewUrl}
-                          alt="Marker preview"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <MapPin className="w-4 h-4 text-[var(--ps-accent)]" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        data-testid="step4-preview-clean-title"
-                        className="text-xs font-bold text-[var(--ps-text)] truncate"
-                      >
-                        {cleanPreviewTitle}
-                      </p>
-                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                        {subcategory} • {localityName || 'Select Locality'} •{' '}
-                        {selectedHubObj?.name || 'Active Hub'}
-                      </p>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
-                        <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 font-bold">
-                          {activeVerticalMeta.label}
-                        </span>
-                        {visitorSecondaryModules.map((mod) => (
-                          <span
-                            key={mod.key}
-                            className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
-                          >
-                            ● {mod.label}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="shrink-0 flex items-center gap-2">
-                    <span
-                      data-testid="step4-visitor-primary-cta-pill"
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 py-1.5 text-xs font-extrabold text-[var(--btn-primary-fg)] shadow-xs"
-                    >
-                      {visitorPrimaryCtaLabel}
-                    </span>
-                  </div>
+                <div className="pointer-events-none select-none">
+                  <MapCardRegistry
+                    item={livePreviewListing}
+                    printProfile={previewPrintProfile}
+                    isSaved={false}
+                    isHovered={false}
+                    isSelected={false}
+                    isInlineHighlighted={false}
+                    isMobileLandscape={false}
+                    areaUnit="sqft"
+                    onMouseEnter={() => {}}
+                    onMouseLeave={() => {}}
+                    onSelect={() => {}}
+                    onCenterOnMap={() => {}}
+                    onToggleSave={() => {}}
+                    onExpandDetails={() => {}}
+                    onOpenSummary={() => {}}
+                    onZoomToItem={() => {}}
+                    onGetDirections={() => {}}
+                    onStartPickNDrop={() => {}}
+                    onBook={() => {}}
+                    onClearSelection={() => {}}
+                    onDismiss={() => {}}
+                  />
                 </div>
+
+                <p
+                  data-testid="step4-visitor-preview-caption"
+                  className="text-[11px] text-[var(--ps-text-muted)]"
+                >
+                  Exact card visitors see on Explore.
+                  {isNewBookingListing
+                    ? ' Online Bookings activates once you add ≥1 unit in Bookings & Fleet.'
+                    : ''}
+                </p>
               </div>
 
             </div>
@@ -4904,6 +5047,8 @@ export function ListingEditorModal({
             ? {
                 kind: 'listing',
                 listing: livePreviewListing,
+                printProfile: previewPrintProfile,
+                isNewBookingListing,
                 isDraft: true,
                 subtitle: `${livePreviewListing.title} · ${activeVerticalMeta.label}`,
               }
