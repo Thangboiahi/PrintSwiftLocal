@@ -1171,14 +1171,9 @@ export function OwnerOverviewAndPlanPanel({
   const unlockedVerticalBadges = useMemo(() => {
     const roots = v15bEntitlements.allowed_root_keys || [];
     const types = v15bEntitlements.allowed_listing_types || [];
-    const featuresAny = (v15bEntitlements.features ?? {}) as unknown as Record<
-      string,
-      unknown
-    >;
-    const limitsAny = (v15bEntitlements.limits ?? {}) as unknown as Record<
-      string,
-      unknown
-    >;
+    const entAny = v15bEntitlements as unknown as Record<string, unknown>;
+    const featuresAny = (entAny.features ?? {}) as Record<string, unknown>;
+    const limitsAny = (entAny.limits ?? {}) as Record<string, unknown>;
     const hasVehicleFleet = Boolean(
       v15bEntitlements.is_super_admin_bypass ||
         roots.includes('*') ||
