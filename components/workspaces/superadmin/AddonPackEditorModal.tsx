@@ -157,6 +157,19 @@ function getBasePlanCapabilityChips(basePlan: PlanFormState): string[] {
       `Property Slots: ${formatQuotaLabel(basePlan.max_real_estate_listings)}`
     );
   }
+  if (
+    basePlan.max_vehicle_listings.unlimited ||
+    basePlan.max_vehicle_listings.value > 0
+  ) {
+    chips.push(
+      `Vehicle / Fleet: ${formatQuotaLabel(basePlan.max_vehicle_listings)}`
+    );
+  } else if (basePlan.vehicle_fleet_listings) {
+    chips.push('Vehicles & Fleet');
+  }
+  if (basePlan.can_use_seat_builder) {
+    chips.push('2D Seat Map Builder');
+  }
   chips.push(`Gallery: ${formatQuotaLabel(basePlan.max_gallery_photos)} photos`);
   if (basePlan.max_360_views.unlimited || basePlan.max_360_views.value > 0) {
     chips.push(`360° Views: ${formatQuotaLabel(basePlan.max_360_views)}`);
@@ -214,6 +227,7 @@ const NUMERIC_DELTA_FIELDS: ReadonlyArray<{
   key:
     | 'max_listings'
     | 'max_real_estate_listings'
+    | 'max_vehicle_listings'
     | 'max_staff'
     | 'max_marketplace_items'
     | 'max_menu_items'
@@ -231,6 +245,11 @@ const NUMERIC_DELTA_FIELDS: ReadonlyArray<{
     key: 'max_real_estate_listings',
     singular: 'Real Estate slot',
     plural: 'Real Estate slots',
+  },
+  {
+    key: 'max_vehicle_listings',
+    singular: 'vehicle / fleet slot',
+    plural: 'vehicle / fleet slots',
   },
   { key: 'max_staff', singular: 'staff seat', plural: 'staff seats' },
   {
@@ -371,9 +390,41 @@ const ADDON_QUICK_PRESETS: readonly AddonQuickPreset[] = [
       }),
   },
   {
+    id: 'addon_vehicle_fleet_3',
+    name: '+ Vehicle / Fleet Slots',
+    description: 'Add +3 active vehicle / route slots & unlock the 2D Bus/Coach Seat Map Builder.',
+    apply: (origin) =>
+      lockAddonPackState({
+        ...createZeroedAddonDraft(origin.sort_order),
+        id: origin.id,
+        title: '+3 Vehicle & Fleet Slots',
+        slug: 'addon-vehicle-fleet-3',
+        tagline: 'Add +3 active vehicles, taxis or bus routes with 2D seat mapping.',
+        info: 'Expand your Vehicles & Fleet capacity by 3 active slots and unlock the visual 2D Bus & Coach Seat Map Builder.',
+        addon_type: 'vehicle_pack',
+        max_stack_qty: 5,
+        applicable_root_keys: ['vehicle_fleet'],
+        vehicle_fleet_listings: true,
+        max_vehicle_listings: { value: 3, unlimited: false },
+        can_use_seat_builder: true,
+        prices: [
+          {
+            localKey: 'tpl-addon-vehicle-30',
+            duration_label: 'Monthly',
+            duration_days: 30,
+            price_inr: 299,
+            compare_at_inr: 399,
+            is_default: true,
+            is_active: true,
+            sort_order: 10,
+          },
+        ],
+      }),
+  },
+  {
     id: 'addon_booking_modules_pack',
     name: '+2 Booking Units',
-    description: 'Add granular booking sub-module capacity (turfs, halls, rooms, study desks or fleet routes).',
+    description: 'Add granular booking sub-module capacity (turfs, halls, rooms, study desks or events).',
     apply: (origin) => {
       const bookingMods = createEmptyBookingModules();
       bookingMods.turfs_courts = {
@@ -411,6 +462,9 @@ type ExtraComboFieldKey =
   | 'max_listings'
   | 'max_real_estate_listings'
   | 'real_estate_poly'
+  | 'max_vehicle_listings'
+  | 'vehicle_fleet_listings'
+  | 'can_use_seat_builder'
   | 'max_staff'
   | 'can_use_pos'
   | 'print_order'
@@ -431,6 +485,7 @@ type ExtraComboFieldKey =
 const PRIMARY_DELTA_KEYS_BY_TYPE: Record<AddonTypeKey, readonly ExtraComboFieldKey[]> = {
   storefront_slot: ['max_listings'],
   property_pack: ['max_real_estate_listings', 'real_estate_poly'],
+  vehicle_pack: ['max_vehicle_listings', 'vehicle_fleet_listings', 'can_use_seat_builder'],
   staff_seats: ['max_staff'],
   pos_desk: ['can_use_pos', 'counter_qr_posters'],
   print_ordering: ['print_order', 'print_custom_digital'],
@@ -443,6 +498,9 @@ const ALL_COMBO_DELTA_KEYS: readonly ExtraComboFieldKey[] = [
   'max_listings',
   'max_real_estate_listings',
   'real_estate_poly',
+  'max_vehicle_listings',
+  'vehicle_fleet_listings',
+  'can_use_seat_builder',
   'max_staff',
   'can_use_pos',
   'print_order',
@@ -475,6 +533,15 @@ function isDeltaKeyActive(
       );
     case 'real_estate_poly':
       return state.real_estate_poly;
+    case 'max_vehicle_listings':
+      return (
+        state.max_vehicle_listings.unlimited ||
+        state.max_vehicle_listings.value > 0
+      );
+    case 'vehicle_fleet_listings':
+      return Boolean(state.vehicle_fleet_listings);
+    case 'can_use_seat_builder':
+      return Boolean(state.can_use_seat_builder);
     case 'max_staff':
       return (
         state.staffing_enabled ||
@@ -554,7 +621,10 @@ function lockAddonPackState(state: PlanFormState): PlanFormState {
       state.max_menu_items.value > 0 ||
       state.print_order ||
       state.max_real_estate_listings.unlimited ||
-      state.max_real_estate_listings.value > 0
+      state.max_real_estate_listings.value > 0 ||
+      state.vehicle_fleet_listings ||
+      state.max_vehicle_listings.unlimited ||
+      state.max_vehicle_listings.value > 0
   );
   return {
     ...state,
@@ -568,7 +638,9 @@ function lockAddonPackState(state: PlanFormState): PlanFormState {
     is_popular: false,
     booking_modules: bookingAgg.modules,
     can_accept_bookings: bookingAgg.can_accept_bookings,
-    can_use_seat_builder: bookingAgg.can_use_seat_builder,
+    can_use_seat_builder: Boolean(
+      state.can_use_seat_builder || bookingAgg.can_use_seat_builder
+    ),
     hotel_multi_room: bookingAgg.hotel_multi_room,
     max_bookable_resources: bookingAgg.max_bookable_resources,
     pos_barcode_billing: Boolean(state.can_use_pos),
@@ -601,6 +673,8 @@ function createFallbackFreeTierBaseline(): PlanFormState {
     max_listings: { value: 1, unlimited: false },
     max_real_estate_listings: { value: 0, unlimited: false },
     real_estate_poly: false,
+    vehicle_fleet_listings: false,
+    max_vehicle_listings: { value: 0, unlimited: false },
     max_gallery_photos: { value: 4, unlimited: false },
     max_360_views: { value: 0, unlimited: false },
     allow_listing_youtube: false,
@@ -1784,6 +1858,59 @@ export function AddonPackEditorModal({
             }
           />
         );
+      case 'max_vehicle_listings':
+        return (
+          <AddonDeltaQuotaRow
+            key={key}
+            quotaKey="max_vehicle_listings"
+            quota={state.max_vehicle_listings}
+            onChange={(q) =>
+              setState((prev) => ({
+                ...prev,
+                max_vehicle_listings: q,
+                vehicle_fleet_listings:
+                  q.unlimited || q.value > 0
+                    ? true
+                    : prev.vehicle_fleet_listings,
+              }))
+            }
+            testId="addon-delta-max-vehicle-listings"
+          />
+        );
+      case 'vehicle_fleet_listings':
+        return (
+          <PillSwitch
+            key={key}
+            label="Unlock Vehicles & Fleet Listings"
+            description="Enable buses, Sumo/Bolero taxis, charters & rental routes"
+            badge="Vehicles & Fleet"
+            checked={Boolean(state.vehicle_fleet_listings)}
+            onChange={(next) =>
+              setState((prev) => ({
+                ...prev,
+                vehicle_fleet_listings: next,
+                max_vehicle_listings: next
+                  ? prev.max_vehicle_listings
+                  : { value: 0, unlimited: false },
+              }))
+            }
+            testId="addon-delta-vehicle-fleet"
+          />
+        );
+      case 'can_use_seat_builder':
+        return (
+          <PillSwitch
+            key={key}
+            label="Unlock 2D Bus & Coach Seat Map Builder"
+            description="Visual seating deck layout, passenger berth selection & fare matrix"
+            badge="Seat Map"
+            checked={Boolean(state.can_use_seat_builder)}
+            onChange={(next) =>
+              setState((prev) => ({ ...prev, can_use_seat_builder: next }))
+            }
+            testId="addon-delta-seat-builder"
+          />
+        );
       case 'max_staff':
         return (
           <AddonDeltaQuotaRow
@@ -1977,7 +2104,7 @@ export function AddonPackEditorModal({
               </div>
               {activeBookingCount > 0 && (
                 <span className="rounded-md border border-indigo-500/35 bg-indigo-500/12 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                  {activeBookingCount} / 6 Active
+                  {activeBookingCount} / {BOOKING_SUB_MODULE_KEYS.length} Active
                 </span>
               )}
             </div>

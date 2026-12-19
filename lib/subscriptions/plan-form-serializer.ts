@@ -12,7 +12,6 @@
  * `public.get_effective_entitlements()`.
  */
 
-import type { ListingVertical } from '@/lib/verticals/types';
 import {
   SUBSCRIBABLE_PLAN_ROLES,
   formatCanonicalRoleLabels,
@@ -25,6 +24,7 @@ export type AddonTypeKey =
   | 'staff_seats'
   | 'print_ordering'
   | 'property_pack'
+  | 'vehicle_pack'
   | 'catalogue_items'
   | 'boost'
   | 'custom';
@@ -49,6 +49,7 @@ export type PlanRootVerticalKey =
   | 'print_digital'
   | 'booking_venue'
   | 'hotel_stay'
+  | 'vehicle_fleet'
   | 'real_estate'
   | 'general';
 
@@ -57,7 +58,6 @@ export type BookingSubModuleKey =
   | 'halls_venues'
   | 'study_desks'
   | 'hotel_rooms'
-  | 'fleet_routes'
   | 'ticketed_events';
 
 export interface BookingSubModuleConfig {
@@ -94,7 +94,6 @@ export const BOOKING_SUB_MODULE_KEYS: readonly BookingSubModuleKey[] = [
   'halls_venues',
   'study_desks',
   'hotel_rooms',
-  'fleet_routes',
   'ticketed_events',
 ] as const;
 
@@ -148,18 +147,6 @@ export const BOOKING_SUB_MODULE_META: Record<
     defaultOnLimit: 4,
     enablesHotelMultiRoom: true,
   },
-  fleet_routes: {
-    key: 'fleet_routes',
-    label: 'Bus, Fleet Routes & 2D Seat Maps',
-    shortLabel: 'Fleet Routes & 2D Seat Maps',
-    singularUnit: 'Fleet Route',
-    pluralUnit: 'Fleet Routes & 2D Seat Maps',
-    description: 'Scheduled vehicles, charters & interactive 2D seat designer',
-    featureKey: 'booking_fleet_routes',
-    limitKey: 'max_fleet_routes',
-    defaultOnLimit: 2,
-    enablesSeatBuilder: true,
-  },
   ticketed_events: {
     key: 'ticketed_events',
     label: 'Ticketed Events',
@@ -179,7 +166,6 @@ export function createEmptyBookingModules(): BookingSubModulesFormMap {
     halls_venues: { enabled: false, quota: { value: 0, unlimited: false } },
     study_desks: { enabled: false, quota: { value: 0, unlimited: false } },
     hotel_rooms: { enabled: false, quota: { value: 0, unlimited: false } },
-    fleet_routes: { enabled: false, quota: { value: 0, unlimited: false } },
     ticketed_events: { enabled: false, quota: { value: 0, unlimited: false } },
   };
 }
@@ -190,7 +176,6 @@ export function createDefaultBookingModules(): BookingSubModulesFormMap {
     halls_venues: { enabled: true, quota: { value: 2, unlimited: false } },
     study_desks: { enabled: false, quota: { value: 0, unlimited: false } },
     hotel_rooms: { enabled: true, quota: { value: 2, unlimited: false } },
-    fleet_routes: { enabled: false, quota: { value: 0, unlimited: false } },
     ticketed_events: { enabled: false, quota: { value: 0, unlimited: false } },
   };
 }
@@ -247,9 +232,7 @@ export function deriveBookingAggregatesFromModules(
   }
 
   const canAcceptBookings = enabledCount > 0;
-  const canUseSeatBuilder = Boolean(
-    normalized.fleet_routes.enabled || normalized.study_desks.enabled
-  );
+  const canUseSeatBuilder = Boolean(normalized.study_desks.enabled);
   const hotelMultiRoom = Boolean(normalized.hotel_rooms.enabled);
   const maxBookableResources: PlanQuotaField = !canAcceptBookings
     ? { value: 0, unlimited: false }
@@ -269,6 +252,7 @@ export function deriveBookingAggregatesFromModules(
 export type PlanQuotaKey =
   | 'max_listings'
   | 'max_real_estate_listings'
+  | 'max_vehicle_listings'
   | 'monthly_bulletin_posts'
   | 'max_active_bulletins'
   | 'active_boost_slots'
@@ -284,6 +268,8 @@ export type PlanCapabilityFieldKey =
   | 'max_listings'
   | 'max_real_estate_listings'
   | 'real_estate_poly'
+  | 'vehicle_fleet_listings'
+  | 'max_vehicle_listings'
   | 'max_gallery_photos'
   | 'max_360_views'
   | 'allow_listing_youtube'
@@ -348,6 +334,11 @@ export const ADDON_TYPE_OPTIONS: readonly AddonTypeOptionMeta[] = [
     value: 'property_pack',
     label: 'Real Estate Property Pack',
     description: 'Adds reusable active Real Estate slots & boundary polygons.',
+  },
+  {
+    value: 'vehicle_pack',
+    label: '+ Vehicle / Fleet Slots',
+    description: 'Adds active vehicle / fixed route slots and 2D seat map builder onto any plan.',
   },
   {
     value: 'catalogue_items',
@@ -437,12 +428,13 @@ export const PLAN_VERTICAL_OPTIONS: ReadonlyArray<{
   { key: 'restaurant_food', label: 'Food & Dining' },
   { key: 'booking_venue', label: 'Booking & Venues' },
   { key: 'hotel_stay', label: 'Hotels & Stays' },
+  { key: 'vehicle_fleet', label: 'Vehicles & Fleet' },
   { key: 'print_digital', label: 'Print & Digital' },
   { key: 'real_estate', label: 'Real Estate' },
   { key: 'general', label: 'General Business' },
 ] as const;
 
-const ALL_VERTICAL_KEYS: ListingVertical[] = PLAN_VERTICAL_OPTIONS.map(
+const ALL_VERTICAL_KEYS: PlanRootVerticalKey[] = PLAN_VERTICAL_OPTIONS.map(
   (v) => v.key
 );
 
@@ -457,6 +449,7 @@ export interface QuotaScopeMeta {
   formField:
     | 'max_listings'
     | 'max_real_estate_listings'
+    | 'max_vehicle_listings'
     | 'monthly_bulletin_posts'
     | 'max_active_bulletins'
     | 'active_boost_slots'
@@ -494,6 +487,16 @@ export const QUOTA_SCOPE_META: Record<PlanQuotaKey, QuotaScopeMeta> = {
     unit: 'properties',
     helperText:
       'Reusable active property slots shared across the agent/owner account (0 on Free Tier).',
+  },
+  max_vehicle_listings: {
+    key: 'max_vehicle_listings',
+    formField: 'max_vehicle_listings',
+    label: 'Active Vehicle / Route Slots',
+    scope: 'account_wide',
+    scopeLabel: 'Account-wide',
+    unit: 'vehicles / routes',
+    helperText:
+      'Total buses, Sumos, taxis, charters & rental listings active across the partner account.',
   },
   monthly_bulletin_posts: {
     key: 'monthly_bulletin_posts',
@@ -599,6 +602,7 @@ export const QUOTA_SCOPE_META: Record<PlanQuotaKey, QuotaScopeMeta> = {
 export const ACCOUNT_WIDE_QUOTA_KEYS: readonly PlanQuotaKey[] = [
   'max_listings',
   'max_real_estate_listings',
+  'max_vehicle_listings',
   'monthly_bulletin_posts',
   'max_active_bulletins',
   'active_boost_slots',
@@ -703,7 +707,7 @@ export const VERTICAL_CAPABILITY_MAP: Record<
   booking_venue: {
     rootKey: 'booking_venue',
     label: 'Booking & Venues',
-    description: 'Sports turfs, banquet halls, clinics, salons & scheduled fleet seats.',
+    description: 'Sports turfs, banquet halls, study halls, clinics & ticketed events.',
     universalCore: UNIVERSAL_CORE_CAPABILITIES,
     verticalPrimary: [
       'can_accept_bookings',
@@ -733,6 +737,22 @@ export const VERTICAL_CAPABILITY_MAP: Record<
       'max_menu_items',
       'can_use_pos',
       'pnd_dispatch',
+    ],
+  },
+  vehicle_fleet: {
+    rootKey: 'vehicle_fleet',
+    label: 'Vehicles & Fleet',
+    description: 'Buses, Sumo/Bolero taxis, charters, rentals & 2D passenger seat maps.',
+    universalCore: UNIVERSAL_CORE_CAPABILITIES,
+    verticalPrimary: [
+      'vehicle_fleet_listings',
+      'max_vehicle_listings',
+      'can_use_seat_builder',
+    ],
+    crossVerticalHybrid: [
+      'pnd_dispatch',
+      'can_accept_bookings',
+      'max_bookable_resources',
     ],
   },
   real_estate: {
@@ -827,6 +847,8 @@ export interface PlanFormState {
   max_listings: PlanQuotaField;
   max_real_estate_listings: PlanQuotaField;
   real_estate_poly: boolean;
+  vehicle_fleet_listings: boolean;
+  max_vehicle_listings: PlanQuotaField;
   max_gallery_photos: PlanQuotaField;
   max_360_views: PlanQuotaField;
   allow_listing_youtube: boolean;
@@ -914,6 +936,9 @@ export function normalizeAddonType(raw: unknown): AddonTypeKey {
   }
   if (s === 'property_pack' || s === 'real_estate_pack') {
     return 'property_pack';
+  }
+  if (s === 'vehicle_pack' || s === 'fleet_pack' || s === 'vehicle_slots') {
+    return 'vehicle_pack';
   }
   if (s === 'catalogue_items' || s === 'marketplace_items' || s === 'menu_items') {
     return 'catalogue_items';
@@ -1093,6 +1118,8 @@ export function createDefaultPlanFormState(
     max_listings: { value: 2, unlimited: false },
     max_real_estate_listings: { value: 3, unlimited: false },
     real_estate_poly: true,
+    vehicle_fleet_listings: false,
+    max_vehicle_listings: { value: 0, unlimited: false },
     max_gallery_photos: { value: 8, unlimited: false },
     max_360_views: { value: 2, unlimited: false },
     allow_listing_youtube: true,
@@ -1154,6 +1181,8 @@ export function createZeroedAddonDraft(sortOrder = 60, seed = 1): PlanFormState 
     max_listings: { value: 0, unlimited: false },
     max_real_estate_listings: { value: 0, unlimited: false },
     real_estate_poly: false,
+    vehicle_fleet_listings: false,
+    max_vehicle_listings: { value: 0, unlimited: false },
     max_gallery_photos: { value: 0, unlimited: false },
     max_360_views: { value: 0, unlimited: false },
     allow_listing_youtube: false,
@@ -1777,18 +1806,22 @@ export function hydratePlanFormState(
     plan.target_verticals ?? planMeta.target_verticals
   );
   const rawEntAllowed = asStringArray(ent.allowed_listing_types);
+  const normalizeRootList = (arr: string[]): string[] =>
+    Array.from(
+      new Set(arr.map((k) => (k === 'vehicles' ? 'vehicle_fleet' : k)))
+    );
   let applicableRootKeys: string[];
   if (rawRootKeys.includes('*')) {
     applicableRootKeys = ['*'];
   } else if (rawRootKeys.length > 0) {
-    applicableRootKeys = rawRootKeys;
+    applicableRootKeys = normalizeRootList(rawRootKeys);
   } else if (rawTargetVerticals.length > 0) {
-    applicableRootKeys = rawTargetVerticals;
+    applicableRootKeys = normalizeRootList(rawTargetVerticals);
   } else if (
     rawEntAllowed.length > 0 &&
     rawEntAllowed.length < ALL_VERTICAL_KEYS.length
   ) {
-    applicableRootKeys = rawEntAllowed.filter((k) =>
+    applicableRootKeys = normalizeRootList(rawEntAllowed).filter((k) =>
       VALID_VERTICAL_KEY_SET.has(k)
     );
   } else {
@@ -1947,8 +1980,19 @@ export function hydratePlanFormState(
     false
   );
 
-  // Bookings & Print
+  // Vehicles & Fleet (dedicated first-class vertical, cleanly separated from Bookings)
+  const rawEntVehicles = asRecord(ent.vehicles);
   const rawEntBookingModules = asRecord(entBookings.modules);
+  const legacyFleetMod = asRecord(rawEntBookingModules.fleet_routes);
+  const rawMaxVehicleListings = parseQuotaFromSources(
+    [
+      ent.max_vehicle_listings,
+      lim.max_vehicle_listings,
+      lim.max_vehicles,
+      rawEntVehicles.limit,
+    ],
+    0
+  );
   const hasExplicitBookingModules = BOOKING_SUB_MODULE_KEYS.some((k) => {
     const entry = rawEntBookingModules[k];
     return Boolean(entry && typeof entry === 'object' && !Array.isArray(entry));
@@ -1983,10 +2027,43 @@ export function hydratePlanFormState(
   );
   const rawCanUseSeatBuilder = readBoolFlag(
     [plan.can_use_seat_builder, feat.seat_builder],
-    false
+    Boolean(legacyFleetMod.enabled || feat.booking_fleet_routes === true)
   );
 
-  // Hydrate the 6 granular booking sub-modules (explicit JSONB first, smart legacy fallback otherwise)
+  const legacyFleetQuota = parseQuotaFromSources(
+    [legacyFleetMod.limit, lim.max_fleet_routes],
+    0
+  );
+  const slugLower = `${slug} ${title}`.toLowerCase();
+  const hasLegacyFleetSignals = Boolean(
+    legacyFleetMod.enabled ||
+      feat.booking_fleet_routes === true ||
+      lim.max_fleet_routes !== undefined ||
+      rawEntVehicles.enabled === true ||
+      feat.vehicle_fleet_listings === true ||
+      ent.vehicle_fleet_listings === true ||
+      rawRootKeys.includes('vehicles') ||
+      rawTargetVerticals.includes('vehicles') ||
+      applicableRootKeys.includes('vehicle_fleet') ||
+      (!isDefaultFree && (slugLower.includes('vehicle') || slugLower.includes('fleet')))
+  );
+  const maxVehicleListings: PlanQuotaField = isPositiveQuota(rawMaxVehicleListings)
+    ? rawMaxVehicleListings
+    : hasLegacyFleetSignals && isPositiveQuota(legacyFleetQuota)
+      ? legacyFleetQuota
+      : !isAddon && hasLegacyFleetSignals && isPositiveQuota(rawMaxBookableResources)
+        ? rawMaxBookableResources
+        : rawMaxVehicleListings;
+  const vehicleFleetListings = readBoolFlag(
+    [
+      feat.vehicle_fleet_listings,
+      ent.vehicle_fleet_listings,
+      rawEntVehicles.enabled,
+    ],
+    Boolean(hasLegacyFleetSignals || isPositiveQuota(maxVehicleListings))
+  );
+
+  // Hydrate the 5 granular booking sub-modules (explicit JSONB first, smart legacy fallback otherwise)
   const hydratedBookingModules = createEmptyBookingModules();
   let hydratedAnyExplicitBookingModule = false;
   if (hasExplicitBookingModules || hasAnyGranularBookingFlag) {
@@ -2030,9 +2107,10 @@ export function hydratePlanFormState(
       ? { ...rawMaxBookableResources }
       : { value: Math.max(1, fallbackBookable || 2), unlimited: false };
     const slugHints = `${slug} ${title} ${String(plan.plan_scope || '')}`.toLowerCase();
-    const isFleetPlan = /\b(bus|fleet|vehicle|transport|taxi|sumo|travel|charter)\b/.test(
-      slugHints
-    );
+    const isFleetOnlyPlan =
+      /\b(bus|fleet|vehicle|transport|taxi|sumo|travel|charter)\b/.test(slugHints) &&
+      !applicableRootKeys.includes('booking_venue') &&
+      !applicableRootKeys.includes('*');
     const isStudyPlan = /\b(study|library|desk|cowork|reading)\b/.test(slugHints);
     const isEventPlan = /\b(event|concert|festival|ticket)\b/.test(slugHints);
     const isHotelOnlyPlan =
@@ -2040,11 +2118,11 @@ export function hydratePlanFormState(
       (/\b(stay|hotel|homestay|lodge|resort|guesthouse)\b/.test(slugHints) &&
         !applicableRootKeys.includes('booking_venue'));
     const isTurfVenuePlan =
-      (applicableRootKeys.includes('booking_venue') && !isFleetPlan && !isHotelOnlyPlan) ||
+      (applicableRootKeys.includes('booking_venue') && !isFleetOnlyPlan && !isHotelOnlyPlan) ||
       /\b(turf|court|sport|venue|hall|booking)\b/.test(slugHints);
 
-    if (isFleetPlan) {
-      hydratedBookingModules.fleet_routes = { enabled: true, quota: { ...legacyQuota } };
+    if (isFleetOnlyPlan) {
+      // Dedicated vehicle/fleet plans manage fleet via vehicle_fleet_listings, not venue bookings
     } else if (isStudyPlan) {
       hydratedBookingModules.study_desks = { enabled: true, quota: { ...legacyQuota } };
     } else if (isEventPlan) {
@@ -2054,9 +2132,6 @@ export function hydratePlanFormState(
     } else if (isTurfVenuePlan) {
       hydratedBookingModules.turfs_courts = { enabled: true, quota: { ...legacyQuota } };
       hydratedBookingModules.halls_venues = { enabled: true, quota: { ...legacyQuota } };
-      if (rawCanUseSeatBuilder) {
-        hydratedBookingModules.fleet_routes = { enabled: true, quota: { ...legacyQuota } };
-      }
       if (rawHotelMultiRoom) {
         hydratedBookingModules.hotel_rooms = { enabled: true, quota: { ...legacyQuota } };
       }
@@ -2064,11 +2139,8 @@ export function hydratePlanFormState(
       if (rawHotelMultiRoom) {
         hydratedBookingModules.hotel_rooms = { enabled: true, quota: { ...legacyQuota } };
       }
-      if (rawCanUseSeatBuilder) {
-        hydratedBookingModules.fleet_routes = { enabled: true, quota: { ...legacyQuota } };
-      }
       if (
-        (!rawHotelMultiRoom && !rawCanUseSeatBuilder) ||
+        !rawHotelMultiRoom ||
         applicableRootKeys.includes('*')
       ) {
         hydratedBookingModules.turfs_courts = { enabled: true, quota: { ...legacyQuota } };
@@ -2081,7 +2153,8 @@ export function hydratePlanFormState(
     ? true
     : hasExplicitBookingModules
       ? BOOKING_SUB_MODULE_KEYS.some((k) => hydratedBookingModules[k].enabled)
-      : rawCanAcceptBookings;
+      : rawCanAcceptBookings &&
+        BOOKING_SUB_MODULE_KEYS.some((k) => hydratedBookingModules[k].enabled);
   const derivedBookings = deriveBookingAggregatesFromModules(
     bookingParentAllowed,
     hydratedBookingModules,
@@ -2095,7 +2168,10 @@ export function hydratePlanFormState(
     : derivedBookings.hotel_multi_room;
   const canUseSeatBuilder = isAddon
     ? Boolean(rawCanUseSeatBuilder || derivedBookings.can_use_seat_builder)
-    : derivedBookings.can_use_seat_builder;
+    : Boolean(
+        derivedBookings.can_use_seat_builder ||
+          (vehicleFleetListings && rawCanUseSeatBuilder)
+      );
   const maxBookableResources = isAddon
     ? isPositiveQuota(derivedBookings.max_bookable_resources)
       ? derivedBookings.max_bookable_resources
@@ -2128,7 +2204,9 @@ export function hydratePlanFormState(
       restaurantMenuOrdering ||
       (isAddon && isPositiveQuota(maxMenuItems)) ||
       printOrder ||
-      hasRealEstateSlots
+      hasRealEstateSlots ||
+      vehicleFleetListings ||
+      isPositiveQuota(maxVehicleListings)
   );
 
   // Growth, Staff & Trust
@@ -2275,6 +2353,11 @@ export function hydratePlanFormState(
     real_estate_poly: isAddon
       ? realEstatePoly
       : Boolean(hasRealEstateSlots && realEstatePoly),
+    vehicle_fleet_listings: vehicleFleetListings,
+    max_vehicle_listings:
+      !isAddon && !vehicleFleetListings
+        ? { value: 0, unlimited: false }
+        : maxVehicleListings,
     max_gallery_photos: maxGalleryPhotos,
     max_360_views: max360Views,
     allow_listing_youtube: allowListingYoutube,
@@ -2309,9 +2392,7 @@ export function hydratePlanFormState(
       !isAddon && !canAcceptBookings
         ? { value: 0, unlimited: false }
         : maxBookableResources,
-    can_use_seat_builder: isAddon
-      ? canUseSeatBuilder
-      : Boolean(canAcceptBookings && canUseSeatBuilder),
+    can_use_seat_builder: canUseSeatBuilder,
     booking_modules: bookingModules,
     print_order: printOrder,
     print_custom_digital: isAddon
@@ -2597,6 +2678,17 @@ export function serializePlanFormState(
       features.real_estate_polygon = true;
       features.real_estate_polygon_overlay = true;
     }
+    if (
+      state.vehicle_fleet_listings ||
+      isPositiveQuota(state.max_vehicle_listings)
+    ) {
+      entitlements.vehicle_fleet_listings = true;
+      features.vehicle_fleet_listings = true;
+    }
+    if (isPositiveQuota(state.max_vehicle_listings)) {
+      entitlements.max_vehicle_listings = quotaToEnt(state.max_vehicle_listings);
+      limits.max_vehicle_listings = quotaToLimit(state.max_vehicle_listings);
+    }
     if (isPositiveQuota(state.max_gallery_photos)) {
       entitlements.max_gallery_photos = quotaToEnt(state.max_gallery_photos);
       limits.max_media_per_listing = quotaToLimit(state.max_gallery_photos);
@@ -2758,7 +2850,9 @@ export function serializePlanFormState(
         state.restaurant_menu_ordering ||
         isPositiveQuota(state.max_menu_items) ||
         state.print_order ||
-        isPositiveQuota(state.max_real_estate_listings)
+        isPositiveQuota(state.max_real_estate_listings) ||
+        state.vehicle_fleet_listings ||
+        isPositiveQuota(state.max_vehicle_listings)
     );
     if (addonGrantsQrCheckin) {
       entitlements.qr_checkin_gate = true;
@@ -2857,7 +2951,20 @@ export function serializePlanFormState(
     const bookLimQuota = bookingsEnabled
       ? quotaToLimit(derivedBaseBookings.max_bookable_resources)
       : 0;
-    const seatBuilderEnabled = derivedBaseBookings.can_use_seat_builder;
+    const vehicleFleetEnabled = Boolean(
+      state.vehicle_fleet_listings || isPositiveQuota(state.max_vehicle_listings)
+    );
+    const vehicleEntQuota = vehicleFleetEnabled
+      ? quotaToEnt(state.max_vehicle_listings)
+      : 0;
+    const vehicleLimQuota = vehicleFleetEnabled
+      ? quotaToLimit(state.max_vehicle_listings)
+      : 0;
+
+    const seatBuilderEnabled = Boolean(
+      derivedBaseBookings.can_use_seat_builder ||
+        (vehicleFleetEnabled && state.can_use_seat_builder)
+    );
     const hotelMultiRoomEnabled = derivedBaseBookings.hotel_multi_room;
 
     const serializedBookingModules: Record<
@@ -2888,12 +2995,6 @@ export function serializePlanFormState(
           ? quotaToEnt(derivedBaseBookings.modules.hotel_rooms.quota)
           : 0,
       },
-      fleet_routes: {
-        enabled: derivedBaseBookings.modules.fleet_routes.enabled,
-        limit: derivedBaseBookings.modules.fleet_routes.enabled
-          ? quotaToEnt(derivedBaseBookings.modules.fleet_routes.quota)
-          : 0,
-      },
       ticketed_events: {
         enabled: derivedBaseBookings.modules.ticketed_events.enabled,
         limit: derivedBaseBookings.modules.ticketed_events.enabled
@@ -2917,7 +3018,8 @@ export function serializePlanFormState(
         shopEnabled ||
         restaurantEnabled ||
         printEnabled ||
-        hasRealEstateSlots
+        hasRealEstateSlots ||
+        vehicleFleetEnabled
     );
 
     const staffEnabled = Boolean(state.staffing_enabled);
@@ -2969,6 +3071,8 @@ export function serializePlanFormState(
         targetVerticals.length > 0 ? targetVerticals : [...ALL_VERTICAL_KEYS],
       max_listings: quotaToEnt(state.max_listings),
       max_real_estate_listings: quotaToEnt(state.max_real_estate_listings),
+      max_vehicle_listings: vehicleEntQuota,
+      vehicle_fleet_listings: vehicleFleetEnabled,
       max_marketplace_items: shopEntQuota,
       max_menu_items: menuEntQuota,
       max_gallery_photos: quotaToEnt(state.max_gallery_photos),
@@ -3040,8 +3144,8 @@ export function serializePlanFormState(
       booking_halls_venues: serializedBookingModules.halls_venues.enabled,
       booking_study_desks: serializedBookingModules.study_desks.enabled,
       hotel_multi_room: hotelMultiRoomEnabled,
-      booking_fleet_routes: serializedBookingModules.fleet_routes.enabled,
       seat_builder: seatBuilderEnabled,
+      vehicle_fleet_listings: vehicleFleetEnabled,
       booking_ticketed_events: serializedBookingModules.ticketed_events.enabled,
       pick_n_drop_dispatch: Boolean(state.pnd_dispatch),
       pick_n_drop_merchant_dispatch: Boolean(state.pnd_dispatch),
@@ -3068,6 +3172,7 @@ export function serializePlanFormState(
       max_listings: quotaToLimit(state.max_listings),
       max_active_listings: quotaToLimit(state.max_listings),
       max_real_estate_listings: quotaToLimit(state.max_real_estate_listings),
+      max_vehicle_listings: vehicleLimQuota,
       max_marketplace_items: shopLimQuota,
       max_catalogue_items: shopLimQuota,
       max_menu_items: menuLimQuota,
@@ -3084,9 +3189,6 @@ export function serializePlanFormState(
         : 0,
       max_hotel_rooms: derivedBaseBookings.modules.hotel_rooms.enabled
         ? quotaToLimit(derivedBaseBookings.modules.hotel_rooms.quota)
-        : 0,
-      max_fleet_routes: derivedBaseBookings.modules.fleet_routes.enabled
-        ? quotaToLimit(derivedBaseBookings.modules.fleet_routes.quota)
         : 0,
       max_ticketed_events: derivedBaseBookings.modules.ticketed_events.enabled
         ? quotaToLimit(derivedBaseBookings.modules.ticketed_events.quota)
@@ -3119,7 +3221,10 @@ export function serializePlanFormState(
     : finalBookingSummary.can_accept_bookings;
   const topCanUseSeatBuilder = isAddon
     ? Boolean(state.can_use_seat_builder || finalBookingSummary.can_use_seat_builder)
-    : finalBookingSummary.can_use_seat_builder;
+    : Boolean(
+        finalBookingSummary.can_use_seat_builder ||
+          (state.vehicle_fleet_listings && state.can_use_seat_builder)
+      );
   const topBookingQuotaSource = isAddon
     ? isPositiveQuota(finalBookingSummary.max_bookable_resources)
       ? finalBookingSummary.max_bookable_resources
@@ -3282,6 +3387,11 @@ export function computeStackedEntitlements(
     addonState.max_real_estate_listings,
     safeQty
   );
+  const max_vehicle_listings = addQuotaFields(
+    basePlanState.max_vehicle_listings,
+    addonState.max_vehicle_listings,
+    safeQty
+  );
   const max_gallery_photos = addQuotaFields(
     basePlanState.max_gallery_photos,
     addonState.max_gallery_photos,
@@ -3372,6 +3482,11 @@ export function computeStackedEntitlements(
 
   const real_estate_poly =
     basePlanState.real_estate_poly || addonState.real_estate_poly;
+  const vehicle_fleet_listings = Boolean(
+    basePlanState.vehicle_fleet_listings ||
+      addonState.vehicle_fleet_listings ||
+      isPositiveQuota(addonState.max_vehicle_listings)
+  );
   const online_payment =
     basePlanState.online_payment || addonState.online_payment;
   const shop_basket_checkout =
@@ -3411,7 +3526,9 @@ export function computeStackedEntitlements(
       shop_basket_checkout ||
       restaurant_menu_ordering ||
       print_order ||
-      isPositiveQuota(max_real_estate_listings)
+      isPositiveQuota(max_real_estate_listings) ||
+      vehicle_fleet_listings ||
+      isPositiveQuota(max_vehicle_listings)
   );
   const staffing_enabled =
     basePlanState.staffing_enabled ||
@@ -3444,6 +3561,8 @@ export function computeStackedEntitlements(
     max_listings,
     max_real_estate_listings,
     real_estate_poly,
+    vehicle_fleet_listings,
+    max_vehicle_listings,
     max_gallery_photos,
     max_360_views,
     allow_listing_youtube,
@@ -3529,6 +3648,12 @@ export function computeStackedEntitlements(
     basePlanState.max_real_estate_listings,
     addonState.max_real_estate_listings,
     max_real_estate_listings
+  );
+  pushQuotaDiff(
+    'max_vehicle_listings',
+    basePlanState.max_vehicle_listings,
+    addonState.max_vehicle_listings,
+    max_vehicle_listings
   );
   pushQuotaDiff(
     'max_staff_members',
@@ -3668,6 +3793,7 @@ export function computeStackedEntitlements(
   pushFeatureDiff('print_order', 'Online Print Ordering', basePlanState.print_order, addonState.print_order);
   pushFeatureDiff('print_custom_digital', 'Custom Design & Flex Quotes', basePlanState.print_custom_digital, addonState.print_custom_digital);
   pushFeatureDiff('real_estate_poly', 'Real Estate Boundary Polygons', basePlanState.real_estate_poly, addonState.real_estate_poly);
+  pushFeatureDiff('vehicle_fleet_listings', 'Vehicles & Fleet Listings', basePlanState.vehicle_fleet_listings, addonState.vehicle_fleet_listings);
   pushFeatureDiff('counter_qr_posters', 'Printable QR Kit Studio', basePlanState.counter_qr_posters, addonState.counter_qr_posters);
   pushFeatureDiff('staffing_enabled', 'Staff Delegation', basePlanState.staffing_enabled, addonState.staffing_enabled);
   pushFeatureDiff('can_post_bulletin', 'Community Bulletins', basePlanState.can_post_bulletin, addonState.can_post_bulletin);
@@ -4118,6 +4244,35 @@ export function derivePlanHighlights(state: PlanFormState): string[] {
     );
   } else if (state.real_estate_poly) {
     lines.push('Interactive Real Estate Boundary Polygons');
+  }
+  if (
+    state.vehicle_fleet_listings &&
+    isPositiveQuota(state.max_vehicle_listings)
+  ) {
+    const unitNoun =
+      !state.max_vehicle_listings.unlimited &&
+      state.max_vehicle_listings.value === 1
+        ? 'Active Vehicle / Fleet Listing'
+        : 'Active Vehicle / Fleet Listings';
+    lines.push(
+      state.is_addon
+        ? `+${formatQuotaLabel(state.max_vehicle_listings)} Extra Vehicle / Fleet Listings`
+        : state.max_vehicle_listings.unlimited
+          ? 'Unlimited Active Vehicle / Fleet Listings'
+          : `Up to ${formatQuotaLabel(state.max_vehicle_listings)} ${unitNoun}`
+    );
+    if (state.can_use_seat_builder) {
+      lines.push('2D Bus & Coach Seat Map Builder');
+    }
+  } else if (state.vehicle_fleet_listings) {
+    lines.push('Vehicles & Fleet Listings');
+    if (state.can_use_seat_builder) {
+      lines.push('2D Bus & Coach Seat Map Builder');
+    }
+  } else if (state.is_addon && isPositiveQuota(state.max_vehicle_listings)) {
+    lines.push(
+      `+${formatQuotaLabel(state.max_vehicle_listings)} Extra Vehicle / Fleet Listings`
+    );
   }
 
   if (state.can_use_pos) {

@@ -144,12 +144,14 @@ type VerticalCardId =
   | 'print_digital'
   | 'pos_desk'
   | 'pnd_dispatch'
+  | 'vehicle_fleet'
   | 'real_estate';
 
 const ALL_VERTICAL_CARDS: readonly VerticalCardId[] = [
   'shop_catalogue',
   'restaurant_dining',
   'bookings_venues',
+  'vehicle_fleet',
   'print_digital',
   'pos_desk',
   'pnd_dispatch',
@@ -169,6 +171,8 @@ const FIELD_TO_VERTICAL_CARD: Partial<Record<PlanCapabilityFieldKey, VerticalCar
   hotel_multi_room: 'bookings_venues',
   max_bookable_resources: 'bookings_venues',
   can_use_seat_builder: 'bookings_venues',
+  vehicle_fleet_listings: 'vehicle_fleet',
+  max_vehicle_listings: 'vehicle_fleet',
   print_order: 'print_digital',
   print_custom_digital: 'print_digital',
   max_real_estate_listings: 'real_estate',
@@ -185,6 +189,11 @@ function lockBasePlanState(state: PlanFormState): PlanFormState {
   const hasRealEstateSlots =
     state.max_real_estate_listings.unlimited ||
     state.max_real_estate_listings.value > 0;
+  const hasVehicleFleet = Boolean(
+    state.vehicle_fleet_listings ||
+      state.max_vehicle_listings.unlimited ||
+      state.max_vehicle_listings.value > 0
+  );
   const bookingAgg = deriveBookingAggregatesFromModules(
     Boolean(state.can_accept_bookings),
     state.booking_modules || createEmptyBookingModules(),
@@ -199,7 +208,10 @@ function lockBasePlanState(state: PlanFormState): PlanFormState {
         : 'merchant_all_in_one',
     booking_modules: bookingAgg.modules,
     can_accept_bookings: bookingAgg.can_accept_bookings,
-    can_use_seat_builder: bookingAgg.can_use_seat_builder,
+    can_use_seat_builder: Boolean(
+      bookingAgg.can_use_seat_builder ||
+        (hasVehicleFleet && state.can_use_seat_builder)
+    ),
     hotel_multi_room: bookingAgg.hotel_multi_room,
     max_bookable_resources: bookingAgg.max_bookable_resources,
     pos_barcode_billing: Boolean(state.can_use_pos),
@@ -209,7 +221,8 @@ function lockBasePlanState(state: PlanFormState): PlanFormState {
         state.shop_basket_checkout ||
         state.restaurant_menu_ordering ||
         state.print_order ||
-        hasRealEstateSlots
+        hasRealEstateSlots ||
+        hasVehicleFleet
     ),
   };
 }
@@ -256,6 +269,12 @@ function isVerticalCardActive(
       return Boolean(state.can_use_pos);
     case 'pnd_dispatch':
       return Boolean(state.pnd_dispatch);
+    case 'vehicle_fleet':
+      return Boolean(
+        state.vehicle_fleet_listings ||
+          state.max_vehicle_listings.unlimited ||
+          state.max_vehicle_listings.value > 0
+      );
     case 'real_estate':
       return (
         state.max_real_estate_listings.unlimited ||
@@ -868,7 +887,7 @@ export function BasePlanEditorModal({
               description="Enable specific booking sub-modules and set exact per-listing unit limits below"
               badge={
                 state.can_accept_bookings && enabledSubCount > 0
-                  ? `${enabledSubCount} / 6 Active`
+                  ? `${enabledSubCount} / ${BOOKING_SUB_MODULE_KEYS.length} Active`
                   : 'Bookings'
               }
               checked={Boolean(state.can_accept_bookings)}
@@ -884,7 +903,9 @@ export function BasePlanEditorModal({
                       ...prev,
                       booking_modules: emptyAgg.modules,
                       can_accept_bookings: false,
-                      can_use_seat_builder: false,
+                      can_use_seat_builder: Boolean(
+                        prev.vehicle_fleet_listings && prev.can_use_seat_builder
+                      ),
                       hotel_multi_room: false,
                       max_bookable_resources: emptyAgg.max_bookable_resources,
                     };
@@ -1133,6 +1154,65 @@ export function BasePlanEditorModal({
           </div>
         );
       }
+
+      case 'vehicle_fleet':
+        return (
+          <div
+            key={card}
+            className="space-y-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/35 p-2.5"
+          >
+            <PillSwitch
+              label="Vehicles & Fleet Listings"
+              description="Buses, Sumo/Bolero taxis, charters, rentals & 2D passenger seat maps"
+              badge="Vehicles & Fleet"
+              checked={Boolean(state.vehicle_fleet_listings)}
+              onChange={(next) =>
+                setState((prev) => ({
+                  ...prev,
+                  vehicle_fleet_listings: next,
+                  max_vehicle_listings: next
+                    ? !prev.max_vehicle_listings.unlimited &&
+                      prev.max_vehicle_listings.value <= 0
+                      ? { value: 4, unlimited: false }
+                      : prev.max_vehicle_listings
+                    : { value: 0, unlimited: false },
+                  can_use_seat_builder: next
+                    ? Boolean(prev.can_use_seat_builder)
+                    : Boolean(prev.booking_modules?.study_desks?.enabled),
+                }))
+              }
+              testId="plan-toggle-vehicle-fleet-listings"
+            />
+            {state.vehicle_fleet_listings && (
+              <div className="space-y-2 pl-2 border-l-2 border-[var(--ps-accent)]/30">
+                <QuotaCapRow
+                  quotaKey="max_vehicle_listings"
+                  quota={state.max_vehicle_listings}
+                  onChange={(q) =>
+                    setState((prev) => ({
+                      ...prev,
+                      max_vehicle_listings: q,
+                    }))
+                  }
+                  testId="quota-max-vehicle-listings"
+                />
+                <PillSwitch
+                  label="2D Bus & Coach Seat Map Builder"
+                  description="Visual seating deck layout, passenger berth selection & fare matrix"
+                  badge="Sub-Module"
+                  checked={Boolean(state.can_use_seat_builder)}
+                  onChange={(next) =>
+                    setState((prev) => ({
+                      ...prev,
+                      can_use_seat_builder: next,
+                    }))
+                  }
+                  testId="plan-toggle-seat-builder"
+                />
+              </div>
+            )}
+          </div>
+        );
 
       case 'real_estate': {
         const hasSlots =

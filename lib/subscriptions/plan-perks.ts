@@ -248,6 +248,7 @@ export function sortPlansCanonical(
 export type PlanPerkCategory =
   | 'storefronts'
   | 'real_estate'
+  | 'vehicle_fleet'
   | 'bulletins'
   | 'staff'
   | 'boost'
@@ -316,7 +317,9 @@ export function extractPlanDisplayPerks(
 
   const hasStorefronts = isPositiveQuotaField(state.max_listings);
   const hasRealEstate = isPositiveQuotaField(state.max_real_estate_listings);
-  const hasListingsOrProperties = hasStorefronts || hasRealEstate;
+  const hasVehicleSlots = isPositiveQuotaField(state.max_vehicle_listings);
+  const hasVehicles = Boolean(state.vehicle_fleet_listings) || hasVehicleSlots;
+  const hasListingsOrProperties = hasStorefronts || hasRealEstate || hasVehicles;
 
   // 1. Account-Wide Quotas
   if (hasStorefronts) {
@@ -348,6 +351,48 @@ export function extractPlanDisplayPerks(
       text: `${prefix}${val} Active Property Slot${plural}${
         state.real_estate_poly ? ' + Boundary Polygons' : ''
       }`,
+    });
+  }
+
+  if (hasVehicleSlots) {
+    const val = formatQuotaLabel(state.max_vehicle_listings);
+    const plural =
+      !state.max_vehicle_listings.unlimited &&
+      state.max_vehicle_listings.value === 1
+        ? ''
+        : 's';
+    perks.push({
+      key: 'max_vehicle_listings',
+      label: 'Vehicles & Fleet Listings',
+      valueLabel: `${prefix}${val}`,
+      scope: 'account_wide',
+      category: 'vehicle_fleet',
+      text: state.is_addon
+        ? `+${val} Extra Vehicle / Fleet Listing${plural}`
+        : state.max_vehicle_listings.unlimited
+          ? 'Unlimited Vehicle / Fleet Listings'
+          : `Up to ${val} Active Vehicle / Fleet Listing${plural}`,
+    });
+  } else if (state.vehicle_fleet_listings) {
+    perks.push({
+      key: 'vehicle_fleet_listings',
+      label: 'Vehicles & Fleet Listings',
+      scope: 'feature',
+      category: 'vehicle_fleet',
+      text: 'Vehicles & Fleet Listings Enabled',
+    });
+  }
+
+  if (
+    state.can_use_seat_builder &&
+    (hasVehicles || state.is_addon || !state.can_accept_bookings)
+  ) {
+    perks.push({
+      key: 'can_use_seat_builder',
+      label: '2D Bus & Coach Seat Map Builder',
+      scope: 'feature',
+      category: 'vehicle_fleet',
+      text: '2D Bus & Coach Seat Map Builder',
     });
   }
 
@@ -667,9 +712,9 @@ export function getPlanRoleVerticalBadge(
     return 'Bulletin Advertisers';
   }
 
-  const roots = (state.applicable_root_keys || []).filter(
-    (k) => k && k !== '*'
-  );
+  const roots = (state.applicable_root_keys || [])
+    .filter((k) => k && k !== '*')
+    .map((k) => (k === 'vehicles' ? 'vehicle_fleet' : k));
   if (roots.length === 1) {
     const found = PLAN_VERTICAL_OPTIONS.find((v) => v.key === roots[0]);
     if (found) return found.label;
@@ -686,7 +731,7 @@ export function getPlanRoleVerticalBadge(
 
 /**
  * Returns exact per-module booking limit labels for comparison tables and summaries
- * (e.g., ["Up to 2 Turfs / Courts", "Up to 4 Fleet Routes & 2D Seat Maps"]).
+ * (e.g., ["Up to 2 Turfs / Courts", "Up to 10 Study Desks"]).
  * Falls back cleanly to the legacy aggregate label only when no sub-modules are defined.
  */
 export function formatBookingSubModuleChips(
