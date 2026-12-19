@@ -2398,7 +2398,6 @@ export function OwnerBookingManager({
                         : BOOKING_SUB_MODULE_KEYS_CAP.filter(
                             (k) =>
                               k !== 'hotel_rooms' &&
-                              k !== 'fleet_routes' &&
                               (isSuperAdminBypass || resolvedBookingModules[k].enabled)
                           )
                       ).map((modKey) => {
