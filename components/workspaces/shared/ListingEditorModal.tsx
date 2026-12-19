@@ -2266,7 +2266,11 @@ export function ListingEditorModal({
             : 'slot_hourly'
           : bookingMode
         : 'none',
-      feature_config: sanitizeFeatureConfigForSave(featureConfig),
+      feature_config: Object.fromEntries(
+        Object.entries(sanitizeFeatureConfigForSave(featureConfig)).filter(
+          (entry): entry is [string, boolean] => typeof entry[1] === 'boolean'
+        )
+      ),
       vertical_summary: liveSummary,
       rating: 5,
       reviewCount: 0,
