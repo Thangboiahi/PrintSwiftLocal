@@ -117,7 +117,6 @@ export function countResourcesByBookingModule(
     halls_venues: 0,
     study_desks: 0,
     hotel_rooms: 0,
-    fleet_routes: 0,
     ticketed_events: 0,
   };
   for (const r of resources) {
@@ -251,9 +250,7 @@ export function hasAnyAvailableResourceCapacity(
   if (isSuperAdmin) return true;
   const relevantKeys: BookingSubModuleKey[] = isHotel
     ? ['hotel_rooms']
-    : BOOKING_SUB_MODULE_KEYS_CAP.filter(
-        (k) => k !== 'hotel_rooms' && k !== 'fleet_routes'
-      );
+    : BOOKING_SUB_MODULE_KEYS_CAP.filter((k) => k !== 'hotel_rooms');
   return relevantKeys.some((k) => {
     const st = getSubModuleQuotaStatus(
       k,

@@ -40,7 +40,6 @@ export type BookingSubModuleKey =
   | 'halls_venues'
   | 'study_desks'
   | 'hotel_rooms'
-  | 'fleet_routes'
   | 'ticketed_events';
 
 export interface ResolvedBookingSubModule {
@@ -59,7 +58,6 @@ export const BOOKING_SUB_MODULE_KEYS_CAP: readonly BookingSubModuleKey[] = [
   'halls_venues',
   'study_desks',
   'hotel_rooms',
-  'fleet_routes',
   'ticketed_events',
 ] as const;
 
@@ -361,7 +359,7 @@ const MODULE_META: Record<
   bookings: {
     label: 'Online Bookings',
     description:
-      'Accept online bookings for turfs, halls, study desks, hotel rooms, fleet routes, or ticketed events.',
+      'Accept online bookings for turfs, halls, study desks, hotel rooms, or ticketed events.',
     recommendedAddonSlug: null,
     recommendedAddonLabel: 'View Plans',
   },
@@ -729,10 +727,6 @@ const BOOKING_MODULE_FEATURE_AND_LIMIT: Record<
     featureKey: 'hotel_multi_room',
     limitKey: 'max_hotel_rooms',
   },
-  fleet_routes: {
-    featureKey: 'booking_fleet_routes',
-    limitKey: 'max_fleet_routes',
-  },
   ticketed_events: {
     featureKey: 'booking_ticketed_events',
     limitKey: 'max_ticketed_events',
@@ -745,7 +739,6 @@ function makeEmptyResolvedBookingModules(): ResolvedBookingSubModulesMap {
     halls_venues: { enabled: false, limit: 0, isUnlimited: false },
     study_desks: { enabled: false, limit: 0, isUnlimited: false },
     hotel_rooms: { enabled: false, limit: 0, isUnlimited: false },
-    fleet_routes: { enabled: false, limit: 0, isUnlimited: false },
     ticketed_events: { enabled: false, limit: 0, isUnlimited: false },
   };
 }
@@ -756,7 +749,6 @@ function makeUnlimitedResolvedBookingModules(): ResolvedBookingSubModulesMap {
     halls_venues: { enabled: true, limit: null, isUnlimited: true },
     study_desks: { enabled: true, limit: null, isUnlimited: true },
     hotel_rooms: { enabled: true, limit: null, isUnlimited: true },
-    fleet_routes: { enabled: true, limit: null, isUnlimited: true },
     ticketed_events: { enabled: true, limit: null, isUnlimited: true },
   };
 }
@@ -781,8 +773,8 @@ function normalizeBookingLimitValue(raw: unknown): {
 }
 
 /**
- * Resolves the 6 granular Booking Sub-Modules (`turfs_courts`, `halls_venues`,
- * `study_desks`, `hotel_rooms`, `fleet_routes`, `ticketed_events`) from plan
+ * Resolves the 5 granular Venue/Place Booking Sub-Modules (`turfs_courts`,
+ * `halls_venues`, `study_desks`, `hotel_rooms`, `ticketed_events`) from plan
  * entitlements with smart legacy fallback when `entitlements.bookings.modules`
  * is absent on older plans.
  */
@@ -910,7 +902,6 @@ export function resolveBookingSubModules(
     out.hotel_rooms = { ...legacyEntry };
   }
   if (hasSeatFlag) {
-    out.fleet_routes = { ...legacyEntry };
     out.study_desks = { ...legacyEntry };
   }
   return out;

@@ -6,7 +6,6 @@ import {
   BedDouble,
   BookOpen,
   Building2,
-  Bus,
   CalendarDays,
   Check,
   ChevronDown,
@@ -31,7 +30,6 @@ const MODULE_ICONS: Record<
   halls_venues: Building2,
   study_desks: BookOpen,
   hotel_rooms: BedDouble,
-  fleet_routes: Bus,
   ticketed_events: Ticket,
 };
 
@@ -67,12 +65,6 @@ const MODULE_STEP3_GUIDANCE: Record<
       'Configure check-in/out times, property amenities, and room categories below and in your Bookings Desk.',
     compatibleModes: ['nightly_stay'],
   },
-  fleet_routes: {
-    headline: 'Inter-City Fleet Routes & 2D Seat Maps',
-    setupNote:
-      'Create bus/sumo routes, Lamka boarding localities, departure schedules, and interactive 2D Seat Matrix layouts in your Bus / Fleet Routes Desk.',
-    compatibleModes: ['per_seat_matrix', 'per_person'],
-  },
   ticketed_events: {
     headline: 'Ticketed Events & Gate Passes',
     setupNote:
@@ -96,7 +88,7 @@ export function getPrimaryBookingSubModulesForVertical(
     return ['hotel_rooms'];
   }
   if (v === 'vehicle_fleet' || v === 'transport' || v === 'bus_travel') {
-    return ['fleet_routes'];
+    return [];
   }
   return [...VENUE_PRIMARY_KEYS];
 }
@@ -119,7 +111,7 @@ export function getDefaultBookingSubModuleForVertical(
     return isEntitled('hotel_rooms') ? 'hotel_rooms' : null;
   }
   if (v === 'vehicle_fleet' || v === 'transport' || v === 'bus_travel') {
-    return isEntitled('fleet_routes') ? 'fleet_routes' : null;
+    return null;
   }
   if (v === 'booking_venue') {
     return VENUE_PRIMARY_KEYS.find((k) => isEntitled(k)) ?? null;
@@ -197,9 +189,6 @@ export function deriveBookingModeFromSubModules(
   }
   if (activeKeys.includes('hotel_rooms') || vertical === 'hotel_stay') {
     return { bookingEnabled: true, bookingMode: 'nightly_stay' };
-  }
-  if (activeKeys.includes('fleet_routes')) {
-    return { bookingEnabled: true, bookingMode: 'per_seat_matrix' };
   }
   if (activeKeys.includes('halls_venues') && !activeKeys.includes('turfs_courts')) {
     return { bookingEnabled: true, bookingMode: 'day_hall' };
