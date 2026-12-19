@@ -5560,9 +5560,22 @@ export function DiscoveryWorkspace({
         String(v.description || '').toLowerCase().includes(q) ||
         String(v.vehicle_reg_no || '').toLowerCase().includes(q) ||
         (Array.isArray(v.fixed_routes) &&
-          v.fixed_routes.some((r) =>
-            `${r?.from || ''} ${r?.to || ''}`.toLowerCase().includes(q)
-          )) ||
+          v.fixed_routes.some((r) => {
+            const rec = r as unknown as Record<string, unknown>;
+            return [
+              r?.origin,
+              r?.destination,
+              r?.duration_label,
+              typeof rec.from === 'string' ? rec.from : '',
+              typeof rec.to === 'string' ? rec.to : '',
+              typeof rec.label === 'string' ? rec.label : '',
+              typeof rec.route_name === 'string' ? rec.route_name : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase()
+              .includes(q);
+          })) ||
         (Array.isArray(v.features) &&
           v.features.some((f) => String(f || '').toLowerCase().includes(q)))
       );
@@ -8097,7 +8110,9 @@ export function DiscoveryWorkspace({
             : rawMode === 'full_vehicle'
               ? 'Charter / Hire'
               : 'Fleet Vehicle';
-      const isVehVerified = Boolean(veh?.is_verified ?? item.isVerified);
+      const isVehVerified = Boolean(
+        veh?.is_verified ?? item.verificationStatus === 'verified_demo'
+      );
       const seatCount =
         typeof veh?.total_seats === 'number' && veh.total_seats > 0
           ? veh.total_seats
@@ -11687,7 +11702,8 @@ export function DiscoveryWorkspace({
                         ? formatVehicleRateShort(veh)
                         : 'View rates';
                       const isVehVerified = Boolean(
-                        veh?.is_verified ?? selectedListing.isVerified
+                        veh?.is_verified ??
+                          selectedListing.verificationStatus === 'verified_demo'
                       );
                       const detailHref =
                         extSel.detailHref ||
