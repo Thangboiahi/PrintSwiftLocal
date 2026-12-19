@@ -62,7 +62,7 @@ export interface VerticalAttributeChipDef {
 }
 
 export const VERTICAL_ATTRIBUTE_CHIPS: Record<
-  ListingVertical,
+  ListingVertical | 'vehicle_fleet',
   VerticalAttributeChipDef[]
 > = {
   print_digital: [
@@ -111,6 +111,11 @@ export const VERTICAL_ATTRIBUTE_CHIPS: Record<
     { key: 'utility_power_water', label: 'Utilities' },
     { key: 'active_alert', label: 'Active Alert' },
   ],
+  vehicle_fleet: [
+    { key: 'fixed_route', label: 'Fixed Route' },
+    { key: 'charter_hire', label: 'Charter / Hire' },
+    { key: 'verified', label: 'Verified' },
+  ],
   general: [],
 };
 
@@ -123,8 +128,13 @@ export function inferVerticalFromAttributes(
   attrKeys: readonly string[]
 ): ListingVertical | null {
   if (attrKeys.length === 0) return null;
-  const matches = (Object.keys(VERTICAL_ATTRIBUTE_CHIPS) as ListingVertical[]).filter(
-    (vertical) =>
+  const matches = (
+    Object.keys(VERTICAL_ATTRIBUTE_CHIPS) as Array<
+      ListingVertical | 'vehicle_fleet'
+    >
+  ).filter(
+    (vertical): vertical is ListingVertical =>
+      vertical !== 'vehicle_fleet' &&
       attrKeys.every((key) =>
         VERTICAL_ATTRIBUTE_CHIPS[vertical].some((chip) => chip.key === key)
       )

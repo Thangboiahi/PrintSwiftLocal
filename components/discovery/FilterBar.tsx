@@ -711,39 +711,13 @@ export function FilterBar({
           onToggleVerticalAttribute &&
           (VERTICAL_ATTRIBUTE_CHIPS[selectedVertical]?.length ?? 0) > 0 &&
           VERTICAL_ATTRIBUTE_CHIPS[selectedVertical].map((chip) => {
-            const active = activeVerticalAttributes.includes(chip.key);
-            return (
-              <button
-                key={chip.key}
-                type="button"
-                aria-pressed={active}
-                data-testid={`vertical-attr-${chip.key}`}
-                onClick={() => onToggleVerticalAttribute(chip.key)}
-                className={`h-7 px-2.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border-[var(--ps-accent)]/45'
-                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
-                }`}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
-
-        {isVehicleFleetVertical &&
-          onToggleVerticalAttribute &&
-          (VERTICAL_ATTRIBUTE_CHIPS[selectedVertical]?.length ?? 0) === 0 &&
-          [
-            { key: 'fixed_route', label: 'Fixed Route' },
-            { key: 'charter_hire', label: 'Charter / Hire' },
-            { key: 'verified', label: 'Verified' },
-          ].map((chip) => {
-            const active =
-              chip.key === 'verified'
-                ? Boolean(
-                    verifiedOnly || activeVerticalAttributes.includes(chip.key)
-                  )
-                : activeVerticalAttributes.includes(chip.key);
+            const isFleetVerifiedChip =
+              isVehicleFleetVertical && chip.key === 'verified';
+            const active = isFleetVerifiedChip
+              ? Boolean(
+                  verifiedOnly || activeVerticalAttributes.includes(chip.key)
+                )
+              : activeVerticalAttributes.includes(chip.key);
             return (
               <button
                 key={chip.key}
@@ -751,7 +725,11 @@ export function FilterBar({
                 aria-pressed={active}
                 data-testid={`vertical-attr-${chip.key}`}
                 onClick={() => {
-                  if (chip.key === 'verified' && verifiedOnly && !activeVerticalAttributes.includes('verified')) {
+                  if (
+                    isFleetVerifiedChip &&
+                    verifiedOnly &&
+                    !activeVerticalAttributes.includes('verified')
+                  ) {
                     onClearVerifiedOnly();
                   } else {
                     onToggleVerticalAttribute(chip.key);
