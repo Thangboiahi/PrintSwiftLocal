@@ -1,7 +1,177 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Tag } from 'lucide-react';
+import React from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Ambulance,
+  Award,
+  BadgeCheck,
+  BadgePercent,
+  Banknote,
+  Bath,
+  Bed,
+  BedDouble,
+  BedSingle,
+  Bell,
+  Bike,
+  BookOpen,
+  Bookmark,
+  Box,
+  Briefcase,
+  Building,
+  Building2,
+  Bus,
+  BusFront,
+  Cake,
+  Calendar,
+  CalendarDays,
+  Camera,
+  Car,
+  CarTaxiFront,
+  CheckCircle2,
+  ChefHat,
+  Church,
+  ClipboardList,
+  Clock,
+  CloudRain,
+  Coffee,
+  Coins,
+  Compass,
+  Construction,
+  Cpu,
+  CreditCard,
+  Crown,
+  Database,
+  DoorOpen,
+  Droplets,
+  Dumbbell,
+  Factory,
+  FileCheck2,
+  FileText,
+  Flag,
+  Flame,
+  Flower2,
+  FolderTree,
+  Fuel,
+  Gamepad2,
+  Gavel,
+  Gem,
+  Gift,
+  Glasses,
+  Globe,
+  GraduationCap,
+  Hammer,
+  Handshake,
+  HardHat,
+  Headphones,
+  Heart,
+  HeartHandshake,
+  HeartPulse,
+  HelpCircle,
+  Home,
+  Hospital,
+  Hotel,
+  Image as ImageIcon,
+  IndianRupee,
+  Info,
+  Key,
+  Lamp,
+  Landmark,
+  Laptop,
+  Layers,
+  LayoutGrid,
+  Leaf,
+  Library,
+  LifeBuoy,
+  Lightbulb,
+  Lock,
+  Mail,
+  Map as MapIcon,
+  MapPin,
+  MapPinned,
+  Megaphone,
+  MessageCircle,
+  MessageSquare,
+  Mic,
+  Milk,
+  Monitor,
+  Moon,
+  Mountain,
+  Music,
+  Navigation,
+  Newspaper,
+  Package,
+  PaintRoller,
+  Paintbrush,
+  Palette,
+  Percent,
+  Phone,
+  PhoneCall,
+  Pill,
+  Pizza,
+  Plane,
+  PlugZap,
+  Power,
+  Printer,
+  QrCode,
+  Radio,
+  Receipt,
+  Recycle,
+  Rocket,
+  Route,
+  Ruler,
+  Scale,
+  ScanLine,
+  School,
+  Scissors,
+  Settings,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Ship,
+  Shirt,
+  ShoppingBag,
+  ShoppingCart,
+  Siren,
+  Sliders,
+  Smartphone,
+  Snowflake,
+  Sofa,
+  Sparkles,
+  Sprout,
+  Star,
+  Stethoscope,
+  Store,
+  Sun,
+  Tablet,
+  Tag,
+  Tent,
+  Thermometer,
+  Ticket,
+  Tractor,
+  TrainFront,
+  Trash2,
+  Trees,
+  Trophy,
+  Truck,
+  Tv,
+  Umbrella,
+  User,
+  Users,
+  Utensils,
+  UtensilsCrossed,
+  Video,
+  Wallet,
+  Warehouse,
+  WashingMachine,
+  Watch,
+  Waves,
+  Wifi,
+  Wind,
+  Wrench,
+  Zap,
+} from 'lucide-react';
 
 export interface DynamicIconProps {
   name: string;
@@ -20,35 +190,195 @@ type ResolvedIconComp = React.ComponentType<{
   strokeWidth?: string | number;
 }>;
 
-type DynamicImportsMap = Record<
-  string,
-  () => Promise<{ default: ResolvedIconComp }>
->;
-
-let dynamicImportsPromise: Promise<DynamicImportsMap> | null = null;
-const resolvedIconCache = new Map<string, ResolvedIconComp | null>();
-
-async function loadDynamicImportsMap(): Promise<DynamicImportsMap> {
-  if (!dynamicImportsPromise) {
-    dynamicImportsPromise = import('lucide-react/dynamic')
-      .then((mod) => (mod.dynamicIconImports || {}) as unknown as DynamicImportsMap)
-      .catch(() => ({}));
-  }
-  return dynamicImportsPromise;
-}
+/**
+ * Static lookup map of Lucide icons used across dynamic icon keys.
+ * Avoids `import('lucide-react/dynamic')`, which forces Next.js to emit
+ * 4,500+ individual icon chunks on `/` and OOM-kill memory-constrained servers.
+ */
+const LUCIDE_ICON_MAP: Record<string, ResolvedIconComp> = {
+  activity: Activity,
+  'alert-triangle': AlertTriangle,
+  ambulance: Ambulance,
+  award: Award,
+  'badge-check': BadgeCheck,
+  'badge-percent': BadgePercent,
+  banknote: Banknote,
+  bath: Bath,
+  bed: Bed,
+  'bed-double': BedDouble,
+  'bed-single': BedSingle,
+  bell: Bell,
+  bike: Bike,
+  'book-open': BookOpen,
+  bookmark: Bookmark,
+  box: Box,
+  briefcase: Briefcase,
+  building: Building,
+  'building-2': Building2,
+  bus: Bus,
+  'bus-front': BusFront,
+  cake: Cake,
+  calendar: Calendar,
+  'calendar-days': CalendarDays,
+  camera: Camera,
+  car: Car,
+  'car-taxi-front': CarTaxiFront,
+  'check-circle-2': CheckCircle2,
+  'chef-hat': ChefHat,
+  church: Church,
+  'clipboard-list': ClipboardList,
+  clock: Clock,
+  'cloud-rain': CloudRain,
+  coffee: Coffee,
+  coins: Coins,
+  compass: Compass,
+  construction: Construction,
+  cpu: Cpu,
+  'credit-card': CreditCard,
+  crown: Crown,
+  database: Database,
+  'door-open': DoorOpen,
+  droplets: Droplets,
+  dumbbell: Dumbbell,
+  factory: Factory,
+  'file-check-2': FileCheck2,
+  'file-text': FileText,
+  flag: Flag,
+  flame: Flame,
+  'flower-2': Flower2,
+  'folder-tree': FolderTree,
+  fuel: Fuel,
+  'gamepad-2': Gamepad2,
+  gavel: Gavel,
+  gem: Gem,
+  gift: Gift,
+  glasses: Glasses,
+  globe: Globe,
+  'graduation-cap': GraduationCap,
+  hammer: Hammer,
+  handshake: Handshake,
+  'hard-hat': HardHat,
+  headphones: Headphones,
+  heart: Heart,
+  'heart-handshake': HeartHandshake,
+  'heart-pulse': HeartPulse,
+  'help-circle': HelpCircle,
+  home: Home,
+  hospital: Hospital,
+  hotel: Hotel,
+  image: ImageIcon,
+  'indian-rupee': IndianRupee,
+  info: Info,
+  key: Key,
+  lamp: Lamp,
+  landmark: Landmark,
+  laptop: Laptop,
+  layers: Layers,
+  'layout-grid': LayoutGrid,
+  leaf: Leaf,
+  library: Library,
+  'life-buoy': LifeBuoy,
+  lightbulb: Lightbulb,
+  lock: Lock,
+  mail: Mail,
+  map: MapIcon,
+  'map-pin': MapPin,
+  'map-pinned': MapPinned,
+  megaphone: Megaphone,
+  message: MessageSquare,
+  'message-circle': MessageCircle,
+  'message-square': MessageSquare,
+  mic: Mic,
+  milk: Milk,
+  monitor: Monitor,
+  moon: Moon,
+  mountain: Mountain,
+  music: Music,
+  navigation: Navigation,
+  newspaper: Newspaper,
+  package: Package,
+  'paint-roller': PaintRoller,
+  paintbrush: Paintbrush,
+  palette: Palette,
+  percent: Percent,
+  phone: Phone,
+  'phone-call': PhoneCall,
+  pill: Pill,
+  pizza: Pizza,
+  plane: Plane,
+  'plug-zap': PlugZap,
+  power: Power,
+  printer: Printer,
+  'qr-code': QrCode,
+  radio: Radio,
+  receipt: Receipt,
+  recycle: Recycle,
+  rocket: Rocket,
+  route: Route,
+  ruler: Ruler,
+  scale: Scale,
+  'scan-line': ScanLine,
+  school: School,
+  scissors: Scissors,
+  settings: Settings,
+  shield: Shield,
+  'shield-alert': ShieldAlert,
+  'shield-check': ShieldCheck,
+  ship: Ship,
+  shirt: Shirt,
+  'shopping-bag': ShoppingBag,
+  'shopping-cart': ShoppingCart,
+  siren: Siren,
+  sliders: Sliders,
+  smartphone: Smartphone,
+  snowflake: Snowflake,
+  sofa: Sofa,
+  sparkles: Sparkles,
+  sprout: Sprout,
+  star: Star,
+  stethoscope: Stethoscope,
+  store: Store,
+  sun: Sun,
+  tablet: Tablet,
+  tag: Tag,
+  tent: Tent,
+  thermometer: Thermometer,
+  ticket: Ticket,
+  tractor: Tractor,
+  'train-front': TrainFront,
+  'trash-2': Trash2,
+  trees: Trees,
+  'triangle-alert': AlertTriangle,
+  trophy: Trophy,
+  truck: Truck,
+  tv: Tv,
+  umbrella: Umbrella,
+  user: User,
+  users: Users,
+  utensils: Utensils,
+  'utensils-crossed': UtensilsCrossed,
+  video: Video,
+  wallet: Wallet,
+  warehouse: Warehouse,
+  'washing-machine': WashingMachine,
+  watch: Watch,
+  waves: Waves,
+  wifi: Wifi,
+  wind: Wind,
+  wrench: Wrench,
+  zap: Zap,
+};
 
 export async function checkDynamicLucideIconExists(
   kebabName: string
 ): Promise<boolean> {
   if (!kebabName || !/^[a-z][a-z0-9-]*$/.test(kebabName)) return false;
-  const map = await loadDynamicImportsMap();
-  return Object.prototype.hasOwnProperty.call(map, kebabName);
+  return Object.prototype.hasOwnProperty.call(LUCIDE_ICON_MAP, kebabName);
 }
 
 /**
- * Lazy-loads any non-curated Lucide icon on demand via `lucide-react/dynamic`
- * without bloating initial public bundles. Gracefully falls back to `<Tag />`
- * while loading or if an unrecognized icon name is entered.
+ * Renders any supported Lucide icon by kebab-case name with a graceful
+ * `<Tag />` fallback for unrecognized keys.
  */
 export function DynamicLucideIcon({
   name,
@@ -58,43 +388,11 @@ export function DynamicLucideIcon({
   size,
   strokeWidth,
 }: DynamicIconProps) {
-  const [resolved, setResolved] = useState<ResolvedIconComp | null>(() =>
-    resolvedIconCache.has(name) ? (resolvedIconCache.get(name) ?? null) : null
-  );
+  const Comp =
+    (name && Object.prototype.hasOwnProperty.call(LUCIDE_ICON_MAP, name)
+      ? LUCIDE_ICON_MAP[name]
+      : undefined) ?? Tag;
 
-  useEffect(() => {
-    if (!name) return;
-    if (resolvedIconCache.has(name)) {
-      queueMicrotask(() => setResolved(() => resolvedIconCache.get(name) ?? null));
-      return;
-    }
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        const map = await loadDynamicImportsMap();
-        const loader = map[name];
-        if (!loader) {
-          resolvedIconCache.set(name, null);
-          if (!cancelled) setResolved(null);
-          return;
-        }
-        const mod = await loader();
-        const Comp = mod?.default ?? null;
-        resolvedIconCache.set(name, Comp);
-        if (!cancelled) setResolved(() => Comp);
-      } catch {
-        resolvedIconCache.set(name, null);
-        if (!cancelled) setResolved(null);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [name]);
-
-  const Comp = resolved ?? Tag;
   return (
     <Comp
       className={className}
