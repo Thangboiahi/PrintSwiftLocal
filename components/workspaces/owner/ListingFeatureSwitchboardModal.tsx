@@ -139,7 +139,6 @@ function buildEmptyBookingModulesMap(): Record<BookingSubModuleKey, boolean> {
     halls_venues: false,
     study_desks: false,
     hotel_rooms: false,
-    fleet_routes: false,
     ticketed_events: false,
   };
 }

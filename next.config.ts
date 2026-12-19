@@ -151,6 +151,16 @@ export default function createNextConfig(phase: string): NextConfig {
     poweredByHeader: false,
     reactStrictMode: true,
     devIndicators: false,
+    experimental: {
+      webpackMemoryOptimizations: true,
+      optimizePackageImports: [
+        'lucide-react',
+        '@turf/turf',
+        'recharts',
+        'motion',
+        'framer-motion',
+      ],
+    },
   eslint: {
     ignoreDuringBuilds: true,
   },
