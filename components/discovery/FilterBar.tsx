@@ -7,6 +7,7 @@ import {
   ArrowUpDown,
   Briefcase,
   Building2,
+  Bus,
   Car,
   Check,
   ChevronDown,
@@ -114,6 +115,8 @@ export function CategoryPillIcon({
       return <Trophy className={className} aria-hidden="true" />;
     case 'vehicles':
       return <Car className={className} aria-hidden="true" />;
+    case 'vehicle_fleet':
+      return <Bus className={className} aria-hidden="true" />;
     case 'public_place':
     default:
       return <Landmark className={className} aria-hidden="true" />;
@@ -331,11 +334,15 @@ export function FilterBar({
     hasCatalogueOnly ||
     Boolean(activeFilterShape);
 
+  const isVehicleFleetVertical =
+    (selectedVertical as string) === 'vehicle_fleet';
+
   const hasContextualSubRow =
     (subcategories.length > 0 && Boolean(onSelectSubcategory)) ||
     (selectedVertical !== 'all' &&
       Boolean(onToggleVerticalAttribute) &&
-      (VERTICAL_ATTRIBUTE_CHIPS[selectedVertical]?.length ?? 0) > 0) ||
+      ((VERTICAL_ATTRIBUTE_CHIPS[selectedVertical]?.length ?? 0) > 0 ||
+        isVehicleFleetVertical)) ||
     (showPrintCapabilityBar && Boolean(onSelectPrintCapability));
 
   const totalActiveFilterAndVerticalCount =
@@ -429,48 +436,95 @@ export function FilterBar({
         )}
 
         {/* Vertical Quick-Filter Pills in the same horizontal swipeable row */}
-        {onSelectVertical &&
-          EXPLORE_VERTICAL_PILLS.filter((pill) => pill.id !== 'all').map(
-            (pill) => {
-              const rawSwitch =
-                pill.moduleSwitchKey && moduleSwitches
-                  ? moduleSwitches[pill.moduleSwitchKey]
-                  : undefined;
-              const isPaused = Boolean(
-                rawSwitch === false ||
-                  (rawSwitch &&
-                    typeof rawSwitch === 'object' &&
-                    rawSwitch.enabled === false)
-              );
-              const isActive = selectedVertical === pill.id;
-              return (
-                <button
-                  key={`vertical-${pill.id}`}
-                  type="button"
-                  disabled={isPaused}
-                  aria-pressed={isActive}
-                  data-testid={`vertical-pill-${pill.id}`}
-                  title={
-                    isPaused
-                      ? `${pill.label} is paused in this hub`
-                      : pill.label
+        {onSelectVertical && (
+          <>
+            {EXPLORE_VERTICAL_PILLS.filter((pill) => pill.id !== 'all').map(
+              (pill) => {
+                const rawSwitch =
+                  pill.moduleSwitchKey && moduleSwitches
+                    ? moduleSwitches[pill.moduleSwitchKey]
+                    : undefined;
+                const isPaused = Boolean(
+                  rawSwitch === false ||
+                    (rawSwitch &&
+                      typeof rawSwitch === 'object' &&
+                      rawSwitch.enabled === false)
+                );
+                const isActive = selectedVertical === pill.id;
+                const isFleetPill = (pill.id as string) === 'vehicle_fleet';
+                return (
+                  <button
+                    key={`vertical-${pill.id}`}
+                    type="button"
+                    disabled={isPaused}
+                    aria-pressed={isActive}
+                    data-testid={`vertical-pill-${pill.id}`}
+                    title={
+                      isPaused
+                        ? `${pill.label} is paused in this hub`
+                        : pill.label
+                    }
+                    onClick={() =>
+                      onSelectVertical(isActive ? 'all' : pill.id)
+                    }
+                    className={`${pillHeight} font-semibold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap ${
+                      isPaused
+                        ? 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]/50 border border-[var(--ps-border)]/50 cursor-not-allowed line-through'
+                        : isActive
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs cursor-pointer'
+                          : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer'
+                    }`}
+                  >
+                    {isFleetPill && (
+                      <Bus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{pill.label}</span>
+                  </button>
+                );
+              }
+            )}
+            {!EXPLORE_VERTICAL_PILLS.some(
+              (pill) => (pill.id as string) === 'vehicle_fleet'
+            ) && (
+              <button
+                key="vertical-vehicle_fleet"
+                type="button"
+                aria-pressed={isVehicleFleetVertical}
+                data-testid="vertical-pill-vehicle_fleet"
+                title="Vehicles & Fleet"
+                onClick={() => {
+                  if (selectedCategory === 'vehicles') {
+                    onSelectCategory('all');
                   }
-                  onClick={() =>
-                    onSelectVertical(isActive ? 'all' : pill.id)
-                  }
-                  className={`${pillHeight} font-semibold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap ${
-                    isPaused
-                      ? 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]/50 border border-[var(--ps-border)]/50 cursor-not-allowed line-through'
-                      : isActive
-                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs cursor-pointer'
-                        : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer'
-                  }`}
-                >
-                  <span>{pill.label}</span>
-                </button>
-              );
-            }
-          )}
+                  onSelectVertical(
+                    (isVehicleFleetVertical
+                      ? 'all'
+                      : 'vehicle_fleet') as ExploreVerticalFilter
+                  );
+                }}
+                className={`${pillHeight} font-semibold flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  isVehicleFleetVertical
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                }`}
+              >
+                <Bus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Vehicles &amp; Fleet</span>
+                {vehicleListingsCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                      isVehicleFleetVertical
+                        ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
+                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                    }`}
+                  >
+                    ({vehicleListingsCount})
+                  </span>
+                )}
+              </button>
+            )}
+          </>
+        )}
 
         {isCategoriesLoading ? (
           <div
@@ -665,6 +719,44 @@ export function FilterBar({
                 aria-pressed={active}
                 data-testid={`vertical-attr-${chip.key}`}
                 onClick={() => onToggleVerticalAttribute(chip.key)}
+                className={`h-7 px-2.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border-[var(--ps-accent)]/45'
+                    : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+
+        {isVehicleFleetVertical &&
+          onToggleVerticalAttribute &&
+          (VERTICAL_ATTRIBUTE_CHIPS[selectedVertical]?.length ?? 0) === 0 &&
+          [
+            { key: 'fixed_route', label: 'Fixed Route' },
+            { key: 'charter_hire', label: 'Charter / Hire' },
+            { key: 'verified', label: 'Verified' },
+          ].map((chip) => {
+            const active =
+              chip.key === 'verified'
+                ? Boolean(
+                    verifiedOnly || activeVerticalAttributes.includes(chip.key)
+                  )
+                : activeVerticalAttributes.includes(chip.key);
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                aria-pressed={active}
+                data-testid={`vertical-attr-${chip.key}`}
+                onClick={() => {
+                  if (chip.key === 'verified' && verifiedOnly && !activeVerticalAttributes.includes('verified')) {
+                    onClearVerifiedOnly();
+                  } else {
+                    onToggleVerticalAttribute(chip.key);
+                  }
+                }}
                 className={`h-7 px-2.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border-[var(--ps-accent)]/45'

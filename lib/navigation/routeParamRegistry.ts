@@ -110,6 +110,7 @@ export const CANONICAL_VERTICAL_OPTIONS: CustomSelectOption[] = [
   { value: 'shop_catalogue', label: 'Shops & Retail', description: 'Retail stores, kirana & electronics' },
   { value: 'booking_venue', label: 'Turfs & Venues', description: 'Sports turfs, halls & bookable venues' },
   { value: 'hotel_stay', label: 'Hotels & Stays', description: 'Hotels, homestays & lodges' },
+  { value: 'vehicle_fleet', label: 'Vehicles & Fleet', description: 'Buses, Sumo, cruisers & charter vehicles' },
   { value: 'real_estate', label: 'Real Estate', description: 'Rentals, sales & plots' },
   { value: 'public_civic', label: 'Civic & Public', description: 'Hospitals, offices & utilities' },
   { value: 'general', label: 'Local Services', description: 'General businesses & professionals' },

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
 import {
+  Bus,
   Check,
   ChevronDown,
   Filter,
@@ -63,6 +64,10 @@ interface FilterDrawerModalProps {
   onClearAll: () => void;
   matchingCount: number;
   hubName?: string;
+  selectedVertical?: string;
+  onSelectVertical?: (vertical: string) => void;
+  activeVerticalAttributes?: string[];
+  onToggleVerticalAttribute?: (attrKey: string) => void;
 }
 
 export function FilterDrawerModal({
@@ -92,6 +97,10 @@ export function FilterDrawerModal({
   onClearAll,
   matchingCount,
   hubName = 'Churachandpur',
+  selectedVertical = 'all',
+  onSelectVertical,
+  activeVerticalAttributes = [],
+  onToggleVerticalAttribute,
 }: FilterDrawerModalProps) {
   const isHydrated = useHydrated();
   useModalLock(Boolean(open), onClose);
@@ -232,15 +241,39 @@ export function FilterDrawerModal({
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => onSelectCategory('all')}
+                onClick={() => {
+                  onSelectCategory('all');
+                  onSelectVertical?.('all');
+                }}
                 className={`px-3 py-2 rounded-xl border text-left font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
-                  selectedCategory === 'all'
+                  selectedCategory === 'all' && selectedVertical !== 'vehicle_fleet'
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
                     : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:bg-[var(--ps-surface-alt)]'
                 }`}
               >
                 All Categories
               </button>
+              {onSelectVertical && (
+                <button
+                  type="button"
+                  data-testid="filter-vertical-vehicle_fleet"
+                  aria-pressed={selectedVertical === 'vehicle_fleet'}
+                  onClick={() => {
+                    const nextVertical =
+                      selectedVertical === 'vehicle_fleet' ? 'all' : 'vehicle_fleet';
+                    onSelectCategory('all');
+                    onSelectVertical(nextVertical);
+                  }}
+                  className={`px-3 py-2 rounded-xl border text-left font-semibold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+                    selectedVertical === 'vehicle_fleet'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
+                      : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:bg-[var(--ps-surface-alt)]'
+                  }`}
+                >
+                  <Bus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Vehicles &amp; Fleet</span>
+                </button>
+              )}
               {isLoadingCategories ? (
                 <CategoryChipsSkeleton count={3} variant="grid" />
               ) : (
@@ -255,13 +288,20 @@ export function FilterDrawerModal({
                     .replace(/-/g, '_') as ListingCategory;
                   const catLabel =
                     cat.name || CATEGORY_LABELS[catKey] || catKey;
+                  const isCatSelected =
+                    selectedCategory === catKey && selectedVertical !== 'vehicle_fleet';
                   return (
                     <button
                       key={cat.id || catKey}
                       type="button"
-                      onClick={() => onSelectCategory(catKey)}
+                      onClick={() => {
+                        if (selectedVertical === 'vehicle_fleet') {
+                          onSelectVertical?.('all');
+                        }
+                        onSelectCategory(catKey);
+                      }}
                       className={`px-3 py-2 rounded-xl border text-left font-semibold transition-colors truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
-                        selectedCategory === catKey
+                        isCatSelected
                           ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-accent)]'
                           : 'bg-[var(--ps-bg)] text-[var(--ps-text)] border-[var(--ps-border)] hover:bg-[var(--ps-surface-alt)]'
                       }`}
@@ -272,6 +312,48 @@ export function FilterDrawerModal({
                 })
               )}
             </div>
+            {selectedVertical === 'vehicle_fleet' && onToggleVerticalAttribute && (
+              <div
+                data-testid="filter-drawer-vehicle-fleet-chips"
+                className="flex flex-wrap gap-1.5 pt-1"
+              >
+                {[
+                  { key: 'fixed_route', label: 'Fixed Route' },
+                  { key: 'charter_hire', label: 'Charter / Hire' },
+                  { key: 'verified', label: 'Verified' },
+                ].map((chip) => {
+                  const active =
+                    chip.key === 'verified'
+                      ? Boolean(verifiedOnly || activeVerticalAttributes.includes(chip.key))
+                      : activeVerticalAttributes.includes(chip.key);
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      aria-pressed={active}
+                      data-testid={`filter-drawer-vehicle-attr-${chip.key}`}
+                      onClick={() => {
+                        if (chip.key === 'verified') {
+                          onChangeVerifiedOnly(!verifiedOnly);
+                          if (activeVerticalAttributes.includes('verified')) {
+                            onToggleVerticalAttribute('verified');
+                          }
+                        } else {
+                          onToggleVerticalAttribute(chip.key);
+                        }
+                      }}
+                      className={`px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] ${
+                        active
+                          ? 'bg-[var(--ps-accent)]/15 text-[var(--ps-accent)] border-[var(--ps-accent)]/50'
+                          : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border-[var(--ps-border)] hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* 2. Real Estate Property Type Custom Dropdown (when Real Estate or All is selected) */}

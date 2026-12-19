@@ -15,6 +15,7 @@ import {
   ImagePlus,
   KeyRound,
   Loader2,
+  Lock,
   MapPin,
   Phone,
   Plus,
@@ -200,7 +201,35 @@ export function VehicleFleetCalendarManager({
   const { hubs, activeHub } = useHub();
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const { entitlements } = useEffectiveEntitlements(authUser?.id, null);
-  const maxVehicleListingsLimit = getVehicleSlotLimit(entitlements);
+  const maxVehicleListingsLimit = useMemo(() => {
+    const entAny = (entitlements ?? null) as {
+      max_vehicle_listings?: number | null;
+      limits?: {
+        max_vehicle_listings?: number | null;
+        max_bookable_resources?: number | null;
+      } | null;
+    } | null;
+    const limitVal = entAny?.limits?.max_vehicle_listings;
+    if (limitVal !== undefined) {
+      if (limitVal === null) return -1;
+      if (typeof limitVal === 'number') return limitVal < 0 ? -1 : limitVal;
+    }
+    const topLevelVal = entAny?.max_vehicle_listings;
+    if (topLevelVal !== undefined) {
+      if (topLevelVal === null) return -1;
+      if (typeof topLevelVal === 'number') {
+        return topLevelVal < 0 ? -1 : topLevelVal;
+      }
+    }
+    return getVehicleSlotLimit(entitlements);
+  }, [entitlements]);
+  const canUseSeatBuilder = Boolean(
+    entitlements?.is_super_admin_bypass ||
+      (entitlements as { can_use_seat_builder?: boolean | null } | null)
+        ?.can_use_seat_builder ||
+      (entitlements?.features as Record<string, unknown> | undefined)
+        ?.seat_builder
+  );
   const [innerTab, setInnerTab] = useState<'listing' | 'calendar'>('listing');
   const activeView = viewMode === 'both' ? innerTab : viewMode;
 
@@ -1452,9 +1481,7 @@ export function VehicleFleetCalendarManager({
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)]">
                 Quota: {myListings.length} /{' '}
-                {maxVehicleListingsLimit < 0
-                  ? 'Unlimited'
-                  : maxVehicleListingsLimit}
+                {maxVehicleListingsLimit < 0 ? '∞' : maxVehicleListingsLimit}
               </span>
               {selectedListingId !== 'new' && (
                 <Link
@@ -1810,49 +1837,78 @@ export function VehicleFleetCalendarManager({
           >
             <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold text-[var(--ps-text)]">
               <span className="flex items-center gap-1.5">
-                <Users className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                {canUseSeatBuilder ? (
+                  <Users className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5 text-[var(--ps-text-muted)]" />
+                )}
                 Seat Matrix{seatLayout ? ` · ${countSeats(seatLayout)} seats` : ''}
               </span>
               <span className="text-[10px] font-semibold text-[var(--ps-text-muted)] group-open:hidden">
-                Tap to edit
+                {canUseSeatBuilder ? 'Tap to edit' : 'Locked'}
               </span>
             </summary>
-            <div className="pt-2 space-y-2">
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Customers pick exact seats from this layout. Start from a preset,
-                then tap any seat to turn it into an aisle or gap.
-              </p>
-              <VehicleSeatMatrix
-                layout={seatLayout}
-                onChange={(next) => {
-                  setSeatLayout(next);
-                  const seats = countSeats(next);
-                  if (seats > 0) {
-                    setTotalSeats(String(seats));
-                    setAvailableSeats((prev) =>
-                      Number(prev) > seats || !prev ? String(seats) : prev
-                    );
-                  }
-                }}
-                testId="fleet-seat-matrix"
-              />
-              {!seatLayout && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const preset = buildSeatPreset(
-                      suggestSeatPreset(vehicleCategory, Number(totalSeats) || 0)
-                    );
-                    setSeatLayout(preset);
-                    setTotalSeats(String(countSeats(preset)));
+            {canUseSeatBuilder ? (
+              <div className="pt-2 space-y-2">
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Customers pick exact seats from this layout. Start from a preset,
+                  then tap any seat to turn it into an aisle or gap.
+                </p>
+                <VehicleSeatMatrix
+                  layout={seatLayout}
+                  onChange={(next) => {
+                    setSeatLayout(next);
+                    const seats = countSeats(next);
+                    if (seats > 0) {
+                      setTotalSeats(String(seats));
+                      setAvailableSeats((prev) =>
+                        Number(prev) > seats || !prev ? String(seats) : prev
+                      );
+                    }
                   }}
-                  data-testid="fleet-seat-suggest-btn"
-                  className="min-h-[44px] w-full rounded-xl border border-dashed border-[var(--ps-accent)]/50 text-xs font-bold text-[var(--ps-accent)] cursor-pointer"
+                  testId="fleet-seat-matrix"
+                />
+                {!seatLayout && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const preset = buildSeatPreset(
+                        suggestSeatPreset(vehicleCategory, Number(totalSeats) || 0)
+                      );
+                      setSeatLayout(preset);
+                      setTotalSeats(String(countSeats(preset)));
+                    }}
+                    data-testid="fleet-seat-suggest-btn"
+                    className="min-h-[44px] w-full rounded-xl border border-dashed border-[var(--ps-accent)]/50 text-xs font-bold text-[var(--ps-accent)] cursor-pointer"
+                  >
+                    Suggest a layout for this vehicle
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div
+                data-testid="fleet-seat-matrix-locked"
+                className="mt-2 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <Lock className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)] mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold text-[var(--ps-text)]">
+                      2D Bus &amp; Coach Seat Map Builder Locked
+                    </p>
+                    <p className="text-[11px] text-[var(--ps-text-muted)]">
+                      Upgrade to a Vehicles &amp; Fleet plan or stack an add-on with Seat Builder enabled to configure custom seat layouts.
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href="/pricing"
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 transition-colors"
                 >
-                  Suggest a layout for this vehicle
-                </button>
-              )}
-            </div>
+                  Upgrade Plan →
+                </Link>
+              </div>
+            )}
           </details>
 
           {/* Rates */}

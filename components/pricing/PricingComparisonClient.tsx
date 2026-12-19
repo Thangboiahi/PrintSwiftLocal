@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
+  Car,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -142,6 +143,8 @@ export interface PublicComparisonPlan {
   can_accept_bookings: boolean;
   can_use_seat_builder: boolean;
   max_bookable_resources: number;
+  vehicle_fleet_enabled?: boolean;
+  max_vehicle_listings?: number | null;
   max_gallery_photos: number;
   max_360_views: number;
   can_use_pos: boolean;
@@ -295,11 +298,32 @@ export function normalizePublicComparisonPlans(
           ? row.can_post_bulletin
           : ent.bulletins.enabled || rawBulletinQuota > 0;
       const bulletinQuota = canPostBulletin ? rawBulletinQuota : 0;
+      const entLimitsRaw =
+        entRaw.limits && typeof entRaw.limits === 'object'
+          ? (entRaw.limits as Record<string, unknown>)
+          : {};
+      const rowLimitsRaw =
+        row.limits && typeof row.limits === 'object'
+          ? (row.limits as Record<string, unknown>)
+          : {};
+      const entFeaturesRaw =
+        entRaw.features && typeof entRaw.features === 'object'
+          ? (entRaw.features as Record<string, unknown>)
+          : {};
+      const rowFeaturesRaw =
+        row.features && typeof row.features === 'object'
+          ? (row.features as Record<string, unknown>)
+          : {};
       const canAcceptBookings =
         typeof row.can_accept_bookings === 'boolean'
           ? row.can_accept_bookings
           : Boolean(ent.bookings.enabled);
-      const canUseSeatBuilder = Boolean(row.can_use_seat_builder);
+      const canUseSeatBuilder = Boolean(
+        row.can_use_seat_builder ||
+          entRaw.can_use_seat_builder ||
+          entFeaturesRaw.seat_builder ||
+          rowFeaturesRaw.seat_builder
+      );
       const maxBookableResources = Math.max(
         0,
         Number(
@@ -346,6 +370,44 @@ export function normalizePublicComparisonPlans(
       );
       const resolvedSortOrder = Number(row.sort_order ?? row.display_order ?? 999);
 
+      const isVehicleFleetPlan = Boolean(
+        hydratedState.applicable_root_keys.includes('vehicle_fleet') ||
+          entFeaturesRaw.vehicle_fleet_listings ||
+          rowFeaturesRaw.vehicle_fleet_listings ||
+          (hydratedState as unknown as { vehicle_fleet_listings?: boolean })
+            .vehicle_fleet_listings ||
+          /vehicle|fleet|bus|sumo|cruiser/i.test(
+            `${String(row.slug || '')} ${String(row.title || row.name || '')} ${roleVerticalBadge}`
+          )
+      );
+      const rawVehicleLimit =
+        entLimitsRaw.max_vehicle_listings !== undefined
+          ? entLimitsRaw.max_vehicle_listings
+          : rowLimitsRaw.max_vehicle_listings !== undefined
+            ? rowLimitsRaw.max_vehicle_listings
+            : entRaw.max_vehicle_listings !== undefined
+              ? entRaw.max_vehicle_listings
+              : undefined;
+      let resolvedMaxVehicleListings: number | null = 0;
+      if (isDefaultFree) {
+        resolvedMaxVehicleListings = 0;
+      } else if (rawVehicleLimit !== undefined) {
+        resolvedMaxVehicleListings =
+          rawVehicleLimit === null || Number(rawVehicleLimit) < 0
+            ? null
+            : Math.max(0, Math.round(Number(rawVehicleLimit) || 0));
+      } else if (isVehicleFleetPlan) {
+        resolvedMaxVehicleListings =
+          maxBookableResources > 0 ? maxBookableResources : null;
+      } else {
+        resolvedMaxVehicleListings = 0;
+      }
+      const vehicleFleetEnabled = Boolean(
+        isVehicleFleetPlan ||
+          resolvedMaxVehicleListings === null ||
+          resolvedMaxVehicleListings > 0
+      );
+
       return {
         id,
         slug: String(row.slug || ''),
@@ -380,6 +442,8 @@ export function normalizePublicComparisonPlans(
         can_accept_bookings: canAcceptBookings,
         can_use_seat_builder: canUseSeatBuilder,
         max_bookable_resources: maxBookableResources,
+        vehicle_fleet_enabled: vehicleFleetEnabled,
+        max_vehicle_listings: resolvedMaxVehicleListings,
         max_gallery_photos: galleryCap,
         max_360_views: views360Cap,
         can_use_pos:
@@ -423,6 +487,111 @@ export function normalizePublicComparisonPlans(
       };
     })
     .sort(sortPlansCanonical);
+}
+
+function resolvePlanVehicleSlots(plan: PublicComparisonPlan): {
+  enabled: boolean;
+  unlimited: boolean;
+  value: number;
+  hasSeatBuilder: boolean;
+} {
+  const entRaw = (plan.entitlements ?? {}) as unknown as Record<string, unknown>;
+  const limitsRaw =
+    entRaw.limits && typeof entRaw.limits === 'object'
+      ? (entRaw.limits as Record<string, unknown>)
+      : {};
+  const featuresRaw =
+    entRaw.features && typeof entRaw.features === 'object'
+      ? (entRaw.features as Record<string, unknown>)
+      : {};
+  const ps = plan.planState as unknown as {
+    vehicle_fleet_listings?: boolean;
+    max_vehicle_listings?: { value: number; unlimited: boolean };
+    can_use_seat_builder?: boolean;
+  };
+  const isVehiclePlan = Boolean(
+    plan.vehicle_fleet_enabled ||
+      ps.vehicle_fleet_listings ||
+      featuresRaw.vehicle_fleet_listings ||
+      (plan.applicable_root_keys || []).includes('vehicle_fleet') ||
+      /vehicle|fleet|bus|sumo|cruiser/i.test(
+        `${plan.slug} ${plan.title} ${plan.roleVerticalBadge}`
+      )
+  );
+  const hasSeatBuilder = Boolean(
+    plan.can_use_seat_builder ||
+      ps.can_use_seat_builder ||
+      entRaw.can_use_seat_builder ||
+      featuresRaw.seat_builder
+  );
+
+  if (limitsRaw.max_vehicle_listings !== undefined) {
+    const raw = limitsRaw.max_vehicle_listings;
+    if (raw === null || Number(raw) < 0) {
+      return { enabled: true, unlimited: true, value: -1, hasSeatBuilder };
+    }
+    const n = Math.max(0, Math.round(Number(raw) || 0));
+    return {
+      enabled: n > 0 || isVehiclePlan,
+      unlimited: false,
+      value: n,
+      hasSeatBuilder,
+    };
+  }
+  if (entRaw.max_vehicle_listings !== undefined) {
+    const raw = entRaw.max_vehicle_listings;
+    if (raw === null || Number(raw) < 0) {
+      return { enabled: true, unlimited: true, value: -1, hasSeatBuilder };
+    }
+    const n = Math.max(0, Math.round(Number(raw) || 0));
+    return {
+      enabled: n > 0 || isVehiclePlan,
+      unlimited: false,
+      value: n,
+      hasSeatBuilder,
+    };
+  }
+  if (plan.max_vehicle_listings !== undefined) {
+    if (plan.max_vehicle_listings === null || plan.max_vehicle_listings < 0) {
+      return { enabled: true, unlimited: true, value: -1, hasSeatBuilder };
+    }
+    if (plan.max_vehicle_listings > 0) {
+      return {
+        enabled: true,
+        unlimited: false,
+        value: plan.max_vehicle_listings,
+        hasSeatBuilder,
+      };
+    }
+  }
+  if (ps.max_vehicle_listings) {
+    if (ps.max_vehicle_listings.unlimited) {
+      return { enabled: true, unlimited: true, value: -1, hasSeatBuilder };
+    }
+    if (ps.max_vehicle_listings.value > 0) {
+      return {
+        enabled: true,
+        unlimited: false,
+        value: ps.max_vehicle_listings.value,
+        hasSeatBuilder,
+      };
+    }
+  }
+  if (isVehiclePlan) {
+    if (plan.max_bookable_resources < 0) {
+      return { enabled: true, unlimited: true, value: -1, hasSeatBuilder };
+    }
+    if (plan.max_bookable_resources > 0) {
+      return {
+        enabled: true,
+        unlimited: false,
+        value: plan.max_bookable_resources,
+        hasSeatBuilder,
+      };
+    }
+    return { enabled: true, unlimited: true, value: -1, hasSeatBuilder };
+  }
+  return { enabled: false, unlimited: false, value: 0, hasSeatBuilder };
 }
 
 function inferBillingCycleFromDays(days: number): PricingBillingCycle {
@@ -1098,6 +1267,7 @@ export function PricingComparisonClient({
         id: r.id,
         label: r.label,
       })),
+      { id: 'vehicle_fleet', label: 'Vehicles & Fleet' },
     ],
     []
   );
@@ -1130,6 +1300,20 @@ export function PricingComparisonClient({
 
   const filteredPlans = useMemo(() => {
     if (selectedRoleFilter === 'all') return basePlans;
+    if (selectedRoleFilter === 'vehicle_fleet') {
+      return basePlans.filter((p) => {
+        if (p.is_default_free) return false;
+        const slots = resolvePlanVehicleSlots(p);
+        const roots = p.applicable_root_keys || [];
+        return Boolean(
+          roots.includes('vehicle_fleet') ||
+            roots.includes('*') ||
+            slots.enabled ||
+            slots.unlimited ||
+            slots.value > 0
+        );
+      });
+    }
     return basePlans.filter((p) =>
       planMatchesSubscribableRole(
         p.applicable_roles,
@@ -1152,6 +1336,9 @@ export function PricingComparisonClient({
       print_suite: 'Print & Digital Suite',
       property_pack: 'Property Slots',
       real_estate_pack: 'Property Slots',
+      vehicle_pack: 'Vehicle / Fleet Slots',
+      vehicle_slots: 'Vehicle / Fleet Slots',
+      fleet_pack: 'Vehicle / Fleet Slots',
       catalogue_items: 'Catalogue Items',
       boost: 'Spotlight Boost',
     };
@@ -1819,6 +2006,13 @@ export function PricingComparisonClient({
             p.planState.max_real_estate_listings.unlimited ||
             p.planState.max_real_estate_listings.value > 0
         );
+        const anyVehicleSlots = filteredPlans.some((p) => {
+          const slots = resolvePlanVehicleSlots(p);
+          return slots.unlimited || slots.value > 0;
+        });
+        const anySeatBuilder = filteredPlans.some(
+          (p) => resolvePlanVehicleSlots(p).hasSeatBuilder
+        );
         const anyShopItems = filteredPlans.some(
           (p) =>
             p.planState.shop_basket_checkout &&
@@ -2177,6 +2371,61 @@ export function PricingComparisonClient({
                           )}
                         </td>
                       ))}
+                    </tr>
+                  )}
+
+                  {anyVehicleSlots && (
+                    <tr data-testid="pricing-matrix-row-vehicle-slots">
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>Vehicle &amp; Fleet Slots</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Account-wide
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => {
+                        const slots = resolvePlanVehicleSlots(p);
+                        return (
+                          <td key={p.id} className="py-3 px-4 font-mono font-bold">
+                            {slots.unlimited ? (
+                              <span>Unlimited</span>
+                            ) : slots.value > 0 ? (
+                              <span>{slots.value}</span>
+                            ) : (
+                              <span className="font-sans text-[var(--ps-text-muted)]">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  )}
+
+                  {anySeatBuilder && (
+                    <tr data-testid="pricing-matrix-row-seat-builder">
+                      <td className="py-3 px-4 font-bold text-[var(--ps-text)]">
+                        <div>2D Seat Map Builder</div>
+                        <div className="text-[10px] font-medium text-[var(--ps-text-muted)]">
+                          Bus, coach &amp; venue seating layouts
+                        </div>
+                      </td>
+                      {filteredPlans.map((p) => {
+                        const slots = resolvePlanVehicleSlots(p);
+                        return (
+                          <td key={p.id} className="py-3 px-4">
+                            {slots.hasSeatBuilder ? (
+                              <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="h-4 w-4" />
+                                <span>Included</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[var(--ps-text-muted)]">
+                                <Minus className="h-4 w-4" />
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                   )}
 
@@ -2579,9 +2828,13 @@ export function PricingComparisonClient({
                       ? Printer
                       : normType === 'property_pack' || normType === 'real_estate_pack'
                         ? Home
-                        : normType === 'boost'
-                          ? Sparkles
-                          : Layers;
+                        : normType === 'vehicle_pack' ||
+                            normType === 'vehicle_slots' ||
+                            normType === 'fleet_pack'
+                          ? Car
+                          : normType === 'boost'
+                            ? Sparkles
+                            : Layers;
             const isBusy =
               addon.livePlan && checkingOutPlanId === addon.livePlan.id;
             const eligibilityLabel =

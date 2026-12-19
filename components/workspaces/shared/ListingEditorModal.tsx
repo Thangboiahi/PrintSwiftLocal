@@ -969,7 +969,6 @@ export function ListingEditorModal({
               halls_venues: false,
               study_desks: false,
               hotel_rooms: false,
-              fleet_routes: false,
               ticketed_events: false,
             };
 
@@ -1123,7 +1122,6 @@ export function ListingEditorModal({
             halls_venues: false,
             study_desks: false,
             hotel_rooms: false,
-            fleet_routes: false,
             ticketed_events: false,
           };
         }
@@ -1814,7 +1812,6 @@ export function ListingEditorModal({
       halls_venues: false,
       study_desks: false,
       hotel_rooms: false,
-      fleet_routes: false,
       ticketed_events: false,
     };
 
@@ -3301,12 +3298,13 @@ export function ListingEditorModal({
     );
   }
 
-  // Exclude real_estate and public_civic from commercial business form
+  // Exclude real_estate, public_civic, and vehicle_fleet from commercial storefront form
   const selectableVerticals = VERTICAL_OPTIONS.filter(
     (opt) =>
       (opt.value !== 'real_estate' ||
         initialListing?.listing_vertical === 'real_estate') &&
-      opt.value !== 'public_civic'
+      opt.value !== 'public_civic' &&
+      (opt.value as string) !== 'vehicle_fleet'
   );
 
   const activeVerticalMeta =
@@ -3685,6 +3683,21 @@ export function ListingEditorModal({
                           </button>
                         );
                       })}
+                    </div>
+                    <div
+                      data-testid="step1-vehicle-fleet-handoff"
+                      className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span className="font-medium text-[var(--ps-text-muted)]">
+                        Listing a Bus, Sumo, Cruiser, or Charter Vehicle?
+                      </span>
+                      <Link
+                        href="/workspace/owner?tab=vehicles"
+                        onClick={() => onClose()}
+                        className="inline-flex items-center gap-1 font-extrabold text-[var(--ps-accent)] hover:underline whitespace-nowrap"
+                      >
+                        <span>Open Vehicles &amp; Fleet Schedule →</span>
+                      </Link>
                     </div>
                     {isFreeDirectoryMode && formEntitlements && (
                       <div

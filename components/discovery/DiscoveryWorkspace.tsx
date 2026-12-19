@@ -323,6 +323,64 @@ const DEFAULT_CATEGORY_COLOR = {
   text: '#ffffff',
 };
 
+type ExploreVehicleRow = VehicleListingRecord & {
+  vehicle_reg_no?: string | null;
+  available_seats?: number | null;
+  destination_hub_ids?: string[] | null;
+  features?: string[] | null;
+};
+
+type ExploreDirectoryListing = Listing & {
+  entityKind?: 'listing' | 'vehicle';
+  detailHref?: string;
+  vehicleData?: ExploreVehicleRow;
+};
+
+function isVehicleFleetListing(item: Listing | null | undefined): boolean {
+  if (!item) return false;
+  const ext = item as ExploreDirectoryListing;
+  return (
+    ext.entityKind === 'vehicle' ||
+    (item.listing_vertical as string) === 'vehicle_fleet'
+  );
+}
+
+function hasValidVehicleCoords(lat: unknown, lng: unknown): boolean {
+  if (lat === null || lat === undefined || lng === null || lng === undefined) {
+    return false;
+  }
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  return (
+    Number.isFinite(nLat) &&
+    Number.isFinite(nLng) &&
+    Math.abs(nLat) > 0.0001 &&
+    Math.abs(nLng) > 0.0001 &&
+    Math.abs(nLat) <= 90 &&
+    Math.abs(nLng) <= 180
+  );
+}
+
+function formatVehicleRateShort(veh: ExploreVehicleRow): string {
+  if (veh.rate_daily_inr && Number(veh.rate_daily_inr) > 0) {
+    return `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/day`;
+  }
+  if (veh.rate_hourly_inr && Number(veh.rate_hourly_inr) > 0) {
+    return `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/hr`;
+  }
+  if (veh.rate_per_km_inr && Number(veh.rate_per_km_inr) > 0) {
+    return `₹${Number(veh.rate_per_km_inr).toLocaleString('en-IN')}/km`;
+  }
+  if (
+    Array.isArray(veh.fixed_routes) &&
+    veh.fixed_routes.length > 0 &&
+    Number(veh.fixed_routes[0]?.fare_inr) > 0
+  ) {
+    return `From ₹${Number(veh.fixed_routes[0].fare_inr).toLocaleString('en-IN')}`;
+  }
+  return 'Custom Charter';
+}
+
 const DESKTOP_PANEL_OPEN_STORAGE_KEY =
   'printswift_local_desktop_panel_open_v1';
 const SPLIT_PCT_STORAGE_KEY = 'printswift_local_split_pct_v1';
@@ -1326,7 +1384,8 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
 
   const colors = CATEGORY_COLORS[listing.category] ?? DEFAULT_CATEGORY_COLOR;
   const bgColor = colors?.bg || '#3b82f6';
-  const categoryLabel = CATEGORY_LABELS[listing.category] || 'Listing';
+  const categoryLabel =
+    CATEGORY_LABELS[listing.category] || String(listing.category || 'Listing');
   const normalizedMarkerCoords = normalizeListingCoordinates(listing);
   const rawLat = normalizedMarkerCoords?.lat ?? 24.3335;
   const rawLng = normalizedMarkerCoords?.lng ?? 93.6978;
@@ -1337,8 +1396,9 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
   const caps = resolveListingLiveCapabilities(listing, printProfile);
   const resolvedVertical = caps.vertical;
 
+  const isVehiclePin = isVehicleFleetListing(listing);
   const isRealEstatePin =
-    isRealEstateMode || resolvedVertical === 'real_estate';
+    !isVehiclePin && (isRealEstateMode || resolvedVertical === 'real_estate');
   const showExactPin = summary.show_exact_pin !== false;
   const isApproxRealEstatePin = isRealEstatePin && !showExactPin;
   const safePosition = useMemo(
@@ -1351,6 +1411,51 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
 
   const { iconSpec, markerTitle, markerZIndex } = useMemo(() => {
     const cleanTitle = listing.title.replace(/^\[SAMPLE\]\s*/i, '');
+
+    if (isVehiclePin) {
+      const veh = (listing as ExploreDirectoryListing).vehicleData;
+      const shortRate = veh
+        ? veh.rate_daily_inr && Number(veh.rate_daily_inr) > 0
+          ? `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/d`
+          : veh.rate_hourly_inr && Number(veh.rate_hourly_inr) > 0
+            ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/h`
+            : veh.rate_per_km_inr && Number(veh.rate_per_km_inr) > 0
+              ? `₹${Number(veh.rate_per_km_inr).toLocaleString('en-IN')}/km`
+              : Array.isArray(veh.fixed_routes) && veh.fixed_routes.length > 0 && Number(veh.fixed_routes[0]?.fare_inr) > 0
+                ? `₹${Number(veh.fixed_routes[0].fare_inr).toLocaleString('en-IN')}`
+                : 'Hire'
+        : 'Hire';
+      return {
+        iconSpec: buildPricePillSvgIcon({
+          text: `${cleanTitle.slice(0, 14)} · ${shortRate}`,
+          iconKey: 'car',
+          fillColor: isSelected
+            ? '#fbbf24'
+            : isHovered
+              ? '#ffffff'
+              : '#0f172a',
+          textColor: isSelected
+            ? '#020617'
+            : isHovered
+              ? '#0f172a'
+              : '#fcd34d',
+          borderColor: isSelected
+            ? '#020617'
+            : isHovered
+              ? '#0f172a'
+              : '#ffffff',
+          ringColor: isSelected
+            ? 'rgba(251,191,36,0.75)'
+            : veh?.is_verified
+              ? 'rgba(16,185,129,0.65)'
+              : null,
+          isSelected,
+          isHovered,
+        }),
+        markerTitle: `${cleanTitle} — ${listing.locality} (${shortRate})`,
+        markerZIndex: isSelected ? 999 : isHovered ? 850 : 620,
+      };
+    }
 
     if (isRealEstatePin) {
       const rawRec = listing as unknown as Record<string, unknown>;
@@ -1530,6 +1635,7 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
     summary,
     caps,
     resolvedVertical,
+    isVehiclePin,
     isRealEstatePin,
     isApproxRealEstatePin,
     isSelected,
@@ -2268,7 +2374,7 @@ export function DiscoveryWorkspace({
   const [selectedCategory, setSelectedCategory] = useState<
     ListingCategory | 'all' | 'vehicles'
   >('all');
-  const [vehicleListings, setVehicleListings] = useState<VehicleListingRecord[]>(
+  const [vehicleListings, setVehicleListings] = useState<ExploreVehicleRow[]>(
     []
   );
   const [isVehiclesLoading, setIsVehiclesLoading] = useState<boolean>(false);
@@ -2467,7 +2573,7 @@ export function DiscoveryWorkspace({
     };
   }, [activeHubId]);
 
-  // Phase 63-B & 68-B: Load active Vehicle Listings scoped to activeHub (origin or inter-hub destination)
+  // Load active Vehicle Listings scoped to activeHub using live columns only (never paid_until)
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
     let active = true;
@@ -2477,33 +2583,31 @@ export function DiscoveryWorkspace({
         let vehicleQuery = supabase
           .from('vehicle_listings')
           .select(
-            'id, vehicle_id, owner_id, driver_id, vehicle_type_id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, features, thumbnail_url, image_urls, panorama_url, is_active, is_verified, origin_hub_id, destination_hub_ids, category_id, locality_id, created_at, updated_at'
+            'id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, thumbnail_url, image_urls, is_active, is_verified, origin_hub_id, vehicle_reg_no, available_seats, owner_id'
           )
           .eq('is_active', true);
 
         if (activeHubId && !activeHubId.startsWith('fallback-')) {
-          vehicleQuery = vehicleQuery.or(
-            `origin_hub_id.eq.${activeHubId},destination_hub_ids.cs.{${activeHubId}}`
-          );
+          vehicleQuery = vehicleQuery.eq('origin_hub_id', activeHubId);
         }
 
         const [hideSample, res] = await Promise.all([
           fetchHideSampleDataFlag(),
           vehicleQuery
             .order('is_verified', { ascending: false })
-            .order('created_at', { ascending: false })
+            .order('title', { ascending: true })
             .limit(80),
         ]);
         if (!active || res.error) return;
-        const rows = ((res.data || []) as VehicleListingRecord[]).filter(
+        const rows = ((res.data || []) as ExploreVehicleRow[]).filter(
           (v) =>
             !hideSample || !String(v.title || '').trim().toUpperCase().startsWith('[SAMPLE]')
         );
         setVehicleListings(
           rows.map((v) => ({
             ...v,
-            lat: Number(v.lat || activeHubCenterLat),
-            lng: Number(v.lng || activeHubCenterLng),
+            lat: hasValidVehicleCoords(v.lat, v.lng) ? Number(v.lat) : 0,
+            lng: hasValidVehicleCoords(v.lat, v.lng) ? Number(v.lng) : 0,
             total_seats: Number(v.total_seats || 4),
             advance_percent: Number(v.advance_percent || 20),
           }))
@@ -2518,7 +2622,7 @@ export function DiscoveryWorkspace({
     return () => {
       active = false;
     };
-  }, [activeHubId, activeHubCenterLat, activeHubCenterLng]);
+  }, [activeHubId]);
   const [isDesktopCategoriesExpanded, setIsDesktopCategoriesExpanded] =
     useState(false);
   const [selectedPropertyType, setSelectedPropertyType] = useState<
@@ -3992,8 +4096,12 @@ export function DiscoveryWorkspace({
         setShowCivicOnMap(true);
         setShowCivicInList(true);
       }
-      if (verticalParam && isValidListingVertical(verticalParam)) {
-        setSelectedVertical(verticalParam);
+      if (
+        verticalParam &&
+        (isValidListingVertical(verticalParam) ||
+          verticalParam === 'vehicle_fleet')
+      ) {
+        setSelectedVertical(verticalParam as ExploreVerticalFilter);
         setActiveVerticalAttributes(parsedAttrs);
       } else if (parsedAttrs.length > 0) {
         // F3: `?attr=for_rent` without `vertical` → infer the owning vertical so the
@@ -5156,6 +5264,10 @@ export function DiscoveryWorkspace({
   const handleSelectDiscoveryCategory = useCallback(
     (cat: ListingCategory | 'all' | 'vehicles') => {
       setSelectedCategory(cat);
+      if ((selectedVertical as string) === 'vehicle_fleet') {
+        setSelectedVertical('all');
+        setActiveVerticalAttributes([]);
+      }
       setSelectedSubcategoryId(null);
       setSelectedPrintCapability('all');
       setSelectedListingId(null);
@@ -5165,7 +5277,7 @@ export function DiscoveryWorkspace({
         setSelectedPropertyType('all');
       }
     },
-    []
+    [selectedVertical]
   );
 
   // v16b: Resolve active L1 System Root node from selectedVertical (preferred) or legacy selectedCategory
@@ -5374,7 +5486,27 @@ export function DiscoveryWorkspace({
     getCategorySubtreeSlugsOrIds,
   ]);
 
-  // Filtered Vehicle Listings (by search query & locality)
+  const isVehicleFleetVertical =
+    (selectedVertical as string) === 'vehicle_fleet';
+
+  const vehicleIdSet = useMemo(
+    () => new Set(vehicleListings.map((v) => v.id)),
+    [vehicleListings]
+  );
+
+  const isVehicleId = useCallback(
+    (id: string | null | undefined) => Boolean(id && vehicleIdSet.has(id)),
+    [vehicleIdSet]
+  );
+
+  const navigateToVehicleDetail = useCallback(
+    (id: string) => {
+      router.push(`/vehicles/${encodeURIComponent(id)}`);
+    },
+    [router]
+  );
+
+  // Filtered Vehicle Listings (by search query, locality, verified, and vehicle_fleet quick chips)
   const filteredVehicleListings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return vehicleListings.filter((v) => {
@@ -5393,16 +5525,114 @@ export function DiscoveryWorkspace({
       ) {
         return false;
       }
+      if ((verifiedOnly || verifiedBoostedOnly) && !v.is_verified) {
+        return false;
+      }
+      if (isVehicleFleetVertical && activeVerticalAttributes.length > 0) {
+        for (const attrKey of activeVerticalAttributes) {
+          if (attrKey === 'verified' && !v.is_verified) {
+            return false;
+          }
+          if (
+            attrKey === 'fixed_route' &&
+            v.booking_mode !== 'per_seat' &&
+            v.booking_mode !== 'both' &&
+            !(Array.isArray(v.fixed_routes) && v.fixed_routes.length > 0)
+          ) {
+            return false;
+          }
+          if (
+            attrKey === 'charter_hire' &&
+            v.booking_mode !== 'full_vehicle' &&
+            v.booking_mode !== 'both' &&
+            v.pricing_model !== 'per_hour' &&
+            v.pricing_model !== 'per_day' &&
+            v.pricing_model !== 'per_km'
+          ) {
+            return false;
+          }
+        }
+      }
       if (!q) return true;
       return (
         String(v.title || '').toLowerCase().includes(q) ||
         String(v.stand_locality || '').toLowerCase().includes(q) ||
         String(v.description || '').toLowerCase().includes(q) ||
+        String(v.vehicle_reg_no || '').toLowerCase().includes(q) ||
+        (Array.isArray(v.fixed_routes) &&
+          v.fixed_routes.some((r) =>
+            `${r?.from || ''} ${r?.to || ''}`.toLowerCase().includes(q)
+          )) ||
         (Array.isArray(v.features) &&
-          v.features.some((f) => f.toLowerCase().includes(q)))
+          v.features.some((f) => String(f || '').toLowerCase().includes(q)))
       );
     });
-  }, [vehicleListings, searchQuery, selectedLocality, myAreaOnly, favoriteLocalities]);
+  }, [
+    vehicleListings,
+    searchQuery,
+    selectedLocality,
+    myAreaOnly,
+    favoriteLocalities,
+    verifiedOnly,
+    verifiedBoostedOnly,
+    isVehicleFleetVertical,
+    activeVerticalAttributes,
+  ]);
+
+  const normalizedVehicleDirectoryListings = useMemo<ExploreDirectoryListing[]>(
+    () =>
+      filteredVehicleListings
+        .filter((v) => hasValidVehicleCoords(v.lat, v.lng))
+        .map((v) => {
+          const thumbUrl = v.thumbnail_url
+            ? resolveRemoteMediaUrl(v.thumbnail_url) || undefined
+            : undefined;
+          const gallery = Array.isArray(v.image_urls)
+            ? v.image_urls
+                .map((u) => resolveRemoteMediaUrl(u))
+                .filter((u): u is string => Boolean(u))
+            : [];
+          const numericPrice = Number(
+            v.rate_daily_inr ||
+              v.rate_hourly_inr ||
+              v.rate_per_km_inr ||
+              (Array.isArray(v.fixed_routes) && v.fixed_routes[0]?.fare_inr
+                ? v.fixed_routes[0].fare_inr
+                : 0)
+          );
+          return {
+            id: v.id,
+            hub_id: v.origin_hub_id || activeHubId || undefined,
+            ownerId: v.owner_id || '',
+            title: v.title || 'Vehicle',
+            category: 'Vehicles & Fleet' as unknown as ListingCategory,
+            subcategory:
+              v.booking_mode === 'per_seat'
+                ? 'Fixed Route'
+                : v.booking_mode === 'both'
+                  ? 'Fixed Route & Charter'
+                  : 'Charter / Hire',
+            listing_vertical:
+              'vehicle_fleet' as unknown as Listing['listing_vertical'],
+            locality: v.stand_locality || activeHubName,
+            address: v.stand_locality || activeHubName,
+            coordinates: { lat: Number(v.lat), lng: Number(v.lng) },
+            shortDescription: v.description || formatVehicleRateShort(v),
+            fullDescription: v.description || '',
+            coverImage: thumbUrl,
+            galleryImages: gallery,
+            status: 'published',
+            verificationStatus: v.is_verified ? 'verified_demo' : 'unverified',
+            rating: 0,
+            reviewCount: 0,
+            price: Number.isFinite(numericPrice) ? numericPrice : 0,
+            entityKind: 'vehicle',
+            detailHref: `/vehicles/${encodeURIComponent(v.id)}`,
+            vehicleData: v,
+          } as unknown as ExploreDirectoryListing;
+        }),
+    [filteredVehicleListings, activeHubId, activeHubName]
+  );
 
   // Search Suggestions (listings, categories, localities across published directory)
   const searchSuggestions = useMemo(() => {
@@ -5469,7 +5699,9 @@ export function DiscoveryWorkspace({
   // Keeps ALL filtered hub listings mounted steadily on the map without viewport-bounds cropping
   // or mapCenter re-sorting, so panning NEVER unmounts/remounts unchanged map markers or polygons.
   const filteredHubListings = useMemo(() => {
-    if (selectedCategory === 'vehicles') return [];
+    if (selectedCategory === 'vehicles' || isVehicleFleetVertical) {
+      return normalizedVehicleDirectoryListings;
+    }
     const activeLifecyclePool = publishedListings.filter(
       (l) => !l.lifecycle_status || l.lifecycle_status === 'active'
     );
@@ -5498,7 +5730,7 @@ export function DiscoveryWorkspace({
     });
 
     const trimmedQuery = searchQuery.trim();
-    return baseFiltered.filter((l) => {
+    const matchedListings = baseFiltered.filter((l) => {
       const printProf = printProfilesByListingId[l.id] ?? null;
       const vertical = resolveListingVertical(l, Boolean(printProf));
 
@@ -5564,9 +5796,31 @@ export function DiscoveryWorkspace({
       }
       return true;
     });
+
+    if (
+      !isRealEstateMode &&
+      selectedCategory === 'all' &&
+      selectedVertical === 'all' &&
+      !selectedSubcategoryId &&
+      selectedPrintCapability === 'all' &&
+      !has360Only &&
+      !hasCatalogueOnly &&
+      !pickNDropReadyOnly &&
+      !followingOnly &&
+      !openNowOnly &&
+      minRating === 0 &&
+      selectedPropertyType === 'all' &&
+      normalizedVehicleDirectoryListings.length > 0
+    ) {
+      return [...matchedListings, ...normalizedVehicleDirectoryListings];
+    }
+
+    return matchedListings;
   }, [
     publishedListings,
     isRealEstateMode,
+    isVehicleFleetVertical,
+    normalizedVehicleDirectoryListings,
     searchQuery,
     selectedCategory,
     selectedSubcategoryId,
@@ -5686,7 +5940,9 @@ export function DiscoveryWorkspace({
   );
 
   const hiddenCivicMatchCount = useMemo(() => {
-    if (showCivicInList || selectedCategory === 'vehicles') return 0;
+    if (showCivicInList || selectedCategory === 'vehicles' || isVehicleFleetVertical) {
+      return 0;
+    }
     const civicPool = publishedListings.filter(
       (l) =>
         (!l.lifecycle_status || l.lifecycle_status === 'active') &&
@@ -5751,11 +6007,14 @@ export function DiscoveryWorkspace({
     mapCenter,
     searchQuery,
     selectedVertical,
+    isVehicleFleetVertical,
   ]);
 
   // Live area match count preview for the "Search This Area" button when camera has moved
   const liveAreaMatchCount = useMemo(() => {
-    if (selectedCategory === 'vehicles') return filteredVehicleListings.length;
+    if (selectedCategory === 'vehicles' || isVehicleFleetVertical) {
+      return filteredVehicleListings.length;
+    }
     if (!hasCameraMoved) return filteredListings.length;
     const base = filterDiscoveryListings(publishedListings, {
       searchQuery,
@@ -5812,11 +6071,12 @@ export function DiscoveryWorkspace({
     mapCenter,
     selectedPrintCapability,
     printProfilesByListingId,
+    isVehicleFleetVertical,
   ]);
 
   const computeMatchingListingIdsForBounds = useCallback(
     (targetBounds: MapViewportBounds): string[] => {
-      if (selectedCategory === 'vehicles') return [];
+      if (selectedCategory === 'vehicles' || isVehicleFleetVertical) return [];
       const activeLifecyclePool = publishedListings.filter(
         (l) => !l.lifecycle_status || l.lifecycle_status === 'active'
       );
@@ -5938,6 +6198,7 @@ export function DiscoveryWorkspace({
       myAreaOnly,
       favoriteLocalities,
       activeHubLocalityNodes,
+      isVehicleFleetVertical,
     ]
   );
 
@@ -5967,7 +6228,9 @@ export function DiscoveryWorkspace({
     return (
       <div className={`col-span-full ${gridClassName}`}>
         {filteredVehicleListings.map((veh) => {
-          const thumb = resolveRemoteMediaUrl(veh.thumbnail_url || '');
+          const thumb = veh.thumbnail_url
+            ? resolveRemoteMediaUrl(veh.thumbnail_url) || undefined
+            : undefined;
           const cleanTitle = veh.title.replace(/^\[SAMPLE\]\s*/i, '');
           const rateLabel = veh.rate_daily_inr
             ? `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/day`
@@ -6078,7 +6341,7 @@ export function DiscoveryWorkspace({
 
   // Phase 50-B: Trigger targeted single-listing full fetch when a marker or list item is selected
   useEffect(() => {
-    if (!selectedListingId) {
+    if (!selectedListingId || isVehicleId(selectedListingId)) {
       return;
     }
     const selectedId = selectedListingId;
@@ -6121,11 +6384,16 @@ export function DiscoveryWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [selectedListingId, selectedFullListingsById]);
+  }, [selectedListingId, selectedFullListingsById, isVehicleId]);
+
+  const combinedDirectoryLookupPool = useMemo(
+    () => [...activeDirectoryListings, ...normalizedVehicleDirectoryListings],
+    [activeDirectoryListings, normalizedVehicleDirectoryListings]
+  );
 
   const selectedListing = useMemo(() => {
     const baseMatch =
-      activeDirectoryListings.find(
+      combinedDirectoryLookupPool.find(
         (l) =>
           l &&
           l.id === selectedListingId &&
@@ -6135,12 +6403,13 @@ export function DiscoveryWorkspace({
             (l.category as string) === 'real-estate')
       ) || null;
     if (!baseMatch) return null;
+    if (isVehicleFleetListing(baseMatch)) return baseMatch;
     const fullRecord = selectedListingId
       ? selectedFullListingsById[selectedListingId]
       : undefined;
     return fullRecord ? { ...baseMatch, ...fullRecord } : baseMatch;
   }, [
-    activeDirectoryListings,
+    combinedDirectoryLookupPool,
     selectedListingId,
     isRealEstateMode,
     selectedFullListingsById,
@@ -6161,10 +6430,10 @@ export function DiscoveryWorkspace({
 
   const hoveredListing = useMemo(
     () =>
-      activeDirectoryListings.find(
+      combinedDirectoryLookupPool.find(
         (l) => l && l.id === hoveredListingId && hasValidListingCoordinates(l)
       ) || null,
-    [activeDirectoryListings, hoveredListingId]
+    [combinedDirectoryLookupPool, hoveredListingId]
   );
 
   // Map listings derive from filteredHubListings (decoupled from viewport bounds cropping)
@@ -6195,6 +6464,7 @@ export function DiscoveryWorkspace({
     if (
       !isRealEstateMode &&
       selectedCategory !== 'vehicles' &&
+      !isVehicleFleetVertical &&
       !hasExplicitCivicSubFilter
     ) {
       const trimmedQuery = searchQuery.trim();
@@ -6233,6 +6503,7 @@ export function DiscoveryWorkspace({
     selectedLocality,
     verifiedOnly,
     availableOnly,
+    isVehicleFleetVertical,
   ]);
 
   // Separate array strictly for @googlemaps/markerclusterer (excludes selectedListing?.id so active pin is never swallowed by a cluster bubble)
@@ -6616,6 +6887,13 @@ export function DiscoveryWorkspace({
   const startPndFromListingRef = useRef<((listing: Listing) => void) | null>(null);
   const handleStartExploreAction = useCallback(
     (target: UniversalActionTarget) => {
+      if (
+        isVehicleId(target.listingId) ||
+        (target.listingVertical as string) === 'vehicle_fleet'
+      ) {
+        navigateToVehicleDetail(target.listingId);
+        return;
+      }
       if (target.kind === 'pnd') {
         const pool = latestListingsPoolRef.current;
         const listing = pool.find((l) => l.id === target.listingId) ?? null;
@@ -6681,6 +6959,8 @@ export function DiscoveryWorkspace({
       setIsDrawToolboxOpen,
       setActiveDrawTool,
       setMobileSheetState,
+      isVehicleId,
+      navigateToVehicleDetail,
     ]
   );
 
@@ -7038,10 +7318,11 @@ export function DiscoveryWorkspace({
   const handleSelectListing = useCallback(
     (listingId: string) => {
       if (suppressNextMapClickAfterLongPressRef.current) return;
-      const target = activeDirectoryListings.find(
+      const target = combinedDirectoryLookupPool.find(
         (l) => l && l.id === listingId && hasValidListingCoordinates(l)
       );
       if (!target) return;
+      const targetIsVehicle = isVehicleFleetListing(target);
       // While Pick N Drop mode is active, tapping any listing marker routes directly into Point A / Point B and never opens SelectedListingCard
       if (isPickNDropOpen || (isPndPickerMode && pndPickerStep !== 'ready')) {
         setSelectedListingId(null);
@@ -7071,12 +7352,14 @@ export function DiscoveryWorkspace({
       setSummaryModalListing(null);
       setActiveClusterSummary(null);
       setMobileSheetState('collapsed');
-      recordListingInteraction(listingId, 'viewsCount');
+      if (!targetIsVehicle) {
+        recordListingInteraction(listingId, 'viewsCount');
+      }
       handleCenterOnListing(target);
     },
     [
       recordListingInteraction,
-      activeDirectoryListings,
+      combinedDirectoryLookupPool,
       handleCenterOnListing,
       isPickNDropOpen,
       isPndPickerMode,
@@ -7792,6 +8075,133 @@ export function DiscoveryWorkspace({
     const isSaved = savedListingIds.includes(item.id);
     const isHovered = hoveredListingId === item.id;
     const isSelected = selectedListingId === item.id;
+
+    if (isVehicleFleetListing(item)) {
+      const extItem = item as ExploreDirectoryListing;
+      const veh = extItem.vehicleData;
+      const cleanTitle = splitSamplePrefix(item.title).title || item.title;
+      const rawThumb = veh?.thumbnail_url || item.coverImage || undefined;
+      const safeThumb = rawThumb
+        ? resolveRemoteMediaUrl(rawThumb) || undefined
+        : undefined;
+      const rateLabel = veh ? formatVehicleRateShort(veh) : 'View rates';
+      const standLabel = veh?.stand_locality || item.locality || activeHubName;
+      const rawMode = String(
+        veh?.booking_mode || item.booking_mode || ''
+      ).toLowerCase();
+      const modeLabel =
+        rawMode === 'fixed_route' || rawMode === 'fixed'
+          ? 'Fixed Route'
+          : rawMode === 'hybrid'
+            ? 'Fixed + Charter'
+            : rawMode === 'charter' || rawMode === 'charter_hire'
+              ? 'Charter / Hire'
+              : 'Fleet Vehicle';
+      const isVehVerified = Boolean(veh?.is_verified ?? item.isVerified);
+      const seatCount =
+        typeof veh?.total_seats === 'number' && veh.total_seats > 0
+          ? veh.total_seats
+          : null;
+      const detailHref =
+        extItem.detailHref || `/vehicles/${encodeURIComponent(item.id)}`;
+
+      return (
+        <div
+          key={item.id}
+          data-testid={`vehicle-directory-card-${item.id}`}
+          onMouseEnter={() => setHoveredListingId(item.id)}
+          onMouseLeave={() => setHoveredListingId(null)}
+          onClick={() => handleSelectListing(item.id)}
+          className={`group rounded-2xl border bg-[var(--ps-surface)] p-3 transition-all cursor-pointer ${
+            isSelected
+              ? 'border-amber-500 ring-2 ring-amber-500/25 shadow-md'
+              : isHovered
+                ? 'border-[var(--ps-accent)]/60 shadow-sm'
+                : 'border-[var(--ps-border)] hover:border-[var(--ps-accent)]/40'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-slate-900/90 flex items-center justify-center">
+              {safeThumb ? (
+                <img
+                  src={safeThumb}
+                  alt={cleanTitle}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <Bus className="h-6 w-6 text-amber-400" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                  <Bus className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>{modeLabel}</span>
+                </span>
+                {isVehVerified && (
+                  <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                    <span>Verified</span>
+                  </span>
+                )}
+              </div>
+              <h3 className="text-sm font-bold text-[var(--ps-text)] truncate">
+                {cleanTitle}
+              </h3>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                <span className="inline-flex items-center gap-1 truncate max-w-full">
+                  <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{standLabel}</span>
+                </span>
+                {seatCount !== null && (
+                  <span className="inline-flex items-center gap-1 shrink-0 tabular-nums">
+                    <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{seatCount} seats</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-2.5 pt-2.5 border-t border-[var(--ps-border)]/70 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-[var(--ps-text)] tabular-nums truncate">
+                {rateLabel}
+              </div>
+              {veh?.vehicle_reg_no && (
+                <div className="text-[10px] font-mono text-[var(--ps-text-muted)] truncate">
+                  {veh.vehicle_reg_no}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {hasValidListingCoordinates(item) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleCenterOnListing(item);
+                  }}
+                  aria-label={`Locate ${cleanTitle} on map`}
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer"
+                >
+                  <Crosshair className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+              <Link
+                href={detailHref}
+                onClick={(e) => e.stopPropagation()}
+                data-testid={`vehicle-card-view-link-${item.id}`}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity whitespace-nowrap"
+              >
+                <span>View Vehicle</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
     const isInlineHighlighted =
       isSelected &&
       ((context === 'desktop-sidebar' &&
@@ -8247,7 +8657,9 @@ export function DiscoveryWorkspace({
                                   {sug.title}
                                 </div>
                                 <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
-                                  {CATEGORY_LABELS[sug.category]} · {sug.locality}
+                                  {CATEGORY_LABELS[sug.category] ||
+                                    String(sug.category || 'Listing')}{' '}
+                                  · {sug.locality}
                                 </div>
                               </div>
                               <span className="text-[10px] font-bold text-amber-500 shrink-0 tabular-nums">
@@ -8302,11 +8714,11 @@ export function DiscoveryWorkspace({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={selectedCategory === 'all'}
+                  aria-selected={selectedCategory === 'all' && !isVehicleFleetVertical}
                   data-testid="desktop-category-chip-all"
                   onClick={() => handleSelectDiscoveryCategory('all')}
                   className={`h-7 px-2.5 text-[11px] font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                    selectedCategory === 'all'
+                    selectedCategory === 'all' && !isVehicleFleetVertical
                       ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs font-semibold'
                       : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
                   }`}
@@ -8383,6 +8795,42 @@ export function DiscoveryWorkspace({
                       <span
                         className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
                           selectedCategory === 'vehicles'
+                            ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
+                            : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                        }`}
+                      >
+                        ({filteredVehicleListings.length})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isVehicleFleetVertical}
+                      data-testid="desktop-vertical-chip-vehicle_fleet"
+                      data-category-count={filteredVehicleListings.length}
+                      onClick={() => {
+                        if (isVehicleFleetVertical) {
+                          handleSelectVertical('all');
+                        } else {
+                          setSelectedCategory('all');
+                          setSelectedSubcategoryId(null);
+                          setSelectedListingId(null);
+                          setSummaryModalListing(null);
+                          setActiveClusterSummary(null);
+                          handleSelectVertical('vehicle_fleet' as ExploreVerticalFilter);
+                        }
+                      }}
+                      className={`h-7 px-2.5 text-[11px] font-medium flex items-center justify-center rounded-full leading-tight flex-shrink-0 gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                        isVehicleFleetVertical
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs font-semibold'
+                          : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
+                      }`}
+                    >
+                      <Bus className="w-3 h-3" />
+                      <span>Vehicles &amp; Fleet</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                          isVehicleFleetVertical
                             ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
                             : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
                         }`}
@@ -8891,6 +9339,54 @@ export function DiscoveryWorkspace({
               )}
             </AnimatePresence>
 
+            {/* Contextual Desktop Quick Filter Strip for Vehicles & Fleet */}
+            {isVehicleFleetVertical && (
+              <div
+                data-testid="desktop-vehicle-fleet-chip-strip"
+                className="hidden lg:flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar hide-scrollbar pt-1.5"
+              >
+                <span className="inline-flex h-7 items-center gap-1 rounded-full bg-[var(--ps-accent)]/10 px-2.5 text-[11px] font-bold text-[var(--ps-accent)] shrink-0 whitespace-nowrap">
+                  <Bus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>Vehicles &amp; Fleet:</span>
+                </span>
+                {[
+                  {
+                    key: 'fixed_route',
+                    label: 'Fixed Route',
+                    active: activeVerticalAttributes.includes('fixed_route'),
+                    onClick: () => handleToggleVerticalAttribute('fixed_route'),
+                  },
+                  {
+                    key: 'charter_hire',
+                    label: 'Charter / Hire',
+                    active: activeVerticalAttributes.includes('charter_hire'),
+                    onClick: () => handleToggleVerticalAttribute('charter_hire'),
+                  },
+                  {
+                    key: 'verified',
+                    label: 'Verified',
+                    active: Boolean(verifiedOnly),
+                    onClick: () => setVerifiedOnly((prev) => !prev),
+                  },
+                ].map((chip) => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    aria-pressed={chip.active}
+                    data-testid={`desktop-vehicle-fleet-chip-${chip.key}`}
+                    onClick={chip.onClick}
+                    className={`h-7 px-2.5 text-xs font-semibold rounded-full flex items-center justify-center shrink-0 transition-colors whitespace-nowrap cursor-pointer ${
+                      chip.active
+                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                        : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:border-[var(--ps-accent)]/50 hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Phase 71-D: Desktop Verified Print Capability Chip Bar (lg+) when Printing & Digital Services is active */}
             {isPrintingCategoryActive && (
               <div
@@ -9244,44 +9740,9 @@ export function DiscoveryWorkspace({
     handleSelectListing,
   ]);
 
-  const vehicleStandMarkers = useMemo(() => {
-    if (
-      isPickNDropOpen ||
-      (selectedCategory !== 'all' && selectedCategory !== 'vehicles')
-    ) {
-      return null;
-    }
-    return filteredVehicleListings.map((veh) => {
-      const cleanTitle = veh.title.replace(/^\[SAMPLE\]\s*/i, '');
-      const shortRate = veh.rate_daily_inr
-        ? `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/d`
-        : veh.rate_hourly_inr
-          ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/h`
-          : 'Hire';
-      const iconSpec = buildPricePillSvgIcon({
-        text: `${cleanTitle.slice(0, 14)} · ${shortRate}`,
-        iconKey: 'car',
-        fillColor: '#0f172a',
-        textColor: '#fcd34d',
-        borderColor: '#ffffff',
-      });
-      return (
-        <LegacyMarker
-          key={`vehicle-stand-pin-${veh.id}`}
-          position={{ lat: veh.lat, lng: veh.lng }}
-          zIndex={selectedCategory === 'vehicles' ? 920 : 620}
-          icon={toGoogleMarkerIcon(iconSpec)}
-          title={`${cleanTitle} — ${veh.stand_locality} (${shortRate})`}
-          onClick={() => router.push(`/vehicles/${encodeURIComponent(veh.id)}`)}
-        />
-      );
-    });
-  }, [
-    isPickNDropOpen,
-    selectedCategory,
-    filteredVehicleListings,
-    router,
-  ]);
+  // Vehicle stand pins are normalized into the main directory feed so they cluster
+  // cleanly inside ClusteredListingMarkers & InteractiveVectorMap without double-pinning.
+  const vehicleStandMarkers = null;
 
   const draftVertexMarkers = useMemo(() => {
     const dotSvg = toSvgDataUri(
@@ -9433,8 +9894,8 @@ export function DiscoveryWorkspace({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base sm:text-lg font-bold text-[var(--ps-text)]">
-                  {selectedCategory === 'vehicles'
-                    ? `Vehicles & Rentals (${filteredVehicleListings.length})`
+                  {selectedCategory === 'vehicles' || isVehicleFleetVertical
+                    ? `Vehicles & Fleet (${filteredVehicleListings.length})`
                     : `Churachandpur Directory Results (${filteredListings.length})`}
                 </h2>
                 <span
@@ -9460,11 +9921,14 @@ export function DiscoveryWorkspace({
               </div>
               <p className="text-xs text-[var(--ps-text-muted)]">
                 Showing{' '}
-                {selectedCategory === 'all'
-                  ? 'all categories'
-                  : selectedCategory === 'vehicles'
-                    ? 'Vehicles & Rentals'
-                    : CATEGORY_LABELS[selectedCategory]}{' '}
+                {isVehicleFleetVertical
+                  ? 'Vehicles & Fleet'
+                  : selectedCategory === 'all'
+                    ? 'all categories'
+                    : selectedCategory === 'vehicles'
+                      ? 'Vehicles & Rentals'
+                      : CATEGORY_LABELS[selectedCategory] ||
+                        String(selectedCategory)}{' '}
                 · Scope:{' '}
                 {searchScope === 'global'
                   ? 'Entire Churachandpur Directory'
@@ -9512,7 +9976,7 @@ export function DiscoveryWorkspace({
               />
             }
           >
-            {selectedCategory === 'vehicles' ? (
+            {selectedCategory === 'vehicles' || isVehicleFleetVertical ? (
               renderVehicleFeedSection(
                 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-start'
               )
@@ -9780,6 +10244,10 @@ export function DiscoveryWorkspace({
                 setInProgressPoints([{ lat, lng }]);
               }}
               onViewListingSummary={(listing) => {
+                if (isVehicleFleetListing(listing)) {
+                  navigateToVehicleDetail(listing.id);
+                  return;
+                }
                 setSelectedListingId(listing.id);
                 setSummaryModalListing(listing);
               }}
@@ -10664,7 +11132,7 @@ export function DiscoveryWorkspace({
                   {hoveredListing.listing_vertical !== 'real_estate' &&
                     hoveredListing.category !== 'real_estate' && (
                       <ListingThumbnail
-                        src={hoveredListing.coverImage}
+                        src={hoveredListing.coverImage || undefined}
                         alt={hoveredListing.title}
                         category={hoveredListing.category}
                         className="w-14 h-14"
@@ -10673,7 +11141,10 @@ export function DiscoveryWorkspace({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded bg-[var(--ps-surface-alt)] text-[var(--ps-accent)] truncate">
-                        {CATEGORY_LABELS[hoveredListing.category]}
+                        {isVehicleFleetListing(hoveredListing)
+                          ? 'Vehicles & Fleet'
+                          : CATEGORY_LABELS[hoveredListing.category] ||
+                            String(hoveredListing.category || 'Listing')}
                       </span>
                       <span className="text-[10px] font-bold text-amber-500 tabular-nums shrink-0">
                         ★ {hoveredListing.rating}
@@ -10769,7 +11240,8 @@ export function DiscoveryWorkspace({
                               key={cat}
                               className="px-2 py-0.5 rounded-md bg-[var(--ps-surface-alt)] text-[var(--ps-text)] text-[10px] font-semibold border border-[var(--ps-border)]"
                             >
-                              {CATEGORY_LABELS[cat]}: {cnt}
+                              {CATEGORY_LABELS[cat] || String(cat || 'Listing')}:{' '}
+                              {cnt}
                             </span>
                           ))}
                       </div>
@@ -11193,53 +11665,176 @@ export function DiscoveryWorkspace({
                   onMouseDown={(e) => e.stopPropagation()}
                   className={`absolute ${selectedOverlayLayout.positionClasses} z-30 pointer-events-auto ps-animate-in-card`}
                 >
-                  <SelectedListingCard
-                    listing={selectedListing}
-                    printProfile={
-                      printProfilesByListingId[selectedListing.id] ?? null
-                    }
-                    isSaved={savedListingIds.includes(selectedListing.id)}
-                    onToggleSave={() => toggleSavedListing(selectedListing.id)}
-                    variant="mobile-overlay"
-                    isLoadingDetails={isLoadingSelectedDetails}
-                    onClearSelection={handleClearSelection}
-                    onZoomToItem={() => handleZoomToItem(selectedListing)}
-                    onGetDirections={handleGetDirectionsToListing}
-                    routeEstimate={
-                      activeRouteTarget?.id === selectedListing.id
-                        ? activeRouteEstimate
-                        : null
-                    }
-                    onExpandDetails={() => {
-                      if (
-                        typeof document !== 'undefined' &&
-                        document.fullscreenElement
-                      ) {
-                        void document.exitFullscreen?.().catch(() => {});
-                      }
-                      setSummaryModalListing(selectedListing);
-                    }}
-                    onOpenBooking={(target) => {
+                  {isVehicleFleetListing(selectedListing) ? (
+                    (() => {
+                      const extSel = selectedListing as ExploreDirectoryListing;
+                      const veh = extSel.vehicleData;
                       const cleanTitle =
-                        splitSamplePrefix(target.title).title || target.title;
-                      handleOpenExploreBooking({
-                        listingId: target.id,
-                        listingTitle: cleanTitle,
-                        listingVertical:
-                          target.listing_vertical ||
-                          resolveListingVertical(
-                            target,
-                            Boolean(printProfilesByListingId[target.id])
-                          ),
-                        initialMode: target.booking_mode || null,
-                      });
-                    }}
-                    onOpenFullPage={onOpenFullDetailPage}
-                    showReopenSidebarAction={
-                      selectedOverlayLayout.showReopenSidebarAction
-                    }
-                    onReopenDesktopSidebar={() => updateDesktopPanelOpen(true)}
-                  />
+                        splitSamplePrefix(selectedListing.title).title ||
+                        selectedListing.title;
+                      const rawThumb =
+                        veh?.thumbnail_url ||
+                        selectedListing.coverImage ||
+                        undefined;
+                      const safeThumb = rawThumb
+                        ? resolveRemoteMediaUrl(rawThumb) || undefined
+                        : undefined;
+                      const standLabel =
+                        veh?.stand_locality ||
+                        selectedListing.locality ||
+                        activeHubName;
+                      const rateLabel = veh
+                        ? formatVehicleRateShort(veh)
+                        : 'View rates';
+                      const isVehVerified = Boolean(
+                        veh?.is_verified ?? selectedListing.isVerified
+                      );
+                      const detailHref =
+                        extSel.detailHref ||
+                        `/vehicles/${encodeURIComponent(selectedListing.id)}`;
+
+                      return (
+                        <div
+                          data-testid="floating-vehicle-preview-card"
+                          className="w-[min(22rem,calc(100vw-24px))] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5"
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-slate-900 flex items-center justify-center">
+                              {safeThumb ? (
+                                <img
+                                  src={safeThumb}
+                                  alt={cleanTitle}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <Bus
+                                  className="h-6 w-6 text-amber-400"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                                  <Bus className="h-2.5 w-2.5" aria-hidden="true" />
+                                  <span>Vehicles &amp; Fleet</span>
+                                </span>
+                                {isVehVerified && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                    <ShieldCheck
+                                      className="h-2.5 w-2.5"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Verified</span>
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 text-sm font-bold text-[var(--ps-text)] truncate">
+                                {cleanTitle}
+                              </div>
+                              <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                                {standLabel} · {rateLabel}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleClearSelection}
+                              aria-label="Close vehicle preview"
+                              className="min-h-[44px] min-w-[44px] -mr-1.5 -mt-1.5 inline-flex items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                            >
+                              <X className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Link
+                              href={detailHref}
+                              data-testid="floating-vehicle-view-link"
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity"
+                            >
+                              <span>View Vehicle &amp; Book</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleGetDirectionsToListing(selectedListing)
+                              }
+                              aria-label="Get directions to vehicle stand"
+                              className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                            >
+                              <Navigation
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>Route</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <SelectedListingCard
+                      listing={selectedListing}
+                      printProfile={
+                        printProfilesByListingId[selectedListing.id] ?? null
+                      }
+                      isSaved={savedListingIds.includes(selectedListing.id)}
+                      onToggleSave={() => toggleSavedListing(selectedListing.id)}
+                      variant="mobile-overlay"
+                      isLoadingDetails={isLoadingSelectedDetails}
+                      onClearSelection={handleClearSelection}
+                      onZoomToItem={() => handleZoomToItem(selectedListing)}
+                      onGetDirections={handleGetDirectionsToListing}
+                      routeEstimate={
+                        activeRouteTarget?.id === selectedListing.id
+                          ? activeRouteEstimate
+                          : null
+                      }
+                      onExpandDetails={() => {
+                        if (isVehicleFleetListing(selectedListing)) {
+                          navigateToVehicleDetail(selectedListing.id);
+                          return;
+                        }
+                        if (
+                          typeof document !== 'undefined' &&
+                          document.fullscreenElement
+                        ) {
+                          void document.exitFullscreen?.().catch(() => {});
+                        }
+                        setSummaryModalListing(selectedListing);
+                      }}
+                      onOpenBooking={(target) => {
+                        if (isVehicleFleetListing(target)) {
+                          navigateToVehicleDetail(target.id);
+                          return;
+                        }
+                        const cleanTitle =
+                          splitSamplePrefix(target.title).title || target.title;
+                        handleOpenExploreBooking({
+                          listingId: target.id,
+                          listingTitle: cleanTitle,
+                          listingVertical:
+                            target.listing_vertical ||
+                            resolveListingVertical(
+                              target,
+                              Boolean(printProfilesByListingId[target.id])
+                            ),
+                          initialMode: target.booking_mode || null,
+                        });
+                      }}
+                      onOpenFullPage={(id) => {
+                        if (isVehicleId(id)) {
+                          navigateToVehicleDetail(id);
+                          return;
+                        }
+                        onOpenFullDetailPage(id);
+                      }}
+                      showReopenSidebarAction={
+                        selectedOverlayLayout.showReopenSidebarAction
+                      }
+                      onReopenDesktopSidebar={() => updateDesktopPanelOpen(true)}
+                    />
+                  )}
                 </div>
               )}
 
@@ -11367,7 +11962,11 @@ export function DiscoveryWorkspace({
             listingSplitPct={effectiveListingSplitPct}
             mapSplitPct={Number((100 - effectiveListingSplitPct).toFixed(1))}
             isMobileLandscape={isMobileLandscape}
-            filteredListingsCount={filteredListings.length}
+            filteredListingsCount={
+              selectedCategory === 'vehicles' || isVehicleFleetVertical
+                ? filteredVehicleListings.length
+                : filteredListings.length
+            }
             searchScope={searchScope}
             onSwitchSearchScope={handleSwitchSearchScope}
             isFeedRefreshing={isFeedRefreshing}
@@ -11456,7 +12055,7 @@ export function DiscoveryWorkspace({
                         retry={handleRetryDiscoveryFetch}
                         onRetry={handleRetryDiscoveryFetch}
                       />
-                    ) : selectedCategory === 'vehicles' ? (
+                    ) : selectedCategory === 'vehicles' || isVehicleFleetVertical ? (
                       renderVehicleFeedSection(gridClass)
                     ) : filteredListings.length === 0 ? (
                       <EmptyState
@@ -11617,7 +12216,24 @@ export function DiscoveryWorkspace({
         hasCatalogueOnly={hasCatalogueOnly}
         onChangeHasCatalogueOnly={setHasCatalogueOnly}
         onClearAll={resetAllFilters}
-        matchingCount={filteredListings.length}
+        matchingCount={
+          selectedCategory === 'vehicles' || isVehicleFleetVertical
+            ? filteredVehicleListings.length
+            : filteredListings.length
+        }
+        selectedVertical={selectedVertical}
+        onSelectVertical={(v) => {
+          if (v === 'vehicle_fleet') {
+            setSelectedCategory('all');
+            setSelectedSubcategoryId(null);
+            setSelectedListingId(null);
+            setSummaryModalListing(null);
+            setActiveClusterSummary(null);
+          }
+          handleSelectVertical(v as ExploreVerticalFilter);
+        }}
+        activeVerticalAttributes={activeVerticalAttributes}
+        onToggleVerticalAttribute={handleToggleVerticalAttribute}
       />
 
       {/* Phase 72-B: Polymorphic Summary Modal Registry (Portal z-[85], terminal for public_civic) */}
@@ -11626,15 +12242,23 @@ export function DiscoveryWorkspace({
           value={summarySheetActions}
         >
         <SummaryModalRegistry
-          listing={summaryModalListing}
+          listing={
+            summaryModalListing && !isVehicleFleetListing(summaryModalListing)
+              ? summaryModalListing
+              : null
+          }
           printProfile={
-            summaryModalListing
+            summaryModalListing && !isVehicleFleetListing(summaryModalListing)
               ? (printProfilesByListingId[summaryModalListing.id] ?? null)
               : null
           }
           onClose={() => setSummaryModalListing(null)}
           onOpenFullDetailPage={(id) => {
             setSummaryModalListing(null);
+            if (isVehicleId(id)) {
+              navigateToVehicleDetail(id);
+              return;
+            }
             onOpenFullDetailPage(id);
           }}
           onCenterOnMap={(target) => {

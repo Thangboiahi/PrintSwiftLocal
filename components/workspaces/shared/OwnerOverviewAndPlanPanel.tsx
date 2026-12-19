@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Building2,
+  Car,
   CheckCircle2,
   Clock,
   Crown,
@@ -62,12 +63,27 @@ export interface ExpiringPayPerItem {
   listing_vertical?: string;
 }
 
+export interface ActiveBasePlanSummary {
+  subscription_id?: string | null;
+  plan_id?: string | null;
+  plan_slug?: string | null;
+  plan_name?: string | null;
+  plan_info?: string | null;
+  status?: string | null;
+  is_trial?: boolean;
+  is_default_free?: boolean;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  days_remaining?: number | null;
+}
+
 export interface ActiveAddonSubscriptionSummary {
-  subscription_id: string;
-  plan_id: string;
-  plan_slug: string;
-  plan_name: string;
+  subscription_id?: string | null;
+  plan_id?: string | null;
+  plan_slug?: string | null;
+  plan_name?: string | null;
   addon_type?: string | null;
+  stack_quantity?: number | null;
   ends_at?: string | null;
   days_remaining?: number | null;
 }
@@ -97,6 +113,7 @@ export interface OwnerWorkspaceSummaryData {
     ends_at: string | null;
     days_remaining: number | null;
   };
+  active_base_plans?: ActiveBasePlanSummary[];
   active_addons?: ActiveAddonSubscriptionSummary[];
   quota_usage: {
     listings: {
@@ -108,6 +125,10 @@ export interface OwnerWorkspaceSummaryData {
       used: number;
       limit: number | null;
       plan_paused_count?: number;
+    };
+    vehicle_listings?: {
+      used: number;
+      limit: number | null;
     };
     marketplace_items: {
       used: number;
@@ -157,6 +178,17 @@ export interface OwnerOverviewAndPlanPanelProps {
 function formatLimitLabel(limit: number | null | undefined): string {
   if (limit === null || limit === undefined || limit < 0 || limit >= 9999) return '∞';
   return String(limit);
+}
+
+function formatExpiryDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return null;
+  return new Date(ts).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 export interface PausedListingOption {
@@ -841,6 +873,10 @@ export function OwnerOverviewAndPlanPanel({
       string,
       unknown
     >;
+    const featuresAny = (entitlements?.features ?? {}) as unknown as Record<
+      string,
+      unknown
+    >;
     const rawListingsLimit =
       summary?.quota_usage.listings.limit ??
       (fallbackLimit('max_active_listings') >= 0
@@ -855,6 +891,33 @@ export function OwnerOverviewAndPlanPanel({
     const rawRealEstateLimit =
       summary?.quota_usage.real_estate?.limit ??
       (reLimitRaw >= 0 ? reLimitRaw : null);
+    const vehicleEnabled = Boolean(
+      v15bEntitlements.is_super_admin_bypass ||
+        featuresAny.vehicle_fleet_listings
+    );
+    const vehicleLimitRaw =
+      typeof limitsAny.max_vehicle_listings === 'number'
+        ? limitsAny.max_vehicle_listings
+        : limitsAny.max_vehicle_listings === null && vehicleEnabled
+          ? -1
+          : typeof entAny.max_vehicle_listings === 'number'
+            ? entAny.max_vehicle_listings
+            : entAny.max_vehicle_listings === null && vehicleEnabled
+              ? -1
+              : vehicleEnabled
+                ? -1
+                : 0;
+    const summaryVehicleQuota = summary?.quota_usage.vehicle_listings;
+    const rawVehicleLimit =
+      summaryVehicleQuota !== undefined
+        ? summaryVehicleQuota.limit === null || summaryVehicleQuota.limit < 0
+          ? null
+          : summaryVehicleQuota.limit === 0 && vehicleEnabled
+            ? null
+            : summaryVehicleQuota.limit
+        : vehicleLimitRaw < 0
+          ? null
+          : vehicleLimitRaw;
     const rawStaffLimit =
       summary?.quota_usage.active_staff.limit ??
       (fallbackLimit('max_staff_members') >= 0
@@ -884,7 +947,8 @@ export function OwnerOverviewAndPlanPanel({
           0,
         limit: rawListingsLimit,
         actionLabel: 'Manage Businesses',
-        targetSection: 'listings_portfolio',
+        targetSection: 'listings_portfolio' as string | undefined,
+        targetHref: undefined as string | undefined,
       },
       {
         id: 'real_estate',
@@ -893,7 +957,18 @@ export function OwnerOverviewAndPlanPanel({
         used: summary?.quota_usage.real_estate?.used ?? 0,
         limit: rawRealEstateLimit,
         actionLabel: 'Property Desk',
-        targetSection: 'real_estate_desk',
+        targetSection: 'real_estate_desk' as string | undefined,
+        targetHref: undefined as string | undefined,
+      },
+      {
+        id: 'vehicle_listings',
+        label: 'Vehicle & Fleet Slots',
+        icon: Car,
+        used: summaryVehicleQuota?.used ?? 0,
+        limit: rawVehicleLimit,
+        actionLabel: 'Manage Vehicles',
+        targetSection: 'vehicles' as string | undefined,
+        targetHref: '/workspace/owner?tab=vehicles' as string | undefined,
       },
       {
         id: 'staff',
@@ -908,7 +983,10 @@ export function OwnerOverviewAndPlanPanel({
             ? 0
             : rawStaffLimit,
         actionLabel: isStaffMode ? 'Owner Managed' : 'Manage Team',
-        targetSection: isStaffMode ? undefined : 'team_staff',
+        targetSection: isStaffMode
+          ? (undefined as string | undefined)
+          : ('team_staff' as string | undefined),
+        targetHref: undefined as string | undefined,
       },
       {
         id: 'bulletins',
@@ -920,7 +998,10 @@ export function OwnerOverviewAndPlanPanel({
           0,
         limit: rawBulletinsLimit,
         actionLabel: 'Bulletin Desk',
-        targetSection: isStaffMode ? undefined : 'plans_bulletins',
+        targetSection: isStaffMode
+          ? (undefined as string | undefined)
+          : ('plans_bulletins' as string | undefined),
+        targetHref: undefined as string | undefined,
       },
       {
         id: 'featured_boosts',
@@ -929,12 +1010,14 @@ export function OwnerOverviewAndPlanPanel({
         used: featuredBoostsUsed,
         limit: rawFeaturedBoostLimit,
         actionLabel: 'Boost Listing',
-        targetSection: 'listings_portfolio',
+        targetSection: 'listings_portfolio' as string | undefined,
+        targetHref: undefined as string | undefined,
       },
     ];
   }, [
     summary,
     entitlements,
+    v15bEntitlements.is_super_admin_bypass,
     fallbackLimit,
     fallbackCounts,
     isStaffMode,
@@ -1060,44 +1143,68 @@ export function OwnerOverviewAndPlanPanel({
   );
 
   const activeSub = summary?.active_subscription;
+  const basePlans = useMemo<ActiveBasePlanSummary[]>(() => {
+    if (summary?.active_base_plans && summary.active_base_plans.length > 0) {
+      return summary.active_base_plans;
+    }
+    return summary?.active_subscription ? [summary.active_subscription] : [];
+  }, [summary?.active_base_plans, summary?.active_subscription]);
   const activeAddonsList = summary?.active_addons || [];
-  const hasActivePaidPlan = Boolean(activeSub && !activeSub.is_default_free);
+  const hasActivePaidPlan = Boolean(
+    basePlans.some((plan) => !plan.is_default_free)
+  );
   const isTrialEligible = Boolean(
     !isStaffMode &&
       !hasActivePaidPlan &&
       summary?.owner_profile.is_trial_eligible
   );
-  const formattedPlanExpiryDate = useMemo(() => {
-    if (!activeSub || activeSub.is_default_free || !activeSub.ends_at) {
-      return null;
-    }
-    const ts = Date.parse(activeSub.ends_at);
-    if (!Number.isFinite(ts)) return null;
-    return new Date(ts).toLocaleDateString('en-IN', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
-  }, [activeSub]);
   const showRenewEarlyCta = Boolean(
     !isStaffMode &&
       hasActivePaidPlan &&
-      typeof activeSub?.days_remaining === 'number' &&
-      activeSub.days_remaining <= 7
+      basePlans.some(
+        (plan) =>
+          !plan.is_default_free &&
+          typeof plan.days_remaining === 'number' &&
+          plan.days_remaining <= 7
+      )
   );
   const unlockedVerticalBadges = useMemo(() => {
     const roots = v15bEntitlements.allowed_root_keys || [];
     const types = v15bEntitlements.allowed_listing_types || [];
+    const featuresAny = (v15bEntitlements.features ?? {}) as unknown as Record<
+      string,
+      unknown
+    >;
+    const limitsAny = (v15bEntitlements.limits ?? {}) as unknown as Record<
+      string,
+      unknown
+    >;
+    const hasVehicleFleet = Boolean(
+      v15bEntitlements.is_super_admin_bypass ||
+        roots.includes('*') ||
+        roots.includes('vehicle_fleet') ||
+        featuresAny.vehicle_fleet_listings ||
+        (typeof limitsAny.max_vehicle_listings === 'number' &&
+          limitsAny.max_vehicle_listings !== 0)
+    );
     if (v15bEntitlements.is_super_admin_bypass || roots.includes('*')) {
-      return (Object.keys(LISTING_VERTICAL_LABELS) as ListingVertical[])
+      const allLabels = (Object.keys(LISTING_VERTICAL_LABELS) as ListingVertical[])
         .filter((k) => k !== 'public_civic')
         .map((k) => LISTING_VERTICAL_LABELS[k]);
+      if (!allLabels.includes('Vehicles & Fleet')) {
+        allLabels.push('Vehicles & Fleet');
+      }
+      return allLabels;
     }
     const combined = Array.from(new Set([...roots, ...types])).filter(
       (k): k is ListingVertical =>
         k !== 'public_civic' && k in LISTING_VERTICAL_LABELS
     );
-    return combined.map((k) => LISTING_VERTICAL_LABELS[k]);
+    const labels = combined.map((k) => LISTING_VERTICAL_LABELS[k]);
+    if (hasVehicleFleet && !labels.includes('Vehicles & Fleet')) {
+      labels.push('Vehicles & Fleet');
+    }
+    return labels;
   }, [v15bEntitlements]);
   const bestTrialPlan = summary?.trial_eligible_plans[0] || null;
   const targetedVipPlans = summary?.targeted_vip_plans || [];
@@ -1105,17 +1212,18 @@ export function OwnerOverviewAndPlanPanel({
 
   const expiringSoonSubscription = useMemo(() => {
     const activeAddons = summary?.active_addons || [];
-    if (
-      activeSub &&
-      !activeSub.is_default_free &&
-      typeof activeSub.days_remaining === 'number' &&
-      activeSub.days_remaining >= 0 &&
-      activeSub.days_remaining <= 3
-    ) {
+    const expiringBase = basePlans.find(
+      (plan) =>
+        !plan.is_default_free &&
+        typeof plan.days_remaining === 'number' &&
+        plan.days_remaining >= 0 &&
+        plan.days_remaining <= 3
+    );
+    if (expiringBase) {
       return {
-        label: activeSub.plan_name,
-        daysRemaining: activeSub.days_remaining,
-        slug: activeSub.plan_slug,
+        label: expiringBase.plan_name || 'Active Base Plan',
+        daysRemaining: expiringBase.days_remaining ?? 0,
+        slug: expiringBase.plan_slug || '',
       };
     }
     const expiringAddon = activeAddons.find(
@@ -1126,13 +1234,13 @@ export function OwnerOverviewAndPlanPanel({
     );
     if (expiringAddon) {
       return {
-        label: expiringAddon.plan_name,
+        label: expiringAddon.plan_name || 'Add-On Pack',
         daysRemaining: expiringAddon.days_remaining ?? 0,
-        slug: expiringAddon.plan_slug,
+        slug: expiringAddon.plan_slug || '',
       };
     }
     return null;
-  }, [activeSub, summary?.active_addons]);
+  }, [basePlans, summary?.active_addons]);
 
   const pausedStorefrontsCount =
     summary?.quota_usage.listings.plan_paused_count ?? 0;
@@ -1380,39 +1488,20 @@ export function OwnerOverviewAndPlanPanel({
           <>
             {/* Top Row: Active Plan Identity & Trial/Upgrade CTAs */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[var(--ps-border)] pb-3.5">
-              <div className="flex items-start gap-3 min-w-0">
+              <div className="flex items-start gap-3 min-w-0 flex-1">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-accent)]">
                   <Crown className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <h3 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
-                      {activeSub?.plan_name || 'Default Free Tier'}
-                    </h3>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                        activeSub?.is_trial
-                          ? 'border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                          : activeSub?.is_default_free
-                            ? 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                            : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                      }`}
-                    >
-                      {activeSub?.is_trial
-                        ? 'Free Trial Active'
-                        : activeSub?.is_default_free
-                          ? 'Default Free Baseline'
-                          : 'Active Base Plan'}
-                    </span>
-                    {typeof activeSub?.days_remaining === 'number' && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] tabular-nums">
-                        <Clock className="h-3 w-3 text-[var(--ps-accent)]" />
+                    {basePlans.length > 1 && (
+                      <span
+                        data-testid="owner-stacked-base-plans-pill"
+                        className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300"
+                      >
+                        <Layers className="h-3 w-3 shrink-0" />
                         <span>
-                          {activeSub.days_remaining} day
-                          {activeSub.days_remaining === 1 ? '' : 's'} left
-                          {formattedPlanExpiryDate
-                            ? ` · Ends ${formattedPlanExpiryDate}`
-                            : ''}
+                          {basePlans.length} Active Base Plans (Stacked)
                         </span>
                       </span>
                     )}
@@ -1436,10 +1525,89 @@ export function OwnerOverviewAndPlanPanel({
                       </span>
                     </span>
                   </div>
-                  <p className="text-[11px] text-[var(--ps-text-muted)]">
-                    {activeSub?.plan_info ||
-                      'Live quotas and feature gates inherit from your active Base Plan + Stackable Add-Ons.'}
-                  </p>
+
+                  {basePlans.length === 0 ? (
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
+                          Default Free Tier
+                        </h3>
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Default Free Baseline
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--ps-text-muted)]">
+                        Live quotas and feature gates inherit from your active Base Plan + Stackable Add-Ons.
+                      </p>
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="owner-active-base-plans-list"
+                      className={basePlans.length > 1 ? 'space-y-2' : 'space-y-1'}
+                    >
+                      {basePlans.map((plan, idx) => {
+                        const planExpiry = plan.is_default_free
+                          ? null
+                          : formatExpiryDate(plan.ends_at);
+                        return (
+                          <div
+                            key={
+                              plan.subscription_id ||
+                              plan.plan_id ||
+                              plan.plan_slug ||
+                              `base-plan-${idx}`
+                            }
+                            className={
+                              basePlans.length > 1
+                                ? 'rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 space-y-0.5'
+                                : 'space-y-1'
+                            }
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3 className="text-sm sm:text-base font-extrabold text-[var(--ps-text)]">
+                                {plan.plan_name || 'Default Free Tier'}
+                              </h3>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                                  plan.is_trial
+                                    ? 'border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                                    : plan.is_default_free
+                                      ? 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                                      : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                {plan.is_trial
+                                  ? 'Trial'
+                                  : plan.is_default_free
+                                    ? 'Default Free'
+                                    : 'Active'}
+                              </span>
+                              {(typeof plan.days_remaining === 'number' ||
+                                planExpiry) && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] tabular-nums">
+                                  <Clock className="h-3 w-3 text-[var(--ps-accent)]" />
+                                  <span>
+                                    {typeof plan.days_remaining === 'number'
+                                      ? `${plan.days_remaining} day${plan.days_remaining === 1 ? '' : 's'} left`
+                                      : ''}
+                                    {typeof plan.days_remaining === 'number' &&
+                                    planExpiry
+                                      ? ' · '
+                                      : ''}
+                                    {planExpiry ? `Ends ${planExpiry}` : ''}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              {plan.plan_info ||
+                                'Live quotas and feature gates inherit from your active Base Plan + Stackable Add-Ons.'}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1535,20 +1703,41 @@ export function OwnerOverviewAndPlanPanel({
                     No active stackable add-ons — add Counter POS, Extra Storefronts, Staff Seats, or Property Slots anytime.
                   </span>
                 ) : (
-                  activeAddonsList.map((addon) => (
-                    <span
-                      key={addon.subscription_id || addon.plan_id}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent)]"
-                    >
-                      <Sparkles className="h-3 w-3 shrink-0" />
-                      <span>+ {addon.plan_name}</span>
-                      {typeof addon.days_remaining === 'number' && (
-                        <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                          ({addon.days_remaining}d left)
+                  activeAddonsList.map((addon, idx) => {
+                    const stackQty = addon.stack_quantity ?? 1;
+                    const addonExpiry = formatExpiryDate(addon.ends_at);
+                    return (
+                      <span
+                        key={
+                          addon.subscription_id ||
+                          addon.plan_id ||
+                          `addon-${idx}`
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent)]"
+                      >
+                        <Sparkles className="h-3 w-3 shrink-0" />
+                        <span>
+                          + {addon.plan_name || 'Add-On Pack'}
+                          {stackQty > 1 ? ` ×${stackQty}` : ''}
                         </span>
-                      )}
-                    </span>
-                  ))
+                        {(typeof addon.days_remaining === 'number' ||
+                          addonExpiry) && (
+                          <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                            (
+                            {typeof addon.days_remaining === 'number'
+                              ? `${addon.days_remaining}d left`
+                              : ''}
+                            {typeof addon.days_remaining === 'number' &&
+                            addonExpiry
+                              ? ' · '
+                              : ''}
+                            {addonExpiry ? `Ends ${addonExpiry}` : ''}
+                            )
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })
                 )}
               </div>
               {!isStaffMode && (
@@ -1566,12 +1755,12 @@ export function OwnerOverviewAndPlanPanel({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  Account-Wide Quotas (Base Plan + Stacked Add-Ons)
+                  Account-Wide Quotas (Base Plans + Stacked Add-Ons)
                 </span>
               </div>
               <div
                 data-testid="owner-live-quota-meters-grid"
-                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
               >
                 {quotaMeters.map((m) => {
                   const Icon = m.icon;
@@ -1663,21 +1852,27 @@ export function OwnerOverviewAndPlanPanel({
                           >
                             {m.id === 'featured_boosts'
                               ? 'Unlock Boosts'
-                              : `Unlock ${m.label}`}{' '}
+                              : m.id === 'vehicle_listings'
+                                ? 'Unlock Vehicles & Fleet'
+                                : `Unlock ${m.label}`}{' '}
                             →
                           </Link>
-                        ) : (
-                          m.targetSection &&
-                          onNavigateToSection && (
-                            <button
-                              type="button"
-                              onClick={() => onNavigateToSection(m.targetSection!)}
-                              className="text-[10.5px] font-bold text-[var(--ps-accent)] hover:underline shrink-0 cursor-pointer"
-                            >
-                              {m.actionLabel} →
-                            </button>
-                          )
-                        )}
+                        ) : m.targetSection && onNavigateToSection ? (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateToSection(m.targetSection!)}
+                            className="text-[10.5px] font-bold text-[var(--ps-accent)] hover:underline shrink-0 cursor-pointer"
+                          >
+                            {m.actionLabel} →
+                          </button>
+                        ) : m.targetHref ? (
+                          <Link
+                            href={m.targetHref}
+                            className="text-[10.5px] font-bold text-[var(--ps-accent)] hover:underline shrink-0"
+                          >
+                            {m.actionLabel} →
+                          </Link>
+                        ) : null}
                       </div>
                     </div>
                   );
