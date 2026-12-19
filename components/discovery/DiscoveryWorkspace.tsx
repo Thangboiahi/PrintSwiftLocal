@@ -5545,8 +5545,8 @@ export function DiscoveryWorkspace({
             attrKey === 'charter_hire' &&
             v.booking_mode !== 'full_vehicle' &&
             v.booking_mode !== 'both' &&
-            v.pricing_model !== 'per_hour' &&
-            v.pricing_model !== 'per_day' &&
+            v.pricing_model !== 'hourly' &&
+            v.pricing_model !== 'daily' &&
             v.pricing_model !== 'per_km'
           ) {
             return false;
@@ -8090,11 +8090,11 @@ export function DiscoveryWorkspace({
         veh?.booking_mode || item.booking_mode || ''
       ).toLowerCase();
       const modeLabel =
-        rawMode === 'fixed_route' || rawMode === 'fixed'
+        rawMode === 'per_seat'
           ? 'Fixed Route'
-          : rawMode === 'hybrid'
+          : rawMode === 'both'
             ? 'Fixed + Charter'
-            : rawMode === 'charter' || rawMode === 'charter_hire'
+            : rawMode === 'full_vehicle'
               ? 'Charter / Hire'
               : 'Fleet Vehicle';
       const isVehVerified = Boolean(veh?.is_verified ?? item.isVerified);
