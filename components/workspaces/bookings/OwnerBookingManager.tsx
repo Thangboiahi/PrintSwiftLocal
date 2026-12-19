@@ -1194,6 +1194,84 @@ export function OwnerBookingManager({
     selectedListing?.listingVertical,
   ]);
 
+  const fleetEntitlements = useMemo(() => {
+    const activeEntSource = (
+      isStaffMode ? parentOwnerEntitlements : entitlements
+    ) as unknown as Record<string, unknown> | null;
+    const rawFeatures = (
+      !isStaffMode && planGates.rawFeatures ? planGates.rawFeatures : {}
+    ) as Record<string, unknown>;
+    const activeFeatures = (
+      activeEntSource?.features && typeof activeEntSource.features === 'object'
+        ? activeEntSource.features
+        : {}
+    ) as Record<string, unknown>;
+    const mergedFeatures: Record<string, unknown> = {
+      ...rawFeatures,
+      ...activeFeatures,
+    };
+
+    const rawLimits = (
+      !isStaffMode && planGates.rawLimits ? planGates.rawLimits : {}
+    ) as Record<string, unknown>;
+    const activeLimits = (
+      activeEntSource?.limits && typeof activeEntSource.limits === 'object'
+        ? activeEntSource.limits
+        : {}
+    ) as Record<string, unknown>;
+    const mergedLimits: Record<string, unknown> = {
+      ...rawLimits,
+      ...activeLimits,
+    };
+
+    const fallbackRootKeys = !isStaffMode
+      ? planGates.rawEntitlements?.allowed_root_keys
+      : undefined;
+    const rawAllowedRootKeys: unknown[] = Array.isArray(
+      activeEntSource?.allowed_root_keys
+    )
+      ? activeEntSource.allowed_root_keys
+      : Array.isArray(fallbackRootKeys)
+        ? fallbackRootKeys
+        : [];
+    const hasVehicleFleetRoot = rawAllowedRootKeys.includes('vehicle_fleet');
+
+    const rawMaxVehicle = mergedLimits.max_vehicle_listings;
+    const parsedMaxVehicle =
+      typeof rawMaxVehicle === 'number' && Number.isFinite(rawMaxVehicle)
+        ? rawMaxVehicle
+        : null;
+    const limit: number | null =
+      isSuperAdminBypass || parsedMaxVehicle === null || parsedMaxVehicle < 0
+        ? null
+        : parsedMaxVehicle;
+
+    const canUseSeatBuilder =
+      isSuperAdminBypass ||
+      Boolean(
+        (!isStaffMode && planGates.canUseSeatBuilder) ||
+          activeEntSource?.can_use_seat_builder ||
+          mergedFeatures.seat_builder
+      );
+
+    const enabled =
+      isSuperAdminBypass ||
+      Boolean(
+        mergedFeatures.vehicle_fleet_listings ||
+          hasVehicleFleetRoot ||
+          activeEntSource?.can_use_seat_builder ||
+          (parsedMaxVehicle ?? 0) !== 0
+      );
+
+    return { canUseSeatBuilder, enabled, limit };
+  }, [
+    isStaffMode,
+    parentOwnerEntitlements,
+    entitlements,
+    planGates,
+    isSuperAdminBypass,
+  ]);
+
   const resourceCountsByModule = useMemo(
     () => countResourcesByBookingModule(resources, isHotel),
     [resources, isHotel]
@@ -2970,15 +3048,9 @@ export function OwnerBookingManager({
           listingTitle={selectedListing.title}
           hubId={selectedListing.hubId}
           isStaffMode={isStaffMode}
-          canUseSeatBuilder={
-            isSuperAdminBypass || Boolean(resolvedBookingModules.fleet_routes.enabled)
-          }
-          fleetRoutesEnabled={
-            isSuperAdminBypass || Boolean(resolvedBookingModules.fleet_routes.enabled)
-          }
-          fleetRoutesLimit={
-            isSuperAdminBypass ? null : resolvedBookingModules.fleet_routes.limit
-          }
+          canUseSeatBuilder={fleetEntitlements.canUseSeatBuilder}
+          fleetRoutesEnabled={fleetEntitlements.enabled}
+          fleetRoutesLimit={fleetEntitlements.limit}
           planName={planGates.planName}
           onNotice={onNotice}
         />
