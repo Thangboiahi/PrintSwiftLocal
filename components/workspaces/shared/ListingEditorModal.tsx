@@ -2247,11 +2247,15 @@ export function ListingEditorModal({
       logo_url: liveLogoUrl,
       coverImage: liveCoverUrl as unknown as string,
       galleryImages: liveGalleryUrls,
-      panoramas_360: (mediaDraft.panoramas360 || []).map((p, idx) => ({
-        id: p.id || `draft-pano-${idx}`,
-        label: p.label,
-        url: p.previewUrl,
-      })),
+      panoramas_360: (mediaDraft.panoramas360 || [])
+        .map((p, idx) => ({
+          id: p.id || `draft-pano-${idx}`,
+          label: p.label,
+          url: (p.item?.previewUrl || '').trim(),
+          width: p.item?.width,
+          height: p.item?.height,
+        }))
+        .filter((p) => p.url.length > 0),
       opening_hours: openingHours,
       daywise_hours: daywiseHours,
       booking_enabled: bookingEnabled,
