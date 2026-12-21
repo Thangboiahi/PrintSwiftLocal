@@ -1298,13 +1298,24 @@ export function ListingEditorModal({
     });
   }, [isOpen, paymentMode]);
 
-  // Initialize state cleanly whenever modal opens or target listing changes
+  // Initialize state cleanly once per modal open + target listing so background
+  // context refreshes (hubs, activeHub, entitlements, parent re-renders) never
+  // wipe a user's selected vertical, category, or typed fields while editing.
+  const initializedForKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      initializedForKeyRef.current = null;
+      return;
+    }
+    const targetKey = `${mode}:${initialListing?.id ?? 'new'}:${defaultVertical}`;
+    if (initializedForKeyRef.current === targetKey) {
+      return;
+    }
     let active = true;
 
     queueMicrotask(() => {
       if (!active) return;
+      initializedForKeyRef.current = targetKey;
 
       setErrorBanner(null);
       setConfirmAction(null);

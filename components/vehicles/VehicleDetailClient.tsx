@@ -76,8 +76,10 @@ import { VehicleSeatMatrix } from '@/components/vehicles/VehicleSeatMatrix';
 import { countSeats, parseSeatLayout } from '@/lib/vehicles/seat-matrix';
 import { BusSeatBookingModal } from '@/components/verticals/bookings/BusSeatBookingModal';
 import {
+  buildOrderedRouteStops,
   formatClockTime12h,
   normalizeBusRoutePoints,
+  normalizeBusRouteWaypoints,
   normalizeSeatMatrix,
   type BusRouteRecord,
   type BusScheduleRecord,
@@ -316,6 +318,12 @@ export function VehicleDetailClient({
             destination_city: String(rt.destination_city || ''),
             boarding_points: normalizeBusRoutePoints(rt.boarding_points),
             dropping_points: normalizeBusRoutePoints(rt.dropping_points),
+            waypoints: normalizeBusRouteWaypoints(rt.waypoints),
+            corridor_stops: Array.isArray(rt.corridor_stops)
+              ? (rt.corridor_stops as string[]).map(String)
+              : [],
+            supports_reverse_leg: Boolean(rt.supports_reverse_leg),
+            return_route_id: rt.return_route_id ? String(rt.return_route_id) : null,
             vehicle_category: String(
               rt.vehicle_category || 'ac_bus'
             ) as BusVehicleCategory,
@@ -1431,6 +1439,21 @@ export function VehicleDetailClient({
                       <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                         {avail} seat{avail === 1 ? '' : 's'} open · From ₹{sched.fare_inr}
                       </p>
+                      {sched.route && Array.isArray(sched.route.waypoints) && sched.route.waypoints.length > 0 && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                          {buildOrderedRouteStops(sched.route, sched.departure_time).map((st, idx, arr) => (
+                            <React.Fragment key={`${st.stop_name}-${idx}`}>
+                              <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[var(--ps-text)]">
+                                {st.stop_name}
+                                {st.estimated_time_label ? ` ${st.estimated_time_label}` : ''}
+                              </span>
+                              {idx < arr.length - 1 && (
+                                <span className="text-[var(--ps-accent)]">→</span>
+                              )}
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"

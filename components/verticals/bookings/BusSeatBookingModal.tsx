@@ -41,10 +41,13 @@ import {
   BUS_SEAT_LAYOUT_LABELS,
   BUS_VEHICLE_CATEGORY_LABELS,
   buildBusSeatLayoutGrid,
+  buildOrderedRouteStops,
+  computeSegmentFareInr,
   computeSelectedSeatsFare,
   formatClockTime12h,
   getMatrixDimensions,
   normalizeBusRoutePoints,
+  normalizeBusRouteWaypoints,
   normalizeSeatMatrix,
   type BusScheduleRecord,
   type BusTicketBookingRecord,
@@ -166,7 +169,26 @@ export function BusSeatBookingModal({
     return Math.max(0, Math.min(6, avail));
   }, [liveAvailableCount, schedule?.available_seats_count, schedule?.total_seats]);
 
+  const orderedRouteStops = useMemo(() => {
+    const wps = normalizeBusRouteWaypoints(route?.waypoints);
+    if (!route || wps.length === 0) return [];
+    return buildOrderedRouteStops(route, schedule?.departure_time);
+  }, [route, schedule?.departure_time]);
+
   const boardingOptions = useMemo<CustomSelectOption[]>(() => {
+    if (orderedRouteStops.length > 0) {
+      return orderedRouteStops
+        .filter((st) => st.boarding_allowed && st.kind !== 'destination')
+        .map((st) => ({
+          value: st.stop_name,
+          label: st.stop_name,
+          description: st.estimated_time_label
+            ? `Est. ${st.estimated_time_label}${st.offset_mins > 0 ? ` (+${st.offset_mins}m)` : ''}`
+            : st.kind === 'origin'
+              ? 'Main departure point'
+              : `Via stop (+${st.offset_mins}m)`,
+        }));
+    }
     const pts = normalizeBusRoutePoints(route?.boarding_points);
     if (pts.length === 0) {
       const origin = route?.origin_city || 'Churachandpur (Lamka) Bus Counter';
@@ -181,9 +203,33 @@ export function BusSeatBookingModal({
           ? `+${pt.time_offset_mins} mins after departure`
           : undefined,
     }));
-  }, [route?.boarding_points, route?.origin_city]);
+  }, [orderedRouteStops, route?.boarding_points, route?.origin_city]);
 
   const droppingOptions = useMemo<CustomSelectOption[]>(() => {
+    if (orderedRouteStops.length > 0) {
+      const bStop = orderedRouteStops.find(
+        (s) => s.stop_name.toLowerCase() === boardingPoint.trim().toLowerCase()
+      );
+      const minIdx = bStop ? bStop.index : 0;
+      const validDrops = orderedRouteStops.filter(
+        (st) => st.dropping_allowed && st.index > minIdx
+      );
+      return validDrops.map((st) => {
+        const seg = computeSegmentFareInr(
+          route,
+          boardingPoint || orderedRouteStops[0].stop_name,
+          st.stop_name,
+          farePerSeat
+        );
+        return {
+          value: st.stop_name,
+          label: st.stop_name,
+          description: `${st.estimated_time_label ? `Est. ${st.estimated_time_label}` : `+${st.offset_mins}m`}${
+            seg.isSegmentFare ? ` · ₹${seg.fareInr}/seat` : ''
+          }`,
+        };
+      });
+    }
     const pts = normalizeBusRoutePoints(route?.dropping_points);
     if (pts.length === 0) {
       const dest = route?.destination_city || 'Destination Stand';
@@ -194,7 +240,20 @@ export function BusSeatBookingModal({
       label: pt.name,
       description: pt.landmark || undefined,
     }));
-  }, [route?.dropping_points, route?.destination_city]);
+  }, [orderedRouteStops, boardingPoint, route, farePerSeat]);
+
+  // Auto-advance dropping station if boarding moves past it along ordered waypoints
+  useEffect(() => {
+    if (orderedRouteStops.length === 0 || droppingOptions.length === 0) return;
+    if (!droppingOptions.some((o) => o.value === droppingPoint)) {
+      setDroppingPoint(droppingOptions[droppingOptions.length - 1]?.value || droppingOptions[0].value);
+    }
+  }, [orderedRouteStops, droppingOptions, droppingPoint]);
+
+  const segmentFareInfo = useMemo(
+    () => computeSegmentFareInr(route, boardingPoint, droppingPoint, farePerSeat),
+    [route, boardingPoint, droppingPoint, farePerSeat]
+  );
 
   const seatGrid = useMemo(() => {
     const layout = route?.seat_layout || '2x2_32';
@@ -310,6 +369,10 @@ export function BusSeatBookingModal({
   };
 
   const totalFare = useMemo(() => {
+    if (segmentFareInfo.isSegmentFare) {
+      const count = effectivePricingMode === 'per_person' ? passengerCount : selectedSeats.length;
+      return Math.round(segmentFareInfo.fareInr * count * 100) / 100;
+    }
     if (effectivePricingMode === 'per_person') {
       return Math.round(farePerSeat * passengerCount * 100) / 100;
     }
@@ -323,6 +386,7 @@ export function BusSeatBookingModal({
     }
     return Math.round(farePerSeat * selectedSeats.length * 100) / 100;
   }, [
+    segmentFareInfo,
     effectivePricingMode,
     farePerSeat,
     passengerCount,

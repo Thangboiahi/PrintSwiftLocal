@@ -730,6 +730,32 @@ export function OwnerBookingManager({
           r.full_day_rate_inr !== null && r.full_day_rate_inr !== undefined
             ? Number(r.full_day_rate_inr)
             : null,
+        floor_label: r.floor_label ? String(r.floor_label) : null,
+        room_name: r.room_name ? String(r.room_name) : null,
+        desk_amenities: Array.isArray(r.desk_amenities)
+          ? (r.desk_amenities as string[])
+          : [],
+        seat_pricing_mode:
+          r.seat_pricing_mode === 'per_desk' ? 'per_desk' : 'pool',
+        seat_matrix_rows:
+          typeof r.seat_matrix_rows === 'number' ? r.seat_matrix_rows : 4,
+        seat_matrix_cols:
+          typeof r.seat_matrix_cols === 'number' ? r.seat_matrix_cols : 5,
+        seat_matrix_json: Array.isArray(r.seat_matrix_json)
+          ? (r.seat_matrix_json as ListingBookingResource['seat_matrix_json'])
+          : [],
+        daily_rate_inr:
+          r.daily_rate_inr !== null && r.daily_rate_inr !== undefined
+            ? Number(r.daily_rate_inr)
+            : null,
+        weekly_rate_inr:
+          r.weekly_rate_inr !== null && r.weekly_rate_inr !== undefined
+            ? Number(r.weekly_rate_inr)
+            : null,
+        monthly_rate_inr:
+          r.monthly_rate_inr !== null && r.monthly_rate_inr !== undefined
+            ? Number(r.monthly_rate_inr)
+            : null,
         payment_policy_mode:
           r.payment_policy_mode === 'pay_at_venue' ||
           r.payment_policy_mode === 'full_prepaid_upi' ||
@@ -1526,11 +1552,29 @@ export function OwnerBookingManager({
         Number(res.base_rate_inr || 500)
       );
       const rawDeskCfg = (res as unknown as Record<string, unknown>).study_desk_config;
+      const dbDeskHydrated: Partial<StudyDeskConfig> = {
+        floor_label: res.floor_label || '1st Floor',
+        room_name: res.room_name || '',
+        desk_amenities: Array.isArray(res.desk_amenities) && res.desk_amenities.length > 0
+          ? res.desk_amenities
+          : ['power_socket', 'wifi', 'quiet_zone'],
+        daily_rate_inr: res.daily_rate_inr !== null && res.daily_rate_inr !== undefined ? String(res.daily_rate_inr) : '',
+        weekly_rate_inr: res.weekly_rate_inr !== null && res.weekly_rate_inr !== undefined ? String(res.weekly_rate_inr) : '',
+        monthly_pass_rate_inr: res.monthly_rate_inr !== null && res.monthly_rate_inr !== undefined ? String(res.monthly_rate_inr) : '1800',
+        enable_2d_desk_map: res.seat_pricing_mode === 'per_desk',
+        desk_matrix_rows: res.seat_matrix_rows ?? 3,
+        desk_matrix_cols: res.seat_matrix_cols ?? 4,
+        desk_matrix_json: Array.isArray(res.seat_matrix_json) && res.seat_matrix_json.length > 0
+          ? res.seat_matrix_json
+          : undefined,
+      };
       setStudyDeskConfig(
         rawDeskCfg
           ? hydrateStudyDeskConfig(rawDeskCfg, Number(res.base_rate_inr || 500))
-          : cachedDeskCfg ||
-              createDefaultStudyDeskConfig(Number(res.base_rate_inr || 500))
+          : res.seat_pricing_mode === 'per_desk' || res.floor_label || res.daily_rate_inr != null || res.monthly_rate_inr != null
+            ? hydrateStudyDeskConfig(dbDeskHydrated, Number(res.base_rate_inr || 500))
+            : cachedDeskCfg ||
+                createDefaultStudyDeskConfig(Number(res.base_rate_inr || 500))
       );
     } else {
       if (staffQuotaState !== 'ready') {
@@ -1756,7 +1800,27 @@ export function OwnerBookingManager({
         ...(!isHotel &&
         resForm.resource_type === 'study_desk' &&
         (isSuperAdminBypass || resolvedBookingModules.study_desks.enabled)
-          ? { study_desk_config: studyDeskConfig }
+          ? {
+              floor_label: studyDeskConfig.floor_label.trim() || null,
+              room_name: studyDeskConfig.room_name.trim() || null,
+              desk_amenities: studyDeskConfig.desk_amenities,
+              seat_pricing_mode: studyDeskConfig.enable_2d_desk_map ? 'per_desk' : 'pool',
+              seat_matrix_rows: studyDeskConfig.desk_matrix_rows,
+              seat_matrix_cols: studyDeskConfig.desk_matrix_cols,
+              seat_matrix_json: studyDeskConfig.enable_2d_desk_map
+                ? studyDeskConfig.desk_matrix_json
+                : [],
+              daily_rate_inr: studyDeskConfig.daily_rate_inr.trim()
+                ? Math.max(0, Number(studyDeskConfig.daily_rate_inr))
+                : null,
+              weekly_rate_inr: studyDeskConfig.weekly_rate_inr.trim()
+                ? Math.max(0, Number(studyDeskConfig.weekly_rate_inr))
+                : null,
+              monthly_rate_inr:
+                studyDeskConfig.enable_monthly_pass && studyDeskConfig.monthly_pass_rate_inr.trim()
+                  ? Math.max(0, Number(studyDeskConfig.monthly_pass_rate_inr))
+                  : null,
+            }
           : {}),
       };
 
@@ -1764,7 +1828,6 @@ export function OwnerBookingManager({
         const {
           use_custom_refund_policy: _ucrp,
           payment_refund_policy: _prp,
-          study_desk_config: _sdc,
           ...rest
         } = payload as Record<string, unknown>;
         return rest;
@@ -2789,10 +2852,28 @@ export function OwnerBookingManager({
                           <p className="font-bold text-[var(--ps-text)]">
                             {r.name}
                           </p>
+                          {(r.floor_label || r.room_name) && (
+                            <p className="text-[10px] font-semibold text-[var(--ps-accent)]">
+                              {[r.floor_label, r.room_name].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
                           <p className="text-[10px] text-[var(--ps-text-muted)]">
                             {BOOKING_UNIT_FULL_LABELS[r.booking_unit]} ·{' '}
                             {r.addons.length} add-on(s)
+                            {r.seat_pricing_mode === 'per_desk' ? ' · 2D Desk Map' : ''}
                           </p>
+                          {Array.isArray(r.desk_amenities) && r.desk_amenities.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {r.desk_amenities.slice(0, 4).map((am) => (
+                                <span
+                                  key={am}
+                                  className="rounded border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-[var(--ps-text-muted)]"
+                                >
+                                  {am.replace(/_/g, ' ')}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-2.5 font-mono tabular-nums">
                           <p className="font-extrabold text-[var(--ps-text)]">

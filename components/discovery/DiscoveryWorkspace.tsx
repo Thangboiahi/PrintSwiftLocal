@@ -2591,7 +2591,7 @@ export function DiscoveryWorkspace({
         let vehicleQuery = supabase
           .from('vehicle_listings')
           .select(
-            'id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, thumbnail_url, image_urls, is_active, is_verified, origin_hub_id, vehicle_reg_no, available_seats, owner_id'
+            'id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, corridor_stops, advance_percent, with_driver, thumbnail_url, image_urls, is_active, is_verified, origin_hub_id, vehicle_reg_no, available_seats, owner_id'
           )
           .eq('is_active', true);
 
@@ -2607,7 +2607,7 @@ export function DiscoveryWorkspace({
             .limit(80),
         ]);
         if (!active || res.error) return;
-        const rows = ((res.data || []) as ExploreVehicleRow[]).filter(
+        const rows = ((res.data || []) as unknown as ExploreVehicleRow[]).filter(
           (v) =>
             !hideSample || !String(v.title || '').trim().toUpperCase().startsWith('[SAMPLE]')
         );
@@ -5567,6 +5567,10 @@ export function DiscoveryWorkspace({
         String(v.stand_locality || '').toLowerCase().includes(q) ||
         String(v.description || '').toLowerCase().includes(q) ||
         String(v.vehicle_reg_no || '').toLowerCase().includes(q) ||
+        (Array.isArray((v as unknown as { corridor_stops?: string[] }).corridor_stops) &&
+          (v as unknown as { corridor_stops: string[] }).corridor_stops.some((s) =>
+            String(s || '').toLowerCase().includes(q)
+          )) ||
         (Array.isArray(v.fixed_routes) &&
           v.fixed_routes.some((r) => {
             const rec = r as unknown as Record<string, unknown>;

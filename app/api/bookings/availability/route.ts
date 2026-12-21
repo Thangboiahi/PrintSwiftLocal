@@ -165,18 +165,12 @@ function resolveWindowForResource(params: {
     return { startIso, endIso, queryDateYmd: ymd };
   }
 
-  if (resource.booking_unit === 'weekly') {
-    const startRaw = checkInParam || dateParam;
-    if (!startRaw) {
-      throw new BookingApiError(
-        'checkIn (or date) query param is required for weekly availability.',
-        400,
-        'MISSING_DATES'
-      );
-    }
+  if (resource.booking_unit === 'weekly' || resource.booking_unit === 'monthly') {
+    const defaultSpanDays = resource.booking_unit === 'monthly' ? 30 : 7;
+    const startRaw = checkInParam || dateParam || getTodayIstYmd();
     const endRaw =
       checkOutParam ||
-      (YMD_DATE_REGEX.test(startRaw) ? addDaysToYmd(startRaw, 7) : '');
+      (YMD_DATE_REGEX.test(startRaw) ? addDaysToYmd(startRaw, defaultSpanDays) : '');
 
     if (!endRaw) {
       throw new BookingApiError(

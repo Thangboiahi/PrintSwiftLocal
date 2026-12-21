@@ -107,6 +107,29 @@ export interface BusRoutePoint {
   landmark?: string;
 }
 
+/** v40y: Ordered intermediate stop between origin_city and destination_city */
+export interface BusRouteWaypoint {
+  stop_name: string;
+  locality?: string | null;
+  hub_id?: string | null;
+  offset_mins: number;
+  boarding_allowed: boolean;
+  dropping_allowed: boolean;
+  segment_fare_from_origin_inr?: number | null;
+}
+
+export interface OrderedRouteStop {
+  index: number;
+  stop_name: string;
+  locality?: string | null;
+  offset_mins: number;
+  estimated_time_label?: string;
+  kind: 'origin' | 'waypoint' | 'destination';
+  boarding_allowed: boolean;
+  dropping_allowed: boolean;
+  segment_fare_from_origin_inr: number | null;
+}
+
 export interface BusRouteRecord {
   id: string;
   listing_id?: string | null;
@@ -117,6 +140,11 @@ export interface BusRouteRecord {
   destination_city: string;
   boarding_points: BusRoutePoint[];
   dropping_points: BusRoutePoint[];
+  /** v40y: ordered intermediate stations + GIN-indexed corridor search */
+  waypoints?: BusRouteWaypoint[];
+  corridor_stops?: string[];
+  supports_reverse_leg?: boolean;
+  return_route_id?: string | null;
   vehicle_category: BusVehicleCategory;
   seat_layout: BusSeatLayout;
   seat_pricing_mode?: SeatPricingMode;
@@ -485,6 +513,220 @@ export function formatDurationMins(mins: number | null | undefined): string {
   if (h <= 0) return `${m}m`;
   if (m === 0) return `${h}h`;
   return `${h}h ${m}m`;
+}
+
+export function normalizeBusRouteWaypoints(raw: unknown): BusRouteWaypoint[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BusRouteWaypoint[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const stopName = String(obj.stop_name ?? obj.name ?? obj.label ?? '').trim();
+    if (!stopName) continue;
+    const rawOffset = Number(obj.offset_mins ?? obj.time_offset_mins ?? 0);
+    const rawSeg =
+      obj.segment_fare_from_origin_inr !== undefined &&
+      obj.segment_fare_from_origin_inr !== null &&
+      String(obj.segment_fare_from_origin_inr).trim() !== ''
+        ? Number(obj.segment_fare_from_origin_inr)
+        : null;
+    out.push({
+      stop_name: stopName,
+      locality: obj.locality ? String(obj.locality).trim() || null : null,
+      hub_id: obj.hub_id ? String(obj.hub_id).trim() || null : null,
+      offset_mins: Number.isFinite(rawOffset) ? Math.max(0, Math.round(rawOffset)) : 0,
+      boarding_allowed: obj.boarding_allowed !== false,
+      dropping_allowed: obj.dropping_allowed !== false,
+      segment_fare_from_origin_inr:
+        rawSeg !== null && Number.isFinite(rawSeg) && rawSeg >= 0 ? Math.round(rawSeg) : null,
+    });
+  }
+  return out;
+}
+
+function addMinutesToClock(clockTime: string | null | undefined, offsetMins: number): string | undefined {
+  if (!clockTime) return undefined;
+  const parts = clockTime.trim().split(':');
+  const h = Number(parts[0]);
+  const m = Number(parts[1] ?? '0');
+  if (!Number.isFinite(h)) return undefined;
+  const total = ((h * 60 + (Number.isFinite(m) ? m : 0) + Math.max(0, Math.round(offsetMins))) % (24 * 60));
+  const nh = Math.floor(total / 60);
+  const nm = total % 60;
+  return formatClockTime12h(`${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`);
+}
+
+export function buildOrderedRouteStops(
+  route: Pick<BusRouteRecord, 'origin_city' | 'destination_city' | 'waypoints' | 'estimated_duration_mins' | 'base_fare_inr'> | null | undefined,
+  departureTime?: string | null
+): OrderedRouteStop[] {
+  if (!route) return [];
+  const wps = normalizeBusRouteWaypoints(route.waypoints);
+  const lastOffset = wps.length > 0 ? wps[wps.length - 1].offset_mins : 0;
+  const totalDuration =
+    route.estimated_duration_mins && route.estimated_duration_mins > lastOffset
+      ? route.estimated_duration_mins
+      : lastOffset;
+
+  const stops: OrderedRouteStop[] = [
+    {
+      index: 0,
+      stop_name: route.origin_city,
+      offset_mins: 0,
+      estimated_time_label: addMinutesToClock(departureTime, 0),
+      kind: 'origin',
+      boarding_allowed: true,
+      dropping_allowed: false,
+      segment_fare_from_origin_inr: 0,
+    },
+  ];
+
+  for (const wp of wps) {
+    stops.push({
+      index: stops.length,
+      stop_name: wp.stop_name,
+      locality: wp.locality ?? null,
+      offset_mins: wp.offset_mins,
+      estimated_time_label: addMinutesToClock(departureTime, wp.offset_mins),
+      kind: 'waypoint',
+      boarding_allowed: wp.boarding_allowed !== false,
+      dropping_allowed: wp.dropping_allowed !== false,
+      segment_fare_from_origin_inr: wp.segment_fare_from_origin_inr ?? null,
+    });
+  }
+
+  stops.push({
+    index: stops.length,
+    stop_name: route.destination_city,
+    offset_mins: totalDuration,
+    estimated_time_label: totalDuration > 0 ? addMinutesToClock(departureTime, totalDuration) : undefined,
+    kind: 'destination',
+    boarding_allowed: false,
+    dropping_allowed: true,
+    segment_fare_from_origin_inr: Number.isFinite(Number(route.base_fare_inr))
+      ? Math.round(Number(route.base_fare_inr))
+      : null,
+  });
+
+  return stops;
+}
+
+function stopMatchesQuery(stopName: string, queryNorm: string): boolean {
+  if (!queryNorm) return true;
+  const s = stopName.trim().toLowerCase();
+  return s === queryNorm || s.includes(queryNorm) || queryNorm.includes(s);
+}
+
+/**
+ * Matches BOTH endpoints and ANY intermediate waypoint in strict travel order.
+ * E.g. Moirang -> Imphal, Lamka -> Sairang Railway Station, Lengpui Airport -> Lamka.
+ */
+export function matchesCorridorSearch(
+  route: Pick<BusRouteRecord, 'origin_city' | 'destination_city' | 'waypoints' | 'boarding_points' | 'dropping_points' | 'corridor_stops'> | null | undefined,
+  originQuery: string,
+  destQuery: string
+): boolean {
+  if (!route) return false;
+  const oq = originQuery.trim().toLowerCase();
+  const dq = destQuery.trim().toLowerCase();
+  const oAny = !oq || oq === 'all';
+  const dAny = !dq || dq === 'all';
+  if (oAny && dAny) return true;
+
+  const ordered = buildOrderedRouteStops({
+    origin_city: route.origin_city,
+    destination_city: route.destination_city,
+    waypoints: route.waypoints,
+    estimated_duration_mins: null,
+    base_fare_inr: 0,
+  });
+  const boardingExtras = normalizeBusRoutePoints(route.boarding_points).map((p) => p.name);
+  const droppingExtras = normalizeBusRoutePoints(route.dropping_points).map((p) => p.name);
+
+  if (!oAny && !dAny) {
+    let bIdx = -1;
+    let dIdx = -1;
+    for (const st of ordered) {
+      const text = `${st.stop_name} ${st.locality || ''}`.trim();
+      if (bIdx < 0 && stopMatchesQuery(text, oq)) bIdx = st.index;
+      if (st.index > (bIdx >= 0 ? bIdx : -1) && stopMatchesQuery(text, dq)) {
+        dIdx = st.index;
+        break;
+      }
+    }
+    if (bIdx >= 0 && dIdx > bIdx) return true;
+    // Allow matching origin against boarding points and dest against dropping points
+    const hitBoard = boardingExtras.some((n) => stopMatchesQuery(n, oq)) || stopMatchesQuery(route.origin_city, oq);
+    const hitDrop = droppingExtras.some((n) => stopMatchesQuery(n, dq)) || stopMatchesQuery(route.destination_city, dq);
+    if (hitBoard && hitDrop) return true;
+    return false;
+  }
+
+  const singleQ = oAny ? dq : oq;
+  if (ordered.some((st) => stopMatchesQuery(`${st.stop_name} ${st.locality || ''}`, singleQ))) {
+    return true;
+  }
+  if (Array.isArray(route.corridor_stops) && route.corridor_stops.some((s) => stopMatchesQuery(s, singleQ))) {
+    return true;
+  }
+  return boardingExtras.concat(droppingExtras).some((n) => stopMatchesQuery(n, singleQ));
+}
+
+export function computeSegmentFareInr(
+  route: Pick<BusRouteRecord, 'origin_city' | 'destination_city' | 'waypoints' | 'estimated_duration_mins' | 'base_fare_inr'> | null | undefined,
+  boardingStop: string,
+  droppingStop: string,
+  fallbackFareInr: number
+): { fareInr: number; isSegmentFare: boolean } {
+  const fallback = Math.max(0, Math.round(Number(fallbackFareInr) || 0));
+  if (!route) return { fareInr: fallback, isSegmentFare: false };
+  const wps = normalizeBusRouteWaypoints(route.waypoints);
+  if (wps.length === 0) return { fareInr: fallback, isSegmentFare: false };
+
+  const ordered = buildOrderedRouteStops({ ...route, base_fare_inr: fallback });
+  const bNorm = boardingStop.trim().toLowerCase();
+  const dNorm = droppingStop.trim().toLowerCase();
+  const bStop = ordered.find((s) => bNorm && stopMatchesQuery(s.stop_name, bNorm));
+  const dStop = ordered.find((s) => dNorm && stopMatchesQuery(s.stop_name, dNorm));
+  if (!bStop || !dStop || bStop.index >= dStop.index) {
+    return { fareInr: fallback, isSegmentFare: false };
+  }
+  if (dStop.segment_fare_from_origin_inr !== null) {
+    const diff = Math.max(0, dStop.segment_fare_from_origin_inr - (bStop.segment_fare_from_origin_inr ?? 0));
+    if (diff > 0) {
+      return {
+        fareInr: Math.round(diff),
+        isSegmentFare: diff !== fallback,
+      };
+    }
+  }
+  return { fareInr: fallback, isSegmentFare: false };
+}
+
+export function buildReverseRouteWaypoints(
+  waypoints: BusRouteWaypoint[],
+  totalDurationMins: number | null | undefined,
+  baseFareInr: number
+): BusRouteWaypoint[] {
+  const wps = normalizeBusRouteWaypoints(waypoints);
+  if (wps.length === 0) return [];
+  const lastOffset = wps[wps.length - 1].offset_mins;
+  const totalDur = Math.max(lastOffset, Number(totalDurationMins) || lastOffset);
+  const fullFare = Math.max(0, Math.round(Number(baseFareInr) || 0));
+  return [...wps]
+    .reverse()
+    .map((wp) => ({
+      stop_name: wp.stop_name,
+      locality: wp.locality ?? null,
+      hub_id: wp.hub_id ?? null,
+      offset_mins: Math.max(0, totalDur - wp.offset_mins),
+      boarding_allowed: wp.dropping_allowed,
+      dropping_allowed: wp.boarding_allowed,
+      segment_fare_from_origin_inr:
+        wp.segment_fare_from_origin_inr !== null && wp.segment_fare_from_origin_inr !== undefined
+          ? Math.max(0, fullFare - wp.segment_fare_from_origin_inr)
+          : null,
+    }));
 }
 
 export function normalizeBusRoutePoints(raw: unknown): BusRoutePoint[] {

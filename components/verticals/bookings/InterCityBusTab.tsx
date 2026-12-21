@@ -28,9 +28,12 @@ import {
   BUS_SEAT_LAYOUT_LABELS,
   BUS_VEHICLE_CATEGORY_LABELS,
   DESTINATION_CITY_PRESETS,
+  buildOrderedRouteStops,
   formatClockTime12h,
   formatDurationMins,
+  matchesCorridorSearch,
   normalizeBusRoutePoints,
+  normalizeBusRouteWaypoints,
   normalizeSeatMatrix,
   type BusRouteRecord,
   type BusScheduleRecord,
@@ -204,6 +207,12 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             destination_city: String(rawRoute.destination_city || ''),
             boarding_points: normalizeBusRoutePoints(rawRoute.boarding_points),
             dropping_points: normalizeBusRoutePoints(rawRoute.dropping_points),
+            waypoints: normalizeBusRouteWaypoints(rawRoute.waypoints),
+            corridor_stops: Array.isArray(rawRoute.corridor_stops)
+              ? (rawRoute.corridor_stops as string[]).map(String)
+              : [],
+            supports_reverse_leg: Boolean(rawRoute.supports_reverse_leg),
+            return_route_id: rawRoute.return_route_id ? String(rawRoute.return_route_id) : null,
             vehicle_category: String(
               rawRoute.vehicle_category || 'ac_bus'
             ) as BusVehicleCategory,
@@ -311,18 +320,8 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
       const r = sched.route;
       if (!r) return false;
 
-      if (originFilter !== 'all') {
-        const hay = r.origin_city.toLowerCase();
-        const needle = originFilter.toLowerCase();
-        if (!hay.includes(needle) && !(needle.includes('lamka') && hay.includes('churachandpur'))) {
-          return false;
-        }
-      }
-
-      if (destinationFilter !== 'all') {
-        if (!r.destination_city.toLowerCase().includes(destinationFilter.toLowerCase())) {
-          return false;
-        }
+      if (!matchesCorridorSearch(r, originFilter, destinationFilter)) {
+        return false;
       }
 
       if (coachFilter !== 'all' && r.vehicle_category !== coachFilter) {
@@ -590,6 +589,32 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                       </p>
                     </div>
                   </div>
+
+                  {/* v40y: Visual Ordered Route Stop Timeline */}
+                  {Array.isArray(route.waypoints) && route.waypoints.length > 0 && (
+                    <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-2 space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Route Stops &amp; Estimated Times
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-semibold text-[var(--ps-text)]">
+                        {buildOrderedRouteStops(route, sched.departure_time).map((st, idx, arr) => (
+                          <React.Fragment key={`${st.stop_name}-${idx}`}>
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5">
+                              <span>{st.stop_name}</span>
+                              {st.estimated_time_label && (
+                                <span className="font-mono text-[9px] text-[var(--ps-text-muted)]">
+                                  {st.estimated_time_label}
+                                </span>
+                              )}
+                            </span>
+                            {idx < arr.length - 1 && (
+                              <span className="text-[var(--ps-accent)]">→</span>
+                            )}
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Boarding Points & Amenities */}
                   {route.boarding_points.length > 0 && (

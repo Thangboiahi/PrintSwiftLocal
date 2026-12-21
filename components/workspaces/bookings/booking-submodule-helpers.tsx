@@ -271,6 +271,11 @@ export function hasAnyAvailableResourceCapacity(
 export type StudyDeskShiftKey = 'morning' | 'afternoon' | 'evening' | 'full_day';
 
 export interface StudyDeskConfig {
+  floor_label: string;
+  room_name: string;
+  desk_amenities: string[];
+  daily_rate_inr: string;
+  weekly_rate_inr: string;
   enable_2d_desk_map: boolean;
   desk_matrix_rows: number;
   desk_matrix_cols: number;
@@ -280,6 +285,22 @@ export interface StudyDeskConfig {
   reserved_personal_desk: boolean;
   allowed_shifts: StudyDeskShiftKey[];
 }
+
+export const DESK_AMENITY_OPTIONS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: 'ac', label: 'AC' },
+  { key: 'power_socket', label: 'Power Socket' },
+  { key: 'wifi', label: 'Wi-Fi' },
+  { key: 'locker', label: 'Locker' },
+  { key: 'quiet_zone', label: 'Quiet Zone' },
+  { key: 'natural_light', label: 'Natural Light' },
+];
+
+export const FLOOR_LABEL_PRESETS: ReadonlyArray<string> = [
+  'Ground Floor',
+  '1st Floor',
+  '2nd Floor',
+  '3rd Floor',
+];
 
 export const STUDY_DESK_SHIFT_OPTIONS: ReadonlyArray<{
   key: StudyDeskShiftKey;
@@ -293,14 +314,33 @@ export const STUDY_DESK_SHIFT_OPTIONS: ReadonlyArray<{
 ];
 
 export function createDefaultStudyDeskConfig(baseRate = 500): StudyDeskConfig {
-  const built = generatePresetSeatMatrix('2x2_32', Math.max(50, baseRate));
+  const deskFare = Math.max(20, Math.min(500, baseRate));
+  const cells: SeatMatrixCell[] = [];
+  let num = 1;
+  for (let r = 0; r < 3; r += 1) {
+    for (let c = 0; c < 4; c += 1) {
+      cells.push({
+        row: r,
+        col: c,
+        cell_type: 'seat',
+        seat_label: `F1-W${num}`,
+        price_inr: deskFare,
+      });
+      num += 1;
+    }
+  }
   return {
-    enable_2d_desk_map: false,
-    desk_matrix_rows: built.rows,
-    desk_matrix_cols: built.cols,
-    desk_matrix_json: built.cells,
+    floor_label: '1st Floor',
+    room_name: '',
+    desk_amenities: ['power_socket', 'wifi', 'quiet_zone'],
+    daily_rate_inr: '',
+    weekly_rate_inr: '',
+    enable_2d_desk_map: true,
+    desk_matrix_rows: 3,
+    desk_matrix_cols: 4,
+    desk_matrix_json: cells,
     enable_monthly_pass: true,
-    monthly_pass_rate_inr: '1200',
+    monthly_pass_rate_inr: '1800',
     reserved_personal_desk: true,
     allowed_shifts: ['morning', 'afternoon', 'evening', 'full_day'],
   };
@@ -321,6 +361,13 @@ export function hydrateStudyDeskConfig(raw: unknown, baseRate = 500): StudyDeskC
     : fallback.allowed_shifts;
 
   return {
+    floor_label: typeof obj.floor_label === 'string' && obj.floor_label.trim() ? obj.floor_label.trim() : fallback.floor_label,
+    room_name: typeof obj.room_name === 'string' ? obj.room_name : '',
+    desk_amenities: Array.isArray(obj.desk_amenities)
+      ? obj.desk_amenities.map((a) => String(a).trim()).filter(Boolean)
+      : fallback.desk_amenities,
+    daily_rate_inr: obj.daily_rate_inr !== undefined && obj.daily_rate_inr !== null ? String(obj.daily_rate_inr) : '',
+    weekly_rate_inr: obj.weekly_rate_inr !== undefined && obj.weekly_rate_inr !== null ? String(obj.weekly_rate_inr) : '',
     enable_2d_desk_map: Boolean(obj.enable_2d_desk_map),
     desk_matrix_rows:
       typeof obj.desk_matrix_rows === 'number' && obj.desk_matrix_rows > 0
@@ -423,6 +470,114 @@ export function StudyDeskConfigSection({
               Optional 2D seat selection map and monthly shift pass pricing for this study hall.
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* v40y: Floor, Room Name, Desk Amenities & Period Rates */}
+      <div className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
+              Floor Label
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {FLOOR_LABEL_PRESETS.map((fl) => (
+                <button
+                  key={fl}
+                  type="button"
+                  onClick={() => onChange({ ...config, floor_label: fl })}
+                  className={`min-h-[32px] rounded-md border px-2 text-[10px] font-bold cursor-pointer ${
+                    config.floor_label === fl
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {fl}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              value={config.floor_label}
+              onChange={(e) => onChange({ ...config, floor_label: e.target.value })}
+              placeholder="e.g. 1st Floor"
+              className="h-10 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+            />
+          </div>
+
+          <label className="space-y-1">
+            <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
+              Room / Zone Name
+            </span>
+            <input
+              type="text"
+              value={config.room_name}
+              onChange={(e) => onChange({ ...config, room_name: e.target.value })}
+              placeholder="e.g. Silent Reading Hall A"
+              className="h-10 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+            />
+          </label>
+        </div>
+
+        <div className="space-y-1">
+          <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
+            Desk Amenities
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {DESK_AMENITY_OPTIONS.map((am) => {
+              const active = config.desk_amenities.includes(am.key);
+              return (
+                <button
+                  key={am.key}
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...config,
+                      desk_amenities: active
+                        ? config.desk_amenities.filter((k) => k !== am.key)
+                        : [...config.desk_amenities, am.key],
+                    })
+                  }
+                  className={`min-h-[34px] rounded-lg border px-2.5 text-[11px] font-bold cursor-pointer ${
+                    active
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {am.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <label className="space-y-1">
+            <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
+              Daily Pass Rate (₹ / day)
+            </span>
+            <input
+              type="number"
+              min={0}
+              value={config.daily_rate_inr}
+              onChange={(e) => onChange({ ...config, daily_rate_inr: e.target.value })}
+              placeholder="150"
+              className="h-10 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
+              Weekly Pass Rate (₹ / week)
+            </span>
+            <input
+              type="number"
+              min={0}
+              value={config.weekly_rate_inr}
+              onChange={(e) => onChange({ ...config, weekly_rate_inr: e.target.value })}
+              placeholder="800"
+              className="h-10 w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+            />
+          </label>
         </div>
       </div>
 
@@ -537,6 +692,7 @@ export function StudyDeskConfigSection({
 
         {config.enable_2d_desk_map && (
           <SeatMatrixBuilder
+            mode="study_desk"
             pricingMode="per_seat"
             onPricingModeChange={() => {}}
             rows={config.desk_matrix_rows}

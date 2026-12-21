@@ -186,7 +186,9 @@ export function BookingListingCard({
   );
   const hasNumberedSeats = parsedDeskSeats.seats.length > 0;
   const monthlyPassInr =
-    activeResource?.recurrence_pass_rules?.monthly_pass_inr ?? null;
+    activeResource?.recurrence_pass_rules?.monthly_pass_inr ??
+    activeResource?.monthly_rate_inr ??
+    null;
 
   // Live computations per widget kind
   const hourlyCells = useMemo(() => {
@@ -494,8 +496,14 @@ export function BookingListingCard({
     if (item.kind === 'stay') {
       const isMonthlyMode = effectiveUnit === 'monthly';
       const displayRate = isMonthlyMode
-        ? item.monthlyRateInr ??
-          (stayAvail?.ratePerNight ? Math.round(stayAvail.ratePerNight * 24) : null)
+        ? (activeResource?.monthly_rate_inr && activeResource.monthly_rate_inr > 0
+            ? activeResource.monthly_rate_inr
+            : item.monthlyRateInr ??
+              (activeResource?.base_rate_inr && activeResource.booking_unit === 'monthly'
+                ? activeResource.base_rate_inr
+                : stayAvail?.ratePerNight
+                  ? Math.round(stayAvail.ratePerNight * 24)
+                  : null))
         : stayAvail?.ratePerNight ?? item.nightlyRateInr ?? null;
 
       if (!isMonthlyMode && stayAvail && (!stayAvail.isAvailable || stayAvail.isClosed)) {
@@ -915,8 +923,13 @@ export function BookingListingCard({
             <span className="truncate">{item.routeLine || item.locality}</span>
           </div>
 
-          {(monthlyPassInr || hasNumberedSeats || (activeResource && activeResource.total_units > 1 && (item.kind === 'turf' || effectiveUnit === 'hourly'))) && (
+          {(monthlyPassInr || activeResource?.daily_rate_inr || hasNumberedSeats || (activeResource && activeResource.total_units > 1 && (item.kind === 'turf' || effectiveUnit === 'hourly'))) && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {activeResource?.daily_rate_inr && activeResource.daily_rate_inr > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800 dark:text-sky-300">
+                  Day Pass · ₹{Math.round(activeResource.daily_rate_inr).toLocaleString('en-IN')}/day
+                </span>
+              )}
               {monthlyPassInr && item.entitled && (
                 <button
                   type="button"
@@ -948,6 +961,15 @@ export function BookingListingCard({
                   {parsedDeskSeats.seats.length} desks
                 </span>
               )}
+              {Array.isArray(activeResource?.desk_amenities) &&
+                activeResource.desk_amenities.slice(0, 4).map((am) => (
+                  <span
+                    key={am}
+                    className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold capitalize text-[var(--ps-text-muted)]"
+                  >
+                    {am.replace(/_/g, ' ')}
+                  </span>
+                ))}
               {!hasNumberedSeats &&
                 activeResource &&
                 activeResource.total_units > 1 &&
@@ -1009,7 +1031,11 @@ export function BookingListingCard({
                         : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                     }`}
                   >
-                    {res.name}
+                    {res.floor_label && res.room_name
+                      ? `${res.floor_label} · ${res.room_name}`
+                      : res.floor_label
+                        ? `${res.floor_label} · ${res.name}`
+                        : res.name}
                   </button>
                 );
               })}

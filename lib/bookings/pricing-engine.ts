@@ -348,12 +348,52 @@ export function computeBookingPrice(
       break;
     }
 
+    case 'daily': {
+      const dailyRate =
+        resource.daily_rate_inr !== null &&
+        resource.daily_rate_inr !== undefined &&
+        Number(resource.daily_rate_inr) > 0
+          ? Number(resource.daily_rate_inr)
+          : resource.full_day_rate_inr !== null &&
+              resource.full_day_rate_inr !== undefined &&
+              Number(resource.full_day_rate_inr) > 0
+            ? Number(resource.full_day_rate_inr)
+            : baseRate;
+      const days = Math.max(1, Math.ceil(durationMs / MS_PER_DAY));
+      durationCount = days;
+      standardUnitsCount = days;
+      singleUnitBaseSubtotal = days * dailyRate;
+      durationLabel = `${days} ${days === 1 ? 'day' : 'days'}`;
+      break;
+    }
+
     case 'weekly': {
+      const weeklyRate =
+        resource.weekly_rate_inr !== null &&
+        resource.weekly_rate_inr !== undefined &&
+        Number(resource.weekly_rate_inr) > 0
+          ? Number(resource.weekly_rate_inr)
+          : baseRate;
       const weeks = Math.max(1, Math.ceil(durationMs / MS_PER_WEEK));
       durationCount = weeks;
       standardUnitsCount = weeks;
-      singleUnitBaseSubtotal = weeks * baseRate;
+      singleUnitBaseSubtotal = weeks * weeklyRate;
       durationLabel = `${weeks} ${weeks === 1 ? 'week' : 'weeks'}`;
+      break;
+    }
+
+    case 'monthly': {
+      const monthlyRate =
+        resource.monthly_rate_inr !== null &&
+        resource.monthly_rate_inr !== undefined &&
+        Number(resource.monthly_rate_inr) > 0
+          ? Number(resource.monthly_rate_inr)
+          : baseRate;
+      const months = Math.max(1, Math.ceil(durationMs / (30 * MS_PER_DAY)));
+      durationCount = months;
+      standardUnitsCount = months;
+      singleUnitBaseSubtotal = months * monthlyRate;
+      durationLabel = `${months} ${months === 1 ? 'month' : 'months'}`;
       break;
     }
 

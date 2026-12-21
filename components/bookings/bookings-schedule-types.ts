@@ -150,6 +150,15 @@ export interface ListingResourceSummary {
   supports_recurrence?: boolean;
   recurrence_pass_rules?: RecurrencePassRules | null;
   seat_matrix_json?: unknown;
+  seat_pricing_mode?: 'pool' | 'per_desk' | null;
+  seat_matrix_rows?: number | null;
+  seat_matrix_cols?: number | null;
+  floor_label?: string | null;
+  room_name?: string | null;
+  desk_amenities?: string[] | null;
+  daily_rate_inr?: number | null;
+  weekly_rate_inr?: number | null;
+  monthly_rate_inr?: number | null;
   resource_subtype?: ResourceSubtype | null;
 }
 
@@ -159,6 +168,7 @@ export interface ResourceOccupancySlice {
   end_at: string;
   units_booked: number;
   booking_status: string;
+  booked_seat_labels?: string[];
 }
 
 export interface UnifiedScheduleItem {
@@ -754,12 +764,27 @@ export function computeHallPeriodSlots(
     }
 
     const baseRate = res.base_rate_inr > 0 ? res.base_rate_inr : fallbackRate;
+    const explicitPeriodRate =
+      p.id === 'morning_half' || p.id === 'evening_half'
+        ? res.half_day_rate_inr && res.half_day_rate_inr > 0
+          ? res.half_day_rate_inr
+          : null
+        : p.id === 'full_day'
+          ? res.full_day_rate_inr && res.full_day_rate_inr > 0
+            ? res.full_day_rate_inr
+            : null
+          : null;
     return {
       id: p.id,
       label: p.label,
       timeRange: p.timeRange,
       status: 'available',
-      rateInr: baseRate ? Math.round(baseRate * p.rateMultiplier) : null,
+      rateInr:
+        explicitPeriodRate !== null
+          ? Math.round(explicitPeriodRate)
+          : baseRate
+            ? Math.round(baseRate * p.rateMultiplier)
+            : null,
       resourceId: res.id,
       startHour: p.startHour,
     };

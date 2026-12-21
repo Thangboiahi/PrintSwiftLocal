@@ -5,9 +5,11 @@
 export const BOOKING_UNITS = [
   'hourly',
   'slot',
+  'daily',
   'half_day',
   'full_day',
   'weekly',
+  'monthly',
   'nightly',
 ] as const;
 
@@ -130,6 +132,23 @@ export interface ListingBookingResource {
   closed_weekdays?: number[] | null;
   /** v40-SIM2: YYYY-MM-DD (IST) dates closed for online booking. */
   blackout_dates?: string[] | null;
+  /** v40y: multi-floor/multi-room study halls & period rates */
+  floor_label?: string | null;
+  room_name?: string | null;
+  desk_amenities?: string[] | null;
+  seat_pricing_mode?: 'pool' | 'per_desk' | null;
+  seat_matrix_rows?: number | null;
+  seat_matrix_cols?: number | null;
+  seat_matrix_json?: Array<{
+    row: number;
+    col: number;
+    cell_type: 'seat' | 'pathway' | 'driver';
+    seat_label: string;
+    price_inr: number;
+  }> | null;
+  daily_rate_inr?: number | null;
+  weekly_rate_inr?: number | null;
+  monthly_rate_inr?: number | null;
   advance_percent: number;
   addons: ResourceAddon[];
   photos: string[];
@@ -237,6 +256,8 @@ export interface ResourceBooking {
   balance_collected_at?: string | null;
   player_count?: number | null;
   team_name?: string | null;
+  seat_label?: string | null;
+  selected_seat_labels?: string[] | null;
   booking_status: BookingStatus;
   payment_status: BookingPaymentStatus;
   settlement_status: BookingSettlementStatus;

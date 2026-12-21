@@ -70,7 +70,9 @@ import {
 } from '@/lib/bookings/client-helpers';
 import {
   formatClockTime12h,
+  matchesCorridorSearch,
   normalizeBusRoutePoints,
+  normalizeBusRouteWaypoints,
   normalizeSeatMatrix,
   type BusRouteRecord,
   type BusScheduleRecord,
@@ -885,6 +887,12 @@ export function UnifiedBookingsHub({
             destination_city: String(rawRoute.destination_city || 'Imphal'),
             boarding_points: normalizeBusRoutePoints(rawRoute.boarding_points),
             dropping_points: normalizeBusRoutePoints(rawRoute.dropping_points),
+            waypoints: normalizeBusRouteWaypoints(rawRoute.waypoints),
+            corridor_stops: Array.isArray(rawRoute.corridor_stops)
+              ? (rawRoute.corridor_stops as string[]).map(String)
+              : [],
+            supports_reverse_leg: Boolean(rawRoute.supports_reverse_leg),
+            return_route_id: rawRoute.return_route_id ? String(rawRoute.return_route_id) : null,
             vehicle_category: String(
               rawRoute.vehicle_category || 'ac_bus'
             ) as BusRouteRecord['vehicle_category'],
@@ -1229,7 +1237,7 @@ export function UnifiedBookingsHub({
             supabase
               .from('listing_booking_resources')
               .select(
-                'id, listing_id, name, booking_unit, base_rate_inr, peak_rate_inr, peak_start_hour, peak_end_hour, open_hour, close_hour, total_units, advance_percent, weekly_off_days, closed_weekdays, blackout_dates, slot_pricing_rules, allowed_booking_units, half_day_rate_inr, full_day_rate_inr, payment_policy_mode, sport_type, is_active, supports_recurrence, recurrence_pass_rules, seat_matrix_json, resource_subtype'
+                'id, listing_id, name, booking_unit, base_rate_inr, peak_rate_inr, peak_start_hour, peak_end_hour, open_hour, close_hour, total_units, advance_percent, weekly_off_days, closed_weekdays, blackout_dates, slot_pricing_rules, allowed_booking_units, half_day_rate_inr, full_day_rate_inr, payment_policy_mode, sport_type, is_active, supports_recurrence, recurrence_pass_rules, seat_matrix_json, resource_subtype, floor_label, room_name, desk_amenities, seat_pricing_mode, seat_matrix_rows, seat_matrix_cols, daily_rate_inr, weekly_rate_inr, monthly_rate_inr'
               )
               .in('listing_id', candidateIds)
               .eq('is_active', true),
@@ -1332,6 +1340,29 @@ export function UnifiedBookingsHub({
                   rr.recurrence_pass_rules
                 ),
                 seat_matrix_json: rr.seat_matrix_json ?? null,
+                seat_pricing_mode:
+                  rr.seat_pricing_mode === 'per_desk' ? 'per_desk' : 'pool',
+                seat_matrix_rows:
+                  typeof rr.seat_matrix_rows === 'number' ? rr.seat_matrix_rows : null,
+                seat_matrix_cols:
+                  typeof rr.seat_matrix_cols === 'number' ? rr.seat_matrix_cols : null,
+                floor_label: rr.floor_label ? String(rr.floor_label) : null,
+                room_name: rr.room_name ? String(rr.room_name) : null,
+                desk_amenities: Array.isArray(rr.desk_amenities)
+                  ? (rr.desk_amenities as string[])
+                  : [],
+                daily_rate_inr:
+                  rr.daily_rate_inr !== null && rr.daily_rate_inr !== undefined
+                    ? Number(rr.daily_rate_inr)
+                    : null,
+                weekly_rate_inr:
+                  rr.weekly_rate_inr !== null && rr.weekly_rate_inr !== undefined
+                    ? Number(rr.weekly_rate_inr)
+                    : null,
+                monthly_rate_inr:
+                  rr.monthly_rate_inr !== null && rr.monthly_rate_inr !== undefined
+                    ? Number(rr.monthly_rate_inr)
+                    : null,
                 resource_subtype: validSubtype,
               };
 
@@ -1373,6 +1404,9 @@ export function UnifiedBookingsHub({
                   end_at: String(oc.end_at || ''),
                   units_booked: Math.max(1, Number(oc.units_booked || 1)),
                   booking_status: String(oc.booking_status || 'confirmed'),
+                  booked_seat_labels: Array.isArray(oc.booked_seat_labels)
+                    ? (oc.booked_seat_labels as string[]).map((s) => String(s).trim().toUpperCase()).filter(Boolean)
+                    : [],
                 };
                 const arr = nextOccupancy.get(rid) || [];
                 arr.push(slice);
@@ -1958,8 +1992,18 @@ export function UnifiedBookingsHub({
       }
 
       if (q) {
-        const hay = `${item.title} ${item.categoryPill} ${item.locality} ${item.routeLine || ''} ${item.scheduleLine}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const stopTokens = item.busSchedule?.route
+          ? [
+              ...(item.busSchedule.route.corridor_stops || []),
+              ...(item.busSchedule.route.waypoints || []).map((w) => w.stop_name),
+            ].join(' ')
+          : Array.isArray(item.vehicleRaw?.corridor_stops)
+            ? (item.vehicleRaw.corridor_stops as string[]).join(' ')
+            : '';
+        const hay = `${item.title} ${item.categoryPill} ${item.locality} ${item.routeLine || ''} ${item.scheduleLine} ${stopTokens}`.toLowerCase();
+        if (!hay.includes(q) && !(item.busSchedule?.route && matchesCorridorSearch(item.busSchedule.route, q, ''))) {
+          return false;
+        }
       }
       return true;
     });
@@ -2595,7 +2639,7 @@ export function UnifiedBookingsHub({
       </div>
 
       {/* MAIN CONTENT GRID WITH GENEROUS BOTTOM CLEARANCE */}
-      <main className="mx-auto max-w-6xl px-3 pb-36 pt-4 sm:px-5 sm:pb-28">
+      <div className="mx-auto max-w-6xl px-3 pb-36 pt-4 sm:px-5 sm:pb-28">
         {user?.id && showMyPasses && (
           <section
             aria-label="My Boarding Passes and Bookings"
@@ -2713,7 +2757,7 @@ export function UnifiedBookingsHub({
             ))}
           </div>
         )}
-      </main>
+      </div>
 
       {/* CUSTOM MONTH DATE / STAY RANGE / PER-VENUE AVAILABILITY CALENDAR MODAL */}
       <BookingsDatePickerModal

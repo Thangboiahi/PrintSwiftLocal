@@ -582,7 +582,7 @@ export function DirectBookingSheet({
     };
   }, [isSlotRecurringSheet, recurrenceRpcParams]);
 
-  // Case-insensitive Set of seats booked on any date/hour in preview
+  // Case-insensitive Set of seats booked on any date/hour in preview OR live occupancy slices
   const takenSeatsLowerSet = useMemo(() => {
     const set = new Set<string>();
     const list = previewData?.taken_seats || [];
@@ -591,8 +591,27 @@ export function DirectBookingSheet({
         set.add(s.trim().toLowerCase());
       }
     }
+    if (activeResource?.id && occupancyByResource && selectedSlotHours.length > 0) {
+      const slices = occupancyByResource.get(activeResource.id) || [];
+      const minH = Math.min(...selectedSlotHours);
+      const maxH = Math.max(...selectedSlotHours) + 1;
+      const reqStartMs = Date.parse(`${bookingDateYmd}T${String(minH).padStart(2, '0')}:00:00+05:30`);
+      const reqEndMs = Date.parse(`${bookingDateYmd}T${String(maxH).padStart(2, '0')}:00:00+05:30`);
+      if (Number.isFinite(reqStartMs) && Number.isFinite(reqEndMs)) {
+        for (const sl of slices) {
+          if (!sl.booked_seat_labels || sl.booked_seat_labels.length === 0) continue;
+          const sMs = Date.parse(sl.start_at);
+          const eMs = Date.parse(sl.end_at);
+          if (Number.isFinite(sMs) && Number.isFinite(eMs) && sMs < reqEndMs && eMs > reqStartMs) {
+            for (const lbl of sl.booked_seat_labels) {
+              if (lbl.trim()) set.add(lbl.trim().toLowerCase());
+            }
+          }
+        }
+      }
+    }
     return set;
-  }, [previewData]);
+  }, [previewData, activeResource, occupancyByResource, selectedSlotHours, bookingDateYmd]);
 
   // Auto-clear selected desk seat if it becomes taken under new date/hour/repeat selection
   useEffect(() => {

@@ -268,6 +268,24 @@ export function normalizeBookingResourceRow(
       Number.isFinite(Number(row.full_day_rate_inr))
         ? Math.max(0, Number(row.full_day_rate_inr))
         : null,
+    daily_rate_inr:
+      row.daily_rate_inr !== null &&
+      row.daily_rate_inr !== undefined &&
+      Number.isFinite(Number(row.daily_rate_inr))
+        ? Math.max(0, Number(row.daily_rate_inr))
+        : null,
+    weekly_rate_inr:
+      row.weekly_rate_inr !== null &&
+      row.weekly_rate_inr !== undefined &&
+      Number.isFinite(Number(row.weekly_rate_inr))
+        ? Math.max(0, Number(row.weekly_rate_inr))
+        : null,
+    monthly_rate_inr:
+      row.monthly_rate_inr !== null &&
+      row.monthly_rate_inr !== undefined &&
+      Number.isFinite(Number(row.monthly_rate_inr))
+        ? Math.max(0, Number(row.monthly_rate_inr))
+        : null,
     payment_policy_mode: (
       row.payment_policy_mode === 'pay_at_venue' ||
       row.payment_policy_mode === 'full_prepaid_upi' ||

@@ -7,18 +7,22 @@ import type { BookingUnit, HotelStayType } from '@/lib/bookings/types';
 export const BOOKING_UNIT_SHORT_LABELS: Record<BookingUnit, string> = {
   hourly: 'hr',
   slot: 'slot',
+  daily: 'day',
   half_day: 'half-day',
   full_day: 'day',
   weekly: 'week',
+  monthly: 'month',
   nightly: 'night',
 };
 
 export const BOOKING_UNIT_FULL_LABELS: Record<BookingUnit, string> = {
   hourly: 'Per Hour',
   slot: 'Per Slot',
+  daily: 'Per Day',
   half_day: 'Half-Day',
   full_day: 'Full Day',
   weekly: 'Per Week',
+  monthly: 'Per Month',
   nightly: 'Per Night',
 };
 

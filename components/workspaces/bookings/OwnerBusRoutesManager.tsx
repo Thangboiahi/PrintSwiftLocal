@@ -44,14 +44,18 @@ import {
   BUS_VEHICLE_CATEGORY_LABELS,
   DESTINATION_CITY_PRESETS,
   buildBusSeatLayoutGrid,
+  buildOrderedRouteStops,
+  buildReverseRouteWaypoints,
   computeSelectedSeatsFare,
   formatClockTime12h,
   generatePresetSeatMatrix,
   getMatrixDimensions,
   normalizeBusRoutePoints,
+  normalizeBusRouteWaypoints,
   normalizeSeatMatrix,
   type BusRoutePoint,
   type BusRouteRecord,
+  type BusRouteWaypoint,
   type BusScheduleRecord,
   type BusSeatLayout,
   type BusTicketBookingRecord,
@@ -203,6 +207,7 @@ export function OwnerBusRoutesManager({
     estimated_duration_mins: string;
     boarding_points: BusRoutePoint[];
     dropping_points_text: string;
+    waypoints: BusRouteWaypoint[];
     amenities: string[];
     is_active: boolean;
   }>(() => {
@@ -222,10 +227,14 @@ export function OwnerBusRoutesManager({
       estimated_duration_mins: '150',
       boarding_points: [],
       dropping_points_text: 'ISBT Khuman Lampak, Keishampat',
+      waypoints: [],
       amenities: ['Luggage Rack'],
       is_active: true,
     };
   });
+  const [newWaypointName, setNewWaypointName] = useState('');
+  const [newWaypointOffset, setNewWaypointOffset] = useState('60');
+  const [newWaypointFare, setNewWaypointFare] = useState('');
   const [newBoardingLocality, setNewBoardingLocality] = useState('');
   const [newBoardingLandmark, setNewBoardingLandmark] = useState('');
   const [isSavingRoute, setIsSavingRoute] = useState(false);
@@ -359,6 +368,12 @@ export function OwnerBusRoutesManager({
           destination_city: String(r.destination_city || ''),
           boarding_points: normalizeBusRoutePoints(r.boarding_points),
           dropping_points: normalizeBusRoutePoints(r.dropping_points),
+          waypoints: normalizeBusRouteWaypoints(r.waypoints),
+          corridor_stops: Array.isArray(r.corridor_stops)
+            ? (r.corridor_stops as string[]).map(String)
+            : [],
+          supports_reverse_leg: Boolean(r.supports_reverse_leg),
+          return_route_id: r.return_route_id ? String(r.return_route_id) : null,
           vehicle_category: String(r.vehicle_category || 'ac_bus') as BusVehicleCategory,
           seat_layout: String(r.seat_layout || '2x2_32') as BusSeatLayout,
           seat_pricing_mode: pricingMode,
@@ -511,6 +526,7 @@ export function OwnerBusRoutesManager({
         estimated_duration_mins: String(route.estimated_duration_mins || 150),
         boarding_points: [...route.boarding_points],
         dropping_points_text: route.dropping_points.map((p) => p.name).join(', '),
+        waypoints: normalizeBusRouteWaypoints(route.waypoints),
         amenities: [...route.amenities],
         is_active: route.is_active,
       });
@@ -548,11 +564,105 @@ export function OwnerBusRoutesManager({
           { name: 'Lamka Main Stand (Tedim Road)', landmark: 'Police Station Gate' },
         ],
         dropping_points_text: 'ISBT Khuman Lampak, Keishampat',
+        waypoints: [],
         amenities: ['Luggage Rack'],
         is_active: true,
       });
     }
     setIsRouteModalOpen(true);
+  };
+
+  const handleCreateReturnLeg = async (rt: BusRouteRecord) => {
+    if (!effectiveFleetEnabled || (resolvedFleetLimit !== null && routes.length >= resolvedFleetLimit)) {
+      emitNotice(
+        'error',
+        !effectiveFleetEnabled
+          ? `Fleet Routes are not enabled on ${planName}.`
+          : `Route limit reached (${routes.length} / ${resolvedFleetLimit ?? 0} on ${planName}).`
+      );
+      return;
+    }
+    try {
+      const reversedWaypoints = buildReverseRouteWaypoints(
+        rt.waypoints || [],
+        rt.estimated_duration_mins,
+        rt.base_fare_inr
+      );
+      const returnName = `${rt.destination_city} → ${rt.origin_city} (Return)`;
+      const payload = {
+        listing_id: rt.listing_id || listingId || null,
+        vehicle_listing_id: rt.vehicle_listing_id || vehicleListingId || null,
+        hub_id: rt.hub_id || (isRealHubUuid(hubId) ? hubId : null),
+        route_name: returnName,
+        origin_city: rt.destination_city,
+        destination_city: rt.origin_city,
+        vehicle_category: rt.vehicle_category,
+        seat_layout: rt.seat_layout,
+        seat_pricing_mode: rt.seat_pricing_mode || 'per_seat',
+        seat_matrix_rows: rt.seat_matrix_rows || 8,
+        seat_matrix_cols: rt.seat_matrix_cols || 5,
+        seat_matrix_json: rt.seat_matrix_json || [],
+        total_seats: rt.total_seats,
+        base_fare_inr: rt.base_fare_inr,
+        estimated_duration_mins: rt.estimated_duration_mins,
+        boarding_points: rt.dropping_points.length > 0 ? rt.dropping_points : [{ name: rt.destination_city }],
+        dropping_points: rt.boarding_points.length > 0 ? rt.boarding_points : [{ name: rt.origin_city }],
+        waypoints: reversedWaypoints,
+        amenities: rt.amenities,
+        supports_reverse_leg: true,
+        return_route_id: rt.id,
+        is_active: true,
+      };
+      const { data: inserted, error } = await supabase
+        .from('bus_routes')
+        .insert(payload)
+        .select('id')
+        .single();
+      if (error) throw error;
+      if (inserted?.id) {
+        await supabase
+          .from('bus_routes')
+          .update({ supports_reverse_leg: true, return_route_id: inserted.id })
+          .eq('id', rt.id);
+      }
+      emitNotice('success', `Return leg created: ${returnName}`);
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice('error', err instanceof Error ? err.message : 'Unable to create return leg.');
+    }
+  };
+
+  const handleAddWaypoint = () => {
+    const cleanName = newWaypointName.trim();
+    if (!cleanName) return;
+    const offset = Math.max(0, Math.round(Number(newWaypointOffset || 0)));
+    const segRaw = newWaypointFare.trim();
+    const segFare = segRaw ? Math.max(0, Math.round(Number(segRaw))) : null;
+    setRouteForm((prev) => ({
+      ...prev,
+      waypoints: [
+        ...prev.waypoints,
+        {
+          stop_name: cleanName,
+          offset_mins: offset,
+          boarding_allowed: true,
+          dropping_allowed: true,
+          segment_fare_from_origin_inr: segFare,
+        },
+      ],
+    }));
+    setNewWaypointName('');
+    setNewWaypointFare('');
+  };
+
+  const handleMoveWaypoint = (idx: number, dir: -1 | 1) => {
+    setRouteForm((prev) => {
+      const next = [...prev.waypoints];
+      const target = idx + dir;
+      if (target < 0 || target >= next.length) return prev;
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return { ...prev, waypoints: next };
+    });
   };
 
   const handleAddBoardingPoint = () => {
@@ -656,6 +766,7 @@ export function OwnerBusRoutesManager({
 
       const fullPayload = {
         ...basePayload,
+        waypoints: routeForm.waypoints.filter((w) => w.stop_name.trim().length > 0),
         seat_pricing_mode: effectivePricingMode,
         seat_matrix_rows: Math.max(1, Math.min(20, routeForm.seat_matrix_rows || 8)),
         seat_matrix_cols: Math.max(1, Math.min(8, routeForm.seat_matrix_cols || 5)),
@@ -1236,6 +1347,30 @@ export function OwnerBusRoutesManager({
                   )}
                 </div>
 
+                {Array.isArray(rt.waypoints) && rt.waypoints.length > 0 && (
+                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-2 space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Ordered Route Stops ({rt.waypoints.length} via)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1 text-[10px] font-semibold text-[var(--ps-text)]">
+                      {buildOrderedRouteStops(rt).map((st, idx, arr) => (
+                        <React.Fragment key={`${st.stop_name}-${idx}`}>
+                          <span className="rounded bg-[var(--ps-surface)] px-1.5 py-0.5 border border-[var(--ps-border)]">
+                            {st.stop_name}
+                            {st.offset_mins > 0 ? ` (+${st.offset_mins}m)` : ''}
+                            {st.segment_fare_from_origin_inr && st.kind === 'waypoint'
+                              ? ` · ₹${st.segment_fare_from_origin_inr}`
+                              : ''}
+                          </span>
+                          {idx < arr.length - 1 && (
+                            <span className="text-[var(--ps-accent)]">→</span>
+                          )}
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {rt.boarding_points.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {rt.boarding_points.map((pt) => (
@@ -1250,14 +1385,27 @@ export function OwnerBusRoutesManager({
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => openScheduleModal(rt)}
-                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Publish Departure for This Route</span>
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openScheduleModal(rt)}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Publish Departure</span>
+                  </button>
+                  {!isStaffMode && (
+                    <button
+                      type="button"
+                      data-testid={`create-return-leg-${rt.id}`}
+                      onClick={() => void handleCreateReturnLeg(rt)}
+                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/18 cursor-pointer"
+                    >
+                      <Route className="h-3.5 w-3.5" />
+                      <span>{rt.return_route_id ? 'Return Leg Linked' : 'Create Return Leg'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -1699,6 +1847,160 @@ export function OwnerBusRoutesManager({
                       <X className="h-3 w-3" />
                     </button>
                   </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* v40y: Ordered Waypoints & Intermediate Stations */}
+          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-[var(--ps-text)] flex items-center gap-1.5">
+                <Route className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Ordered Waypoints &amp; Intermediate Stations</span>
+              </span>
+              <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                Optional · indexed for corridor search
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+              <div className="sm:col-span-5">
+                <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                  Stop Name
+                </label>
+                <input
+                  type="text"
+                  value={newWaypointName}
+                  onChange={(e) => setNewWaypointName(e.target.value)}
+                  placeholder="e.g. Moirang, Sairang Railway Station"
+                  className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                  +Mins
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newWaypointOffset}
+                  onChange={(e) => setNewWaypointOffset(e.target.value)}
+                  placeholder="60"
+                  className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                  Fare from Origin (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newWaypointFare}
+                  onChange={(e) => setNewWaypointFare(e.target.value)}
+                  placeholder="Optional"
+                  className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={handleAddWaypoint}
+                  className="inline-flex min-h-[40px] w-full items-center justify-center rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                >
+                  + Stop
+                </button>
+              </div>
+            </div>
+
+            {routeForm.waypoints.length > 0 && (
+              <div className="space-y-1.5">
+                {routeForm.waypoints.map((wp, idx) => (
+                  <div
+                    key={`${wp.stop_name}-${idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-2 text-[11px]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-[10px] font-black text-[var(--ps-accent)]">
+                        #{idx + 1}
+                      </span>
+                      <span className="font-bold text-[var(--ps-text)] truncate">
+                        {wp.stop_name}
+                      </span>
+                      <span className="text-[10px] text-[var(--ps-text-muted)] tabular-nums">
+                        +{wp.offset_mins}m
+                        {wp.segment_fare_from_origin_inr !== null && wp.segment_fare_from_origin_inr !== undefined
+                          ? ` · ₹${wp.segment_fare_from_origin_inr}`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={wp.boarding_allowed}
+                          onChange={(e) =>
+                            setRouteForm((p) => ({
+                              ...p,
+                              waypoints: p.waypoints.map((item, i) =>
+                                i === idx ? { ...item, boarding_allowed: e.target.checked } : item
+                              ),
+                            }))
+                          }
+                          className="h-3.5 w-3.5 rounded accent-[var(--ps-accent)]"
+                        />
+                        Board
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={wp.dropping_allowed}
+                          onChange={(e) =>
+                            setRouteForm((p) => ({
+                              ...p,
+                              waypoints: p.waypoints.map((item, i) =>
+                                i === idx ? { ...item, dropping_allowed: e.target.checked } : item
+                              ),
+                            }))
+                          }
+                          className="h-3.5 w-3.5 rounded accent-[var(--ps-accent)]"
+                        />
+                        Drop
+                      </label>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => handleMoveWaypoint(idx, -1)}
+                        className="rounded border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                        aria-label={`Move ${wp.stop_name} up`}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === routeForm.waypoints.length - 1}
+                        onClick={() => handleMoveWaypoint(idx, 1)}
+                        className="rounded border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                        aria-label={`Move ${wp.stop_name} down`}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRouteForm((p) => ({
+                            ...p,
+                            waypoints: p.waypoints.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        aria-label={`Remove waypoint ${wp.stop_name}`}
+                        className="text-[var(--ps-text-muted)] hover:text-rose-600 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 ))}
               </div>
             )}

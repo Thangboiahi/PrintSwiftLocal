@@ -27,6 +27,7 @@ import {
 } from '@/lib/bookings/bus-types';
 
 export interface SeatMatrixBuilderProps {
+  mode?: 'vehicle' | 'study_desk';
   pricingMode: SeatPricingMode;
   onPricingModeChange: (mode: SeatPricingMode) => void;
   rows: number;
@@ -43,7 +44,21 @@ export interface SeatMatrixBuilderProps {
   }) => void;
 }
 
+const STUDY_DESK_PRESETS: ReadonlyArray<{
+  key: string;
+  shortLabel: string;
+  rows: number;
+  cols: number;
+  prefix: string;
+  aisleCol?: number;
+}> = [
+  { key: 'silent_rows_4x5', shortLabel: 'Silent Rows 4×5 (16 Desks)', rows: 4, cols: 5, prefix: 'F1-D', aisleCol: 2 },
+  { key: 'ac_cabins_3x4', shortLabel: 'AC Cabins 3×4 (9 Desks)', rows: 3, cols: 4, prefix: 'AC-', aisleCol: 2 },
+  { key: 'window_desks_3x4', shortLabel: 'Window Desks 3×4 (12)', rows: 3, cols: 4, prefix: 'F1-W' },
+];
+
 export function SeatMatrixBuilder({
+  mode = 'vehicle',
   pricingMode,
   onPricingModeChange,
   rows,
@@ -53,6 +68,7 @@ export function SeatMatrixBuilder({
   canUseSeatBuilder,
   onMatrixChange,
 }: SeatMatrixBuilderProps) {
+  const isStudyDesk = mode === 'study_desk';
   const [selectedCoord, setSelectedCoord] = useState<{
     row: number;
     col: number;
@@ -111,6 +127,36 @@ export function SeatMatrixBuilder({
       activeSeatCount: Math.max(1, activeSeatCount),
       presetLayout,
     });
+  };
+
+  const handleApplyStudyPreset = (preset: (typeof STUDY_DESK_PRESETS)[number]) => {
+    const fare = Math.max(0, Math.round(Number(baseFareInr) || 0));
+    const nextCells: SeatMatrixCell[] = [];
+    let deskNum = 1;
+    for (let r = 0; r < preset.rows; r += 1) {
+      for (let c = 0; c < preset.cols; c += 1) {
+        if (preset.aisleCol !== undefined && c === preset.aisleCol) {
+          nextCells.push({
+            row: r,
+            col: c,
+            cell_type: 'pathway',
+            seat_label: '',
+            price_inr: 0,
+          });
+        } else {
+          nextCells.push({
+            row: r,
+            col: c,
+            cell_type: 'seat',
+            seat_label: `${preset.prefix}${deskNum}`,
+            price_inr: fare,
+          });
+          deskNum += 1;
+        }
+      }
+    }
+    setSelectedCoord(null);
+    emitMatrix(preset.rows, preset.cols, nextCells);
   };
 
   const handleApplyPreset = (presetKey: SeatMatrixPresetKey) => {
@@ -194,14 +240,14 @@ export function SeatMatrixBuilder({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
             <Grid2X2 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-            <span>Seat Pricing &amp; Cabin Layout Mode</span>
+            <span>{isStudyDesk ? 'Desk Pricing & Floor Layout Mode' : 'Seat Pricing & Cabin Layout Mode'}</span>
           </span>
           {effectiveMode === 'per_seat' && (
             <span
               data-testid="seat-matrix-summary"
               className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300 tabular-nums"
             >
-              {summary.activeSeats} Active Seats ·{' '}
+              {summary.activeSeats} Active {isStudyDesk ? 'Desks' : 'Seats'} ·{' '}
               {summary.minPrice === summary.maxPrice
                 ? `₹${summary.minPrice.toLocaleString('en-IN')}`
                 : `₹${summary.minPrice.toLocaleString('en-IN')} – ₹${summary.maxPrice.toLocaleString('en-IN')}`}
@@ -320,17 +366,29 @@ export function SeatMatrixBuilder({
               Quick Layout Presets
             </span>
             <div className="flex flex-wrap gap-1.5">
-              {SEAT_MATRIX_PRESETS.map((preset) => (
-                <button
-                  key={preset.key}
-                  type="button"
-                  data-testid={`seat-preset-${preset.key}`}
-                  onClick={() => handleApplyPreset(preset.key)}
-                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                >
-                  <span>{preset.shortLabel}</span>
-                </button>
-              ))}
+              {isStudyDesk
+                ? STUDY_DESK_PRESETS.map((preset) => (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      data-testid={`desk-preset-${preset.key}`}
+                      onClick={() => handleApplyStudyPreset(preset)}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                    >
+                      <span>{preset.shortLabel}</span>
+                    </button>
+                  ))
+                : SEAT_MATRIX_PRESETS.map((preset) => (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      data-testid={`seat-preset-${preset.key}`}
+                      onClick={() => handleApplyPreset(preset.key)}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                    >
+                      <span>{preset.shortLabel}</span>
+                    </button>
+                  ))}
             </div>
           </div>
 
@@ -427,11 +485,17 @@ export function SeatMatrixBuilder({
 
               <div className="grid grid-cols-3 gap-1.5">
                 {(
-                  [
-                    { id: 'seat', label: 'Seat' },
-                    { id: 'pathway', label: 'Vacant / Aisle' },
-                    { id: 'driver', label: 'Driver' },
-                  ] as const
+                  isStudyDesk
+                    ? ([
+                        { id: 'seat', label: 'Desk' },
+                        { id: 'pathway', label: 'Walkway' },
+                        { id: 'driver', label: 'Entry / Desk' },
+                      ] as const)
+                    : ([
+                        { id: 'seat', label: 'Seat' },
+                        { id: 'pathway', label: 'Vacant / Aisle' },
+                        { id: 'driver', label: 'Driver' },
+                      ] as const)
                 ).map((opt) => (
                   <button
                     key={opt.id}
@@ -474,7 +538,7 @@ export function SeatMatrixBuilder({
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                      Seat Label (e.g. 1A, Front-1, VIP-1)
+                      {isStudyDesk ? 'Desk Label (e.g. F1-W1, F2-AC1)' : 'Seat Label (e.g. 1A, Front-1, VIP-1)'}
                     </label>
                     <input
                       type="text"
