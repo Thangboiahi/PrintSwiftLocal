@@ -489,7 +489,7 @@ export function ListingMediaGallery({
           onMouseLeave={() => setIsPaused(false)}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
-          className={`group relative w-full overflow-hidden select-none bg-slate-900 ${aspectClassName}`}
+          className={`group relative w-full overflow-hidden select-none ${currentImage ? 'bg-slate-900' : 'bg-[var(--ps-surface-alt)]'} ${aspectClassName}`}
         >
           {currentImage ? (
             <>

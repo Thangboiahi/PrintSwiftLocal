@@ -71,6 +71,10 @@ export interface RealEstateDetailClientProps {
   coordinates?: { lat: number; lng: number } | null;
   /** v40r: fallback named panoramas (listings.panoramas_360) */
   listingPanoramas?: unknown;
+  /** v41c: SSR-computed active boost flag to avoid waiting on mountNowMs */
+  isVerifiedBoostActive?: boolean;
+  /** v41c: SSR-computed freshness state to prevent first-paint drift */
+  initialFreshnessState?: 'fresh' | 'stale';
 }
 
 const PATTA_LABELS: Record<string, string> = {
@@ -124,6 +128,8 @@ export function RealEstateDetailClient({
   variant = 'full',
   coordinates = null,
   listingPanoramas,
+  isVerifiedBoostActive,
+  initialFreshnessState,
 }: RealEstateDetailClientProps) {
   const isVisitOnly = variant === 'visit';
   const { user, fullName } = useAuth();
@@ -231,16 +237,17 @@ export function RealEstateDetailClient({
   }, [isVisitDirty, setActionDirty]);
 
   const isBoosted = Boolean(
-    mountNowMs > 0 &&
-      profile.verified_boost_expires_at &&
-      !Number.isNaN(Date.parse(profile.verified_boost_expires_at)) &&
-      Date.parse(profile.verified_boost_expires_at) > mountNowMs
+    mountNowMs > 0
+      ? profile.verified_boost_expires_at &&
+          !Number.isNaN(Date.parse(profile.verified_boost_expires_at)) &&
+          Date.parse(profile.verified_boost_expires_at) > mountNowMs
+      : isVerifiedBoostActive ?? false
   );
 
   const freshnessState =
     mountNowMs > 0
       ? getFreshnessState(profile.freshness_expires_at)
-      : 'fresh';
+      : initialFreshnessState ?? 'fresh';
   const canRevealContact =
     profile.contact_reveal_policy === 'direct_call' ||
     Boolean(

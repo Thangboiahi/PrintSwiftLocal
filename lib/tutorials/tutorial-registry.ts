@@ -208,9 +208,9 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
       {
         id: 'activity-tracker',
         targetSelector: '[data-tour="activity-tracker"]',
-        title: 'Receipts, Escrow & Full Tracking',
+        title: 'Receipts, Protected UPI & Full Tracking',
         description:
-          'Track live milestones, 4-digit bus Boarding OTPs, and venue Check-In OTPs. Manual UPI UTRs are verified by Super Admins or permitted Hub Managers; Pick N Drop & vehicle UPI escrow (15% commission) is released by Mediators, Hub Managers, or Admins; only a Super Admin can issue refunds.',
+          'Track live milestones, 4-digit bus Boarding OTPs, and venue Check-In OTPs. Manual UPI UTRs are verified by Super Admins or permitted Hub Managers; Pick N Drop & vehicle Protected UPI (15% commission) is released by Mediators, Hub Managers, or Admins; only a Super Admin can issue refunds.',
       },
     ],
   },

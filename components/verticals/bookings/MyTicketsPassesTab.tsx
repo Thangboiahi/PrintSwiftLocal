@@ -34,6 +34,7 @@ interface HydratedTurfBooking extends ResourceBooking {
   listing_title?: string;
   listing_locality?: string;
   resource_name?: string;
+  resource_vertical?: string;
 }
 
 function getTicketBadge(status: string): { label: string; cls: string } {
@@ -111,7 +112,7 @@ export function MyTicketsPassesTab() {
             `
             *,
             listings ( title, locality ),
-            listing_booking_resources ( name )
+            listing_booking_resources ( name, resource_vertical )
           `
           )
           .eq('customer_id', user.id)
@@ -184,6 +185,9 @@ export function MyTicketsPassesTab() {
             listing_title: lst?.title ? String(lst.title) : 'Venue Booking',
             listing_locality: lst?.locality ? String(lst.locality) : undefined,
             resource_name: res?.name ? String(res.name) : undefined,
+            resource_vertical: res?.resource_vertical
+              ? String(res.resource_vertical)
+              : undefined,
           };
         });
         // v37d-part2c: plaintext check-in OTPs live only in the customer-scoped RLS vault.
@@ -427,13 +431,17 @@ export function MyTicketsPassesTab() {
               <div className="flex items-center gap-2">
                 <Trophy className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  Sports Turf &amp; Venue Bookings ({turfBookings.length})
+                  Event Passes, Turf &amp; Venue Bookings ({turfBookings.length})
                 </h3>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {turfBookings.map((bk) => {
                   const badge = getTicketBadge(bk.booking_status);
                   const otp = bk.checkin_otp_display_for_customer;
+                  const isEventTicket = bk.resource_vertical === 'event_ticket';
+                  const qrValue = isEventTicket
+                    ? `/q/e/${encodeURIComponent(bk.booking_code)}${otp ? `?o=${encodeURIComponent(otp)}` : ''}`
+                    : `/q/b/${encodeURIComponent(bk.booking_code)}${otp ? `?o=${encodeURIComponent(otp)}` : ''}`;
                   const balanceDue = Number(
                     bk.balance_due_inr ?? bk.balance_at_venue_inr ?? 0
                   );
@@ -448,6 +456,11 @@ export function MyTicketsPassesTab() {
                           <span className="font-mono text-xs font-black text-emerald-700 dark:text-emerald-300">
                             {bk.booking_code}
                           </span>
+                          {isEventTicket && (
+                            <span className="ml-1.5 rounded bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-bold uppercase text-violet-700 dark:text-violet-300">
+                              Event Pass
+                            </span>
+                          )}
                           <h4 className="mt-0.5 text-sm font-extrabold text-[var(--ps-text)] truncate">
                             {bk.listing_title}
                           </h4>
@@ -510,22 +523,22 @@ export function MyTicketsPassesTab() {
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="rounded-lg bg-white p-1 border border-emerald-500/20 shrink-0">
                               <InlineQrCode
-                                value={`ddoodle://booking/${bk.booking_code}`}
+                                value={qrValue}
                                 size={64}
                                 margin={1}
-                                label={`Venue booking QR for ${bk.booking_code}`}
+                                label={`${isEventTicket ? 'Event ticket' : 'Venue booking'} QR for ${bk.booking_code}`}
                               />
                             </div>
                             <div className="min-w-0">
                               <p className="flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-800 dark:text-emerald-300">
                                 <KeyRound className="h-3.5 w-3.5 shrink-0" />
-                                <span>Check-In OTP</span>
+                                <span>{isEventTicket ? 'Gate Entry OTP' : 'Check-In OTP'}</span>
                               </p>
                               <p className="font-mono text-lg font-black tracking-[0.2em] text-[var(--ps-text)]">
                                 {otp}
                               </p>
                               <p className="text-[10px] text-[var(--ps-text-muted)]">
-                                Show QR or OTP at turf gate
+                                {isEventTicket ? 'Show QR or OTP at event gate' : 'Show QR or OTP at turf gate'}
                               </p>
                             </div>
                           </div>

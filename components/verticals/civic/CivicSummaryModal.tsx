@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  Bell,
+  BellRing,
   Building2,
   Bus,
   CheckCircle2,
@@ -34,6 +36,8 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
+import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
+import { toast } from '@/components/ui/ToastProvider';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { getCanonicalCivicDepartmentVisual } from '@/lib/map/category-pin-icons';
 import type { Listing } from '@/lib/types';
@@ -142,6 +146,23 @@ export function CivicSummaryModal({
   const [reportSuccess, setReportSuccess] = useState<string | null>(null);
   const { confirm: confirmCorrection, dialog: confirmCorrectionDialog } =
     useConfirmDialogState();
+  const { isFollowing, toggleFollow } = useSavedInterests();
+  const isFollowingNotices = isFollowing('shop_listing', listing.id);
+  const [followBusy, setFollowBusy] = useState(false);
+
+  const handleToggleFollowNotices = async () => {
+    setFollowBusy(true);
+    try {
+      await toggleFollow('shop_listing', listing.id);
+      toast.success(
+        isFollowingNotices
+          ? `Unfollowed notices from ${listing.title}`
+          : `Following official notices from ${listing.title}`
+      );
+    } finally {
+      setFollowBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (initialProfile || !isSupabaseConfigured() || !isUuid(listing.id)) {
@@ -239,7 +260,8 @@ export function CivicSummaryModal({
     if (!text) return null;
     if (profile?.live_civic_alert_expires_at) {
       const exp = new Date(profile.live_civic_alert_expires_at).getTime();
-      if (!Number.isNaN(exp) && exp <= nowMs) {
+      const refNow = nowMs > 0 ? nowMs : Date.now();
+      if (!Number.isNaN(exp) && exp <= refNow) {
         return null;
       }
     }
@@ -434,6 +456,41 @@ export function CivicSummaryModal({
         onRecenter={onCenterOnMap ? () => onCenterOnMap(listing) : undefined}
       >
           <div className="space-y-3.5">
+            {/* 0. 1-Tap Follow Official Notices */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-500/25 bg-teal-500/8 px-3 py-2">
+              <div className="min-w-0 text-xs">
+                <p className="font-bold text-[var(--ps-text)]">
+                  Official Notices &amp; Circulars
+                </p>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Get alerts in your Community Bulletin Following tab.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleToggleFollowNotices()}
+                disabled={followBusy}
+                data-testid="civic-follow-notices-btn"
+                className={`inline-flex min-h-[44px] h-11 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                  isFollowingNotices
+                    ? 'border border-teal-500/40 bg-[var(--ps-surface)] text-teal-800 dark:text-teal-200'
+                    : 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] hover:opacity-95'
+                }`}
+              >
+                {isFollowingNotices ? (
+                  <>
+                    <BellRing className="h-3.5 w-3.5" />
+                    <span>Following Notices</span>
+                  </>
+                ) : (
+                  <>
+                    <Bell className="h-3.5 w-3.5" />
+                    <span>Follow Official Notices</span>
+                  </>
+                )}
+              </button>
+            </div>
+
             {/* 1. Live Civic Alert Strip */}
             {activeLiveAlert && (
               <div

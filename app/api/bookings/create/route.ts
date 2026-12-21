@@ -325,14 +325,16 @@ export async function POST(req: NextRequest) {
       bookingSource: 'online',
     });
 
+    const isFreeRsvp = previewQuote.total_amount_inr <= 0;
     const requiresEscrow =
+      !isFreeRsvp &&
       resource.payment_policy_mode !== 'pay_at_venue' &&
       (previewQuote.advance_amount_inr > 0 ||
         payFullUpfront ||
         resource.payment_policy_mode === 'full_prepaid_upi' ||
         requestedRail === 'platform_escrow');
 
-    if (!requiresEscrow && !allowDirectCounter) {
+    if (!isFreeRsvp && !requiresEscrow && !allowDirectCounter) {
       return NextResponse.json(
         {
           error:
@@ -370,7 +372,7 @@ export async function POST(req: NextRequest) {
 
     const { otp: checkinOtp, hash: checkinOtpHash } = generateCheckinOtp();
     const initialBookingStatus = requiresEscrow ? 'pending_payment' : 'confirmed';
-    const initialPaymentStatus = 'unpaid';
+    const initialPaymentStatus = isFreeRsvp ? 'not_applicable' : 'unpaid';
 
     // Atomically lock the resource row FOR UPDATE and insert booking via DB RPC
     const { data: rpcData, error: rpcErr } = await actor.supabaseAdmin.rpc(

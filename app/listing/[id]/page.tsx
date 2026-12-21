@@ -1519,6 +1519,20 @@ export default async function ListingDetailPage({
           isModuleEnabled={isRealEstateModuleEnabled}
           coordinates={listing.coordinates}
           listingPanoramas={listing.panoramas_360}
+          isVerifiedBoostActive={(() => {
+            const raw = realEstateProfile.verified_boost_expires_at;
+            if (!raw) return false;
+            const expMs = Date.parse(raw);
+            return !Number.isNaN(expMs) && expMs > Date.now();
+          })()}
+          initialFreshnessState={(() => {
+            const raw = realEstateProfile.freshness_expires_at;
+            if (!raw) return 'fresh' as const;
+            const expMs = Date.parse(raw);
+            return !Number.isNaN(expMs) && expMs <= Date.now()
+              ? ('stale' as const)
+              : ('fresh' as const);
+          })()}
         />
       </div>
     )}

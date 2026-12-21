@@ -966,7 +966,7 @@ export function HelpbotFaqsManager({ onNotice }: HelpbotFaqsManagerProps) {
               </p>
             )}
             <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--ps-text-muted)]">
-              Policy reference: Standard UTRs are verified by Super Admins or permitted Hub Managers; only Super Admins issue refunds; Pick N Drop &amp; vehicle UPI escrow (15% commission) is released by Mediators, Hub Managers, or Admins; venue check-in OTP moves escrow Locked → Eligible (5 attempts / 15-min lockout); POS sales use no OTP or escrow; bus tickets board via the passenger&apos;s 4-digit Boarding OTP once Confirmed.
+              Policy reference: Standard UTRs are verified by Super Admins or permitted Hub Managers; only Super Admins issue refunds; Pick N Drop &amp; vehicle Protected UPI (15% commission) is released by Mediators, Hub Managers, or Admins; venue check-in OTP moves Protected UPI Locked → Eligible (5 attempts / 15-min lockout); POS sales use no OTP or Protected UPI; bus tickets board via the passenger&apos;s 4-digit Boarding OTP once Confirmed.
             </p>
           </div>
 

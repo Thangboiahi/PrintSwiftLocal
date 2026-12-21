@@ -438,7 +438,7 @@ export const V40_PERSONA_SPECS: readonly V40SeedPersonaSpec[] = [
     locality: 'Central Lamka',
     group: 'Hub & Ops',
     dbRole: 'mediator',
-    summary: 'Lamka Hub dispatch coordinator & UPI escrow verification desk',
+    summary: 'Lamka Hub dispatch coordinator & Protected UPI verification desk',
   },
   {
     id: 'hubmanager_lamka',

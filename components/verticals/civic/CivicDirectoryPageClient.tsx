@@ -139,7 +139,13 @@ function CivicInteractiveCard({
 
   const is24x7 = Boolean(profile?.is_24x7 ?? summary.is_24x7);
   const rawAlert = profile?.live_civic_alert ?? summary.live_civic_alert;
-  const liveAlertText = typeof rawAlert === 'string' ? rawAlert.trim() : '';
+  const rawAlertExp = profile?.live_civic_alert_expires_at ?? null;
+  const isAlertExpired =
+    typeof rawAlertExp === 'string' &&
+    !Number.isNaN(Date.parse(rawAlertExp)) &&
+    Date.parse(rawAlertExp) <= Date.now();
+  const liveAlertText =
+    !isAlertExpired && typeof rawAlert === 'string' ? rawAlert.trim() : '';
 
   const dialableHelplines = useMemo(() => {
     const raw = Array.isArray(profile?.helplines) ? profile.helplines : [];

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
@@ -278,6 +278,17 @@ export function ListingSummarySheetShell({
   const isEmbeddedPreview = Boolean(previewConfig.embedded);
   const hideTopbarClose = Boolean(previewConfig.hideTopbarClose);
   useModalLock(!isEmbeddedPreview, onClose);
+  useEffect(() => {
+    if (isEmbeddedPreview) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isEmbeddedPreview, onClose]);
   const { onRecenterListing } = useContext(ListingSummarySheetActionsContext);
   const { openShareSheet } = useShare();
   const { customDefaultCenter, savedListingIds, toggleSavedListing } =

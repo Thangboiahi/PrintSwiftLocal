@@ -1866,7 +1866,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
       {
         id: 'bus-rule-verify',
-        title: '4-Digit Boarding OTP & Vehicle UPI Escrow',
+        title: '4-Digit Boarding OTP & Vehicle Protected UPI',
         badge: '15% Commission',
         description:
           'OTPs are generated only by the platform and cannot be overwritten by operators. Verifying the 4-digit Boarding OTP marks the seat Boarded, while prepaid vehicle UPI payments and escrow payouts are verified and released by Dispatch Mediators, Hub Managers, or Admins (15% platform commission).',
@@ -2326,7 +2326,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       {
         id: 'med-upi-assign',
         roleId: 'mediator',
-        title: 'Verifying Pick N Drop & Vehicle UPI Escrow & Releasing Payouts',
+        title: 'Verifying Pick N Drop & Vehicle Protected UPI & Releasing Payouts',
         shortHint: 'Escrow & Dispatch',
         category: 'Payment & Dispatch',
         flowBadges: ['Check UTR Proof', 'Confirm Escrow Payment', 'Assign Driver', 'Release Payout (15% Fee)'],
@@ -2387,7 +2387,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         title: 'Every Decision Is Logged',
         badge: 'Accountable',
         description:
-          'All UPI escrow approvals, payout releases, driver reassignments, and refund escalations are recorded permanently with your name and reason.',
+          'All Protected UPI approvals, payout releases, driver reassignments, and refund escalations are recorded permanently with your name and reason.',
       },
     ],
     faqs: [
@@ -2498,7 +2498,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'Understand when Hub Managers verify standard UTR submissions, release Pick N Drop & vehicle escrow payouts, and when to escalate refunds.',
         steps: [
           'Standard UPI / UTR verification: Only Super Admins—or a Hub Manager with manual payment confirmation permission for that hub—can verify, approve, or reject submitted UTRs.',
-          'Pick N Drop & Vehicle UPI escrow: Hub Managers (along with Dispatch Mediators and Admins) verify prepaid UPI payments and release escrow payouts with the 15% platform commission.',
+          'Pick N Drop & Vehicle Protected UPI: Hub Managers (along with Dispatch Mediators and Admins) verify prepaid UPI payments and release Protected UPI payouts with the 15% platform commission.',
           'Venue & hotel booking escrow moves from Locked → Eligible automatically when the host verifies the customer’s Check-In OTP.',
           'For customer cancellation refunds, record the hub’s verification note and escalate to a Super Admin—only a Super Admin can issue refunds.',
         ],
@@ -2542,7 +2542,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         title: 'Escrow Releases vs Super Admin-Only Refunds',
         badge: 'Refund Policy',
         description:
-          'Hub Managers (with Mediators and Admins) verify Pick N Drop & vehicle UPI escrow and release payouts (15% commission), while only a Super Admin can issue refunds.',
+          'Hub Managers (with Mediators and Admins) verify Pick N Drop & vehicle Protected UPI and release payouts (15% commission), while only a Super Admin can issue refunds.',
       },
     ],
     faqs: [
@@ -2635,7 +2635,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
           'Authoritative settlement rules across standard UPI UTRs, Pick N Drop / vehicle escrow, venue check-in escrow, and customer refunds.',
         steps: [
           'Standard UPI / UTR verification: UTR submissions are verified, approved, or rejected by a Super Admin, or by a Hub Manager granted manual payment confirmation permission for that hub.',
-          'Pick N Drop & Vehicle UPI escrow: Prepaid UPI payments are verified and escrow payouts are released by Dispatch Mediators, Hub Managers, or Admins (15% platform commission).',
+          'Pick N Drop & Vehicle Protected UPI: Prepaid UPI payments are verified and Protected UPI payouts are released by Dispatch Mediators, Hub Managers, or Admins (15% platform commission).',
           'Venue & Hotel booking escrow: Moves from Locked → Eligible automatically as soon as the host or staff verifies the customer’s Check-In OTP.',
           'Refunds: Only a Super Admin can issue refunds—review mediator or hub escalation notes in Admin Console before issuing any refund.',
         ],
@@ -2707,7 +2707,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         id: 'adm-faq-refund-utr',
         question: 'Who can verify UTRs, release escrow payouts, and issue refunds?',
         answer:
-          'Standard UPI / UTR submissions are verified/approved or rejected by a Super Admin or a Hub Manager with manual payment confirmation permission for that hub. Pick N Drop and vehicle prepaid UPI escrow (15% commission) is verified and released by Dispatch Mediators, Hub Managers, or Admins. Venue and hotel escrow moves Locked → Eligible automatically when the host verifies Check-In OTP. Only a Super Admin can issue refunds.',
+          'Standard UPI / UTR submissions are verified/approved or rejected by a Super Admin or a Hub Manager with manual payment confirmation permission for that hub. Pick N Drop and vehicle prepaid Protected UPI (15% commission) is verified and released by Dispatch Mediators, Hub Managers, or Admins. Venue and hotel Protected UPI moves Locked → Eligible automatically when the host verifies Check-In OTP. Only a Super Admin can issue refunds.',
         keywords: ['utr', 'escrow', 'refund', '15%', 'super admin', 'hub manager', 'mediator'],
         deepLinkUrl: '/admin',
         deepLinkLabel: 'Open Payments & Refunds',

@@ -123,7 +123,7 @@ export const DEV_TEST_ACCOUNTS: DevTestAccount[] = [
     phone: '+919862000004',
     dbRole: 'hub_manager',
     targetRoute: '/workspace/hub',
-    description: 'Churachandpur / Lamka UPI escrow mediator, dispatch booker & hub verifier',
+    description: 'Churachandpur / Lamka Protected UPI mediator, dispatch booker & hub verifier',
     accentColor: 'bg-amber-600 text-white hover:bg-amber-500 border-amber-500',
   },
   {
