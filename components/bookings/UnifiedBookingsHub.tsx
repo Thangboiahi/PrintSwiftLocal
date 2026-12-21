@@ -1750,11 +1750,8 @@ export function UnifiedBookingsHub({
           ) {
             const canTable =
               caps.canReserveTable ||
-              (restaurantTableEnabled.has(listing.id) &&
-                Boolean(
-                  summary.has_active_entitlement === true ||
-                    summary.restaurant_table_booking === true
-                ));
+              restaurantTableEnabled.has(listing.id) ||
+              (caps.canOrderFood && summary.allow_table_booking === true);
             if (!canTable) continue;
 
             nextItems.push({
@@ -2100,14 +2097,14 @@ export function UnifiedBookingsHub({
   return (
     <div className="min-h-dvh w-full overflow-x-clip bg-[var(--ps-bg)] text-[var(--ps-text)]">
       {/* SLEEK 2-ROW STICKY COMMAND HEADER */}
-      <div className="sticky top-[var(--app-header-height,56px)] z-30 border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md">
+      <div className="sticky top-[var(--header-visible-height,56px)] z-30 border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md transition-[top] duration-300 ease-out">
         <div className="mx-auto max-w-6xl px-3 sm:px-5">
           {/* ROW 1: 6-Vertical Tabs + Separated Right Utility Cluster (My Passes + Search) */}
           <div className="flex items-center gap-2 py-2">
             <div
               role="tablist"
               aria-label="Booking categories"
-              className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain pr-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {VERTICAL_TABS.map((tab) => {
                 const count = verticalCounts[tab.id];
@@ -2120,7 +2117,7 @@ export function UnifiedBookingsHub({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setActiveVertical(tab.id)}
-                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition ${
+                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 lg:px-3 text-xs font-extrabold transition ${
                       isActive
                         ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
                         : isEmpty

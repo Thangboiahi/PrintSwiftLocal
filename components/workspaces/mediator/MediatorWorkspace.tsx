@@ -121,7 +121,10 @@ interface RawPaymentIntentRow {
   reference_id: string | null;
   bus_ticket_booking_id?: string | null;
   resource_booking_id?: string | null;
+  shop_order_id?: string | null;
+  restaurant_order_id?: string | null;
   amount_inr: number;
+  convenience_fee_inr?: number | null;
   upi_utr_ref: string | null;
   payment_proof_path: string | null;
   status: string;
@@ -234,9 +237,18 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
         supabase
           .from('payment_intents')
           .select(
-            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, resource_booking_id, amount_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
+            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, resource_booking_id, shop_order_id, restaurant_order_id, amount_inr, convenience_fee_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
           )
-          .in('purpose', ['pick_n_drop', 'vehicle_booking', 'bus_ticket', 'resource_booking'])
+          .in('purpose', [
+            'pick_n_drop',
+            'vehicle_booking',
+            'bus_ticket',
+            'resource_booking',
+            'shop_order',
+            'shop_order_with_delivery',
+            'restaurant_order',
+            'restaurant_order_with_delivery',
+          ])
           .order('created_at', { ascending: false })
           .limit(150),
         supabase
@@ -614,6 +626,123 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
             vehicleClassName: 'Turf & Venue Booking',
             submittedAt: pi.updated_at || pi.created_at,
             createdAt: b?.created_at || pi.created_at,
+            cancellationRequest: null,
+          });
+        }
+      }
+
+      // v40z: Include pending manual UPI Shop Orders & Restaurant Food Orders
+      const pendingShopIntents = (rawIntents || []).filter(
+        (pi) =>
+          (pi.purpose === 'shop_order' || pi.purpose === 'shop_order_with_delivery') &&
+          pi.status === 'pending_manual'
+      );
+      if (pendingShopIntents.length > 0) {
+        const shopIds = Array.from(
+          new Set(
+            pendingShopIntents
+              .map((pi) => pi.shop_order_id || pi.reference_id)
+              .filter((v): v is string => Boolean(v))
+          )
+        );
+        const shopMetaById = new Map<string, { order_code: string; customer_name: string; customer_phone: string; listing_title: string; total_amount_inr: number; order_status: string; created_at: string; handover_mode: string }>();
+        if (shopIds.length > 0) {
+          const { data: sRows } = await supabase
+            .from('shop_orders')
+            .select('id, order_code, customer_name, customer_phone, total_amount_inr, order_status, handover_mode, created_at, listings(title)')
+            .in('id', shopIds);
+          for (const so of (sRows || []) as Array<Record<string, unknown>>) {
+            const lst = (Array.isArray(so.listings) ? so.listings[0] : so.listings) as Record<string, unknown> | undefined;
+            shopMetaById.set(String(so.id), {
+              order_code: String(so.order_code || ''),
+              customer_name: String(so.customer_name || 'Shop Customer'),
+              customer_phone: String(so.customer_phone || ''),
+              listing_title: String(lst?.title || 'Local Shop'),
+              total_amount_inr: Number(so.total_amount_inr || 0),
+              order_status: String(so.order_status || 'pending_payment'),
+              handover_mode: String(so.handover_mode || 'counter_pickup'),
+              created_at: String(so.created_at || ''),
+            });
+          }
+        }
+        for (const pi of pendingShopIntents) {
+          const refId = pi.shop_order_id || pi.reference_id;
+          const so = refId ? shopMetaById.get(refId) : undefined;
+          nextUpiQueue.push({
+            id: refId || pi.id,
+            domain: 'shop_order',
+            code: so?.order_code || pi.intent_code || pi.id.slice(0, 8),
+            status: so?.order_status || 'pending_payment',
+            paymentIntentId: pi.id,
+            utrRef: pi.upi_utr_ref || null,
+            proofPath: pi.payment_proof_path || null,
+            expectedAmountInr: Number(pi.amount_inr || so?.total_amount_inr || 0),
+            submittedAmountInr: Number(pi.amount_inr || 0),
+            customerName: so?.customer_name || 'Shop Customer',
+            customerPhone: so?.customer_phone || '',
+            routeSummary: `${so?.listing_title || 'Shop Order'} · ${so?.handover_mode === 'pick_n_drop' ? 'With Pick N Drop Delivery' : 'Counter Pickup'}`,
+            vehicleClassSlug: 'shop',
+            vehicleClassName: 'Shop Order',
+            submittedAt: pi.updated_at || pi.created_at,
+            createdAt: so?.created_at || pi.created_at,
+            cancellationRequest: null,
+          });
+        }
+      }
+
+      const pendingRestIntents = (rawIntents || []).filter(
+        (pi) =>
+          (pi.purpose === 'restaurant_order' || pi.purpose === 'restaurant_order_with_delivery') &&
+          pi.status === 'pending_manual'
+      );
+      if (pendingRestIntents.length > 0) {
+        const restIds = Array.from(
+          new Set(
+            pendingRestIntents
+              .map((pi) => pi.restaurant_order_id || pi.reference_id)
+              .filter((v): v is string => Boolean(v))
+          )
+        );
+        const restMetaById = new Map<string, { order_code: string; customer_name: string; customer_phone: string; listing_title: string; total_amount_inr: number; kitchen_status: string; created_at: string; fulfillment_mode: string }>();
+        if (restIds.length > 0) {
+          const { data: rRows } = await supabase
+            .from('restaurant_orders')
+            .select('id, order_code, customer_name, customer_phone, total_amount_inr, kitchen_status, fulfillment_mode, created_at, listings(title)')
+            .in('id', restIds);
+          for (const ro of (rRows || []) as Array<Record<string, unknown>>) {
+            const lst = (Array.isArray(ro.listings) ? ro.listings[0] : ro.listings) as Record<string, unknown> | undefined;
+            restMetaById.set(String(ro.id), {
+              order_code: String(ro.order_code || ''),
+              customer_name: String(ro.customer_name || 'Food Customer'),
+              customer_phone: String(ro.customer_phone || ''),
+              listing_title: String(lst?.title || 'Restaurant / Café'),
+              total_amount_inr: Number(ro.total_amount_inr || 0),
+              kitchen_status: String(ro.kitchen_status || 'pending_payment'),
+              fulfillment_mode: String(ro.fulfillment_mode || 'takeaway'),
+              created_at: String(ro.created_at || ''),
+            });
+          }
+        }
+        for (const pi of pendingRestIntents) {
+          const refId = pi.restaurant_order_id || pi.reference_id;
+          const ro = refId ? restMetaById.get(refId) : undefined;
+          nextUpiQueue.push({
+            id: refId || pi.id,
+            domain: 'restaurant_order',
+            code: ro?.order_code || pi.intent_code || pi.id.slice(0, 8),
+            status: ro?.kitchen_status || 'pending_payment',
+            paymentIntentId: pi.id,
+            utrRef: pi.upi_utr_ref || null,
+            proofPath: pi.payment_proof_path || null,
+            expectedAmountInr: Number(pi.amount_inr || ro?.total_amount_inr || 0),
+            submittedAmountInr: Number(pi.amount_inr || 0),
+            customerName: ro?.customer_name || 'Food Customer',
+            customerPhone: ro?.customer_phone || '',
+            routeSummary: `${ro?.listing_title || 'Food Order'} · ${ro?.fulfillment_mode === 'pick_n_drop' ? 'With Pick N Drop Delivery' : ro?.fulfillment_mode === 'dine_in' ? 'Dine-In' : 'Takeaway'}`,
+            vehicleClassSlug: 'food',
+            vehicleClassName: 'Restaurant Food Order',
+            submittedAt: pi.updated_at || pi.created_at,
+            createdAt: ro?.created_at || pi.created_at,
             cancellationRequest: null,
           });
         }

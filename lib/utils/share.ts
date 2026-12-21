@@ -287,8 +287,18 @@ export function deriveListingPriceLabel(listing: ShareableListingInput): string 
     return formatCompactInr(listing.realEstateDetails.askingPrice);
   }
   if (vs.min_rate_inr !== undefined && vs.min_rate_inr !== null && Number(vs.min_rate_inr) > 0) {
-    const unit = String(vs.primary_unit || '');
-    const suffix = unit === 'nightly' ? '/night' : unit === 'hourly' ? '/hr' : unit ? `/${unit}` : '';
+    const unit = String(vs.primary_unit || '').trim().toLowerCase();
+    const suffixMap: Record<string, string> = {
+      hourly: ' / Hour',
+      slot: ' / Slot',
+      daily: ' / Day',
+      half_day: ' / Half Day',
+      full_day: ' / Full Day',
+      weekly: ' / Week',
+      monthly: ' / Month',
+      nightly: ' / Night',
+    };
+    const suffix = suffixMap[unit] ?? (unit ? ` / ${unit.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}` : '');
     return `From ₹${Math.round(Number(vs.min_rate_inr)).toLocaleString('en-IN')}${suffix}`;
   }
   if (vs.starting_price !== undefined && vs.starting_price !== null && Number(vs.starting_price) > 0) {

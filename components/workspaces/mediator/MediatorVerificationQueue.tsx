@@ -39,6 +39,8 @@ export interface MediatorVerificationQueueProps {
 const DOMAIN_FILTERS: Array<{ id: MediatorDomainFilter; label: string }> = [
   { id: 'all', label: 'All Proofs' },
   { id: 'pick_n_drop', label: 'Pick N Drop Trips' },
+  { id: 'shop_order', label: 'Shop Orders' },
+  { id: 'restaurant_order', label: 'Food Orders' },
   { id: 'vehicle_booking', label: 'Scheduled Vehicle Bookings' },
   { id: 'bus_ticket', label: 'Bus & Sumo Tickets' },
   { id: 'resource_booking', label: 'Turf & Venue Bookings' },
@@ -328,14 +330,26 @@ export function MediatorVerificationQueue({
                             ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
                             : item.domain === 'bus_ticket'
                               ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                              : 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
+                              : item.domain === 'shop_order'
+                                ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                                : item.domain === 'restaurant_order'
+                                  ? 'bg-orange-500/12 text-orange-800 dark:text-orange-300'
+                                  : item.domain === 'resource_booking'
+                                    ? 'bg-teal-500/12 text-teal-800 dark:text-teal-300'
+                                    : 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
                         }`}
                       >
                         {item.domain === 'pick_n_drop'
                           ? 'Pick N Drop Trip'
                           : item.domain === 'bus_ticket'
                             ? 'Bus & Sumo Ticket'
-                            : 'Scheduled Vehicle Booking'}
+                            : item.domain === 'shop_order'
+                              ? 'Shop Order'
+                              : item.domain === 'restaurant_order'
+                                ? 'Food Order'
+                                : item.domain === 'resource_booking'
+                                  ? 'Turf & Venue Booking'
+                                  : 'Scheduled Vehicle Booking'}
                       </span>
 
                       <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ps-text-muted)]">
@@ -497,40 +511,64 @@ export function MediatorVerificationQueue({
         title={
           verifyTarget?.domain === 'bus_ticket'
             ? `Verify Payment & Confirm Ticket (${verifyTarget.code})?`
-            : `Verify & Release to Dispatch (${verifyTarget?.code || ''})?`
+            : verifyTarget?.domain === 'shop_order' || verifyTarget?.domain === 'restaurant_order'
+              ? `Verify Protected UPI & Release Order (${verifyTarget.code})?`
+              : verifyTarget?.domain === 'resource_booking'
+                ? `Verify Protected UPI & Confirm Booking (${verifyTarget.code})?`
+                : `Verify & Release to Dispatch (${verifyTarget?.code || ''})?`
         }
         description={
           verifyTarget?.domain === 'bus_ticket'
             ? "Confirm that the customer's payment reference matches the amount received in the collection account. This confirms the bus/Sumo seats and activates the passenger's boarding pass."
-            : "Confirm that the customer's payment reference matches the amount received in the collection account. This releases the booking to live rider dispatch."
+            : verifyTarget?.domain === 'shop_order' || verifyTarget?.domain === 'restaurant_order'
+              ? "Confirm that the customer's payment reference matches the amount received in the collection account. This confirms the order for the store/kitchen and releases any linked Pick N Drop trip."
+              : verifyTarget?.domain === 'resource_booking'
+                ? "Confirm that the customer's payment reference matches the amount received in the collection account. This confirms the booking slot and activates the check-in pass."
+                : "Confirm that the customer's payment reference matches the amount received in the collection account. This releases the booking to live rider dispatch."
         }
         caution={
           verifyTarget?.domain === 'bus_ticket'
             ? 'Never confirm a ticket before verifying the payment reference and amount.'
-            : 'Never release a booking before verifying the payment reference and amount.'
+            : 'Never confirm or release an order before verifying the payment reference and amount.'
         }
         impactSummary={
           verifyTarget
             ? [
-                `Booking: ${verifyTarget.code} (${
+                `Reference: ${verifyTarget.code} (${
                   verifyTarget.domain === 'pick_n_drop'
                     ? 'Pick N Drop Trip'
                     : verifyTarget.domain === 'bus_ticket'
                       ? 'Bus & Sumo Ticket'
-                      : 'Scheduled Vehicle Booking'
+                      : verifyTarget.domain === 'shop_order'
+                        ? 'Shop Order'
+                        : verifyTarget.domain === 'restaurant_order'
+                          ? 'Food Order'
+                          : verifyTarget.domain === 'resource_booking'
+                            ? 'Turf & Venue Booking'
+                            : 'Scheduled Vehicle Booking'
                 })`,
                 `Payment Reference: ${verifyTarget.utrRef || 'N/A'}`,
                 `Verified Amount: ₹${verifyTarget.expectedAmountInr.toLocaleString('en-IN')}`,
                 verifyTarget.domain === 'bus_ticket'
                   ? 'Next State: Ticket Confirmed & Ready for Boarding'
-                  : 'Next State: Released to Live Dispatch Pool',
+                  : verifyTarget.domain === 'shop_order'
+                    ? 'Next State: Shop Order Confirmed (Protected UPI Held)'
+                    : verifyTarget.domain === 'restaurant_order'
+                      ? 'Next State: Kitchen Notified (Protected UPI Held)'
+                      : verifyTarget.domain === 'resource_booking'
+                        ? 'Next State: Slot Confirmed & Check-In Pass Active'
+                        : 'Next State: Released to Live Dispatch Pool',
               ]
             : undefined
         }
         confirmLabel={
           verifyTarget?.domain === 'bus_ticket'
             ? 'Verify & Confirm Ticket'
-            : 'Verify & Release to Dispatch'
+            : verifyTarget?.domain === 'shop_order' || verifyTarget?.domain === 'restaurant_order'
+              ? 'Verify & Confirm Order'
+              : verifyTarget?.domain === 'resource_booking'
+                ? 'Verify & Confirm Booking'
+                : 'Verify & Release to Dispatch'
         }
         cancelLabel="Cancel"
         variant="info"

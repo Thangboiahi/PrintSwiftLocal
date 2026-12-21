@@ -1367,9 +1367,9 @@ export function RestaurantMenuClient({
                   <p className="font-bold text-[var(--ps-text-muted)] uppercase text-[10px]">
                     Choose Portion / Variant
                   </p>
-                  {customizingItem.variants.map((v) => (
+                  {customizingItem.variants.map((v, idx) => (
                     <label
-                      key={v.key}
+                      key={v.key || `var-${idx}`}
                       className="flex items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 cursor-pointer"
                     >
                       <span className="flex items-center gap-2 font-bold">
@@ -1394,11 +1394,11 @@ export function RestaurantMenuClient({
                   <p className="font-bold text-[var(--ps-text-muted)] uppercase text-[10px]">
                     Optional Add-Ons
                   </p>
-                  {customizingItem.addons.map((a) => {
+                  {customizingItem.addons.map((a, idx) => {
                     const checked = selectedAddonKeys.includes(a.key);
                     return (
                       <label
-                        key={a.key}
+                        key={a.key || `addon-${idx}`}
                         className="flex items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 cursor-pointer"
                       >
                         <span className="flex items-center gap-2 font-bold">
