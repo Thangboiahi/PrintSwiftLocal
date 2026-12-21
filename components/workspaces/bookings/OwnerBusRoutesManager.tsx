@@ -66,7 +66,8 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
 
 export interface OwnerBusRoutesManagerProps {
-  listingId: string;
+  listingId?: string | null;
+  vehicleListingId?: string | null;
   listingTitle: string;
   hubId?: string | null;
   isStaffMode?: boolean;
@@ -150,7 +151,8 @@ function getTicketStatusPill(status: string): { label: string; cls: string } {
 }
 
 export function OwnerBusRoutesManager({
-  listingId,
+  listingId = null,
+  vehicleListingId = null,
   listingTitle,
   hubId,
   isStaffMode = false,
@@ -289,8 +291,11 @@ export function OwnerBusRoutesManager({
     [onNotice]
   );
 
+  const ownerFilterCol = vehicleListingId ? 'vehicle_listing_id' : 'listing_id';
+  const ownerFilterVal = vehicleListingId || listingId || null;
+
   const loadBusOperations = useCallback(async () => {
-    if (!isSupabaseConfigured || !listingId) {
+    if (!isSupabaseConfigured || !ownerFilterVal) {
       setIsLoading(false);
       return;
     }
@@ -301,12 +306,12 @@ export function OwnerBusRoutesManager({
         supabase
           .from('bus_routes')
           .select('*')
-          .eq('listing_id', listingId)
+          .eq(ownerFilterCol, ownerFilterVal)
           .order('created_at', { ascending: false }),
         supabase
           .from('bus_schedules')
           .select('*')
-          .eq('listing_id', listingId)
+          .eq(ownerFilterCol, ownerFilterVal)
           .gte('travel_date', todayYmd)
           .order('travel_date', { ascending: true })
           .order('departure_time', { ascending: true })
@@ -314,7 +319,7 @@ export function OwnerBusRoutesManager({
         supabase
           .from('bus_ticket_bookings')
           .select('*')
-          .eq('listing_id', listingId)
+          .eq(ownerFilterCol, ownerFilterVal)
           .order('created_at', { ascending: false })
           .limit(80),
       ]);
@@ -346,7 +351,8 @@ export function OwnerBusRoutesManager({
             : 'per_seat';
         return {
           id: String(r.id),
-          listing_id: String(r.listing_id),
+          listing_id: r.listing_id ? String(r.listing_id) : null,
+          vehicle_listing_id: r.vehicle_listing_id ? String(r.vehicle_listing_id) : null,
           hub_id: r.hub_id ? String(r.hub_id) : null,
           route_name: String(r.route_name || ''),
           origin_city: String(r.origin_city || 'Churachandpur (Lamka)'),
@@ -412,7 +418,8 @@ export function OwnerBusRoutesManager({
         return {
           id,
           route_id: String(s.route_id),
-          listing_id: String(s.listing_id),
+          listing_id: s.listing_id ? String(s.listing_id) : null,
+          vehicle_listing_id: s.vehicle_listing_id ? String(s.vehicle_listing_id) : null,
           hub_id: s.hub_id ? String(s.hub_id) : null,
           travel_date: String(s.travel_date || ''),
           departure_time: String(s.departure_time || ''),
@@ -464,7 +471,7 @@ export function OwnerBusRoutesManager({
     } finally {
       setIsLoading(false);
     }
-  }, [listingId, todayYmd, emitNotice]);
+  }, [ownerFilterCol, ownerFilterVal, todayYmd, emitNotice]);
 
   useEffect(() => {
     void loadBusOperations();
@@ -623,7 +630,8 @@ export function OwnerBusRoutesManager({
           : null;
 
       const basePayload = {
-        listing_id: listingId,
+        listing_id: listingId || null,
+        vehicle_listing_id: vehicleListingId || null,
         hub_id: resolvedHubId,
         route_name: routeForm.route_name.trim(),
         origin_city: routeForm.origin_city.trim() || 'Churachandpur (Lamka)',
@@ -759,7 +767,8 @@ export function OwnerBusRoutesManager({
 
       const baseSchedPayload = {
         route_id: rt.id,
-        listing_id: listingId,
+        listing_id: rt.listing_id ?? listingId ?? null,
+        vehicle_listing_id: rt.vehicle_listing_id ?? vehicleListingId ?? null,
         hub_id: resolvedSchedHubId,
         travel_date: schedForm.travel_date,
         departure_time: `${schedForm.departure_time}:00`,

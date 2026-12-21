@@ -378,7 +378,7 @@ function formatVehicleRateShort(veh: ExploreVehicleRow): string {
   ) {
     return `From ₹${Number(veh.fixed_routes[0].fare_inr).toLocaleString('en-IN')}`;
   }
-  return 'Custom Charter';
+  return veh.booking_mode === 'per_seat' ? 'Per-Seat Route' : 'Custom Charter';
 }
 
 const DESKTOP_PANEL_OPEN_STORAGE_KEY =
@@ -6251,7 +6251,9 @@ export function DiscoveryWorkspace({
               ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/hr`
               : Array.isArray(veh.fixed_routes) && veh.fixed_routes.length > 0
                 ? `From ₹${Number(veh.fixed_routes[0].fare_inr).toLocaleString('en-IN')}`
-                : 'Custom Charter';
+                : veh.booking_mode === 'per_seat'
+                  ? 'Per-Seat Route'
+                  : 'Custom Charter';
 
           return (
             <Link

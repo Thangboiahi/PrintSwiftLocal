@@ -112,7 +112,8 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
           *,
           bus_routes!inner (
             *,
-            listings ( id, title, locality, is_verified, phone )
+            listings ( id, title, locality, is_verified, phone ),
+            vehicle_listings ( id, title, stand_locality, is_verified, operator_phone, contact_phone, category_id, subcategory_id, thumbnail_url )
           )
         `
         )
@@ -157,6 +158,7 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
           const rawRoute = row.bus_routes as Record<string, unknown> | null;
           if (!rawRoute || rawRoute.is_active === false) return null;
           const rawListing = rawRoute.listings as Record<string, unknown> | null;
+          const rawVehicle = rawRoute.vehicle_listings as Record<string, unknown> | null;
           const schedId = String(row.id);
           const totalSeats = Number(row.total_seats ?? rawRoute.total_seats ?? 32);
           const blockedArr = Array.isArray(row.blocked_seats)
@@ -192,7 +194,10 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
 
           const route: BusRouteRecord = {
             id: String(rawRoute.id),
-            listing_id: String(rawRoute.listing_id),
+            listing_id: rawRoute.listing_id ? String(rawRoute.listing_id) : null,
+            vehicle_listing_id: rawRoute.vehicle_listing_id
+              ? String(rawRoute.vehicle_listing_id)
+              : null,
             hub_id: rawRoute.hub_id ? String(rawRoute.hub_id) : null,
             route_name: String(rawRoute.route_name || ''),
             origin_city: String(rawRoute.origin_city || 'Churachandpur (Lamka)'),
@@ -216,16 +221,56 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
               ? (rawRoute.amenities as unknown[]).map((a) => String(a))
               : [],
             is_active: rawRoute.is_active !== false,
-            listing_title: rawListing?.title ? String(rawListing.title) : undefined,
-            listing_locality: rawListing?.locality ? String(rawListing.locality) : undefined,
-            listing_verified: Boolean(rawListing?.is_verified),
-            listing_phone: rawListing?.phone ? String(rawListing.phone) : null,
+            listing_title: rawListing?.title
+              ? String(rawListing.title)
+              : rawVehicle?.title
+                ? String(rawVehicle.title)
+                : undefined,
+            listing_locality: rawListing?.locality
+              ? String(rawListing.locality)
+              : rawVehicle?.stand_locality
+                ? String(rawVehicle.stand_locality)
+                : undefined,
+            listing_verified: Boolean(
+              rawListing?.is_verified || rawVehicle?.is_verified
+            ),
+            listing_phone: rawListing?.phone
+              ? String(rawListing.phone)
+              : rawVehicle?.operator_phone
+                ? String(rawVehicle.operator_phone)
+                : rawVehicle?.contact_phone
+                  ? String(rawVehicle.contact_phone)
+                  : null,
+            vehicle_title: rawVehicle?.title ? String(rawVehicle.title) : undefined,
+            vehicle_stand_locality: rawVehicle?.stand_locality
+              ? String(rawVehicle.stand_locality)
+              : undefined,
+            vehicle_verified: Boolean(rawVehicle?.is_verified),
+            vehicle_phone: rawVehicle?.operator_phone
+              ? String(rawVehicle.operator_phone)
+              : rawVehicle?.contact_phone
+                ? String(rawVehicle.contact_phone)
+                : null,
+            vehicle_thumbnail_url: rawVehicle?.thumbnail_url
+              ? String(rawVehicle.thumbnail_url)
+              : null,
+            vehicle_category_id: rawVehicle?.category_id
+              ? String(rawVehicle.category_id)
+              : null,
+            vehicle_subcategory_id: rawVehicle?.subcategory_id
+              ? String(rawVehicle.subcategory_id)
+              : null,
           };
 
           return {
             id: schedId,
             route_id: String(row.route_id),
-            listing_id: String(row.listing_id),
+            listing_id: row.listing_id ? String(row.listing_id) : null,
+            vehicle_listing_id: row.vehicle_listing_id
+              ? String(row.vehicle_listing_id)
+              : rawRoute.vehicle_listing_id
+                ? String(rawRoute.vehicle_listing_id)
+                : null,
             hub_id: row.hub_id ? String(row.hub_id) : null,
             travel_date: String(row.travel_date || ''),
             departure_time: String(row.departure_time || ''),
@@ -475,9 +520,18 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                         </span>
                       </div>
                       <h3 className="text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5 truncate">
-                        <span className="truncate">
-                          {route.listing_title || route.route_name}
-                        </span>
+                        {route.vehicle_listing_id ? (
+                          <Link
+                            href={`/vehicles/${encodeURIComponent(route.vehicle_listing_id)}`}
+                            className="truncate hover:text-[var(--ps-accent)] hover:underline"
+                          >
+                            {route.listing_title || route.route_name}
+                          </Link>
+                        ) : (
+                          <span className="truncate">
+                            {route.listing_title || route.route_name}
+                          </span>
+                        )}
                         {route.listing_verified && (
                           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                         )}

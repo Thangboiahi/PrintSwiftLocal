@@ -74,6 +74,17 @@ import type { PanoramaScene } from '@/lib/types';
 import { buildContextualWhatsAppUrl } from '@/lib/utils/whatsapp';
 import { VehicleSeatMatrix } from '@/components/vehicles/VehicleSeatMatrix';
 import { countSeats, parseSeatLayout } from '@/lib/vehicles/seat-matrix';
+import { BusSeatBookingModal } from '@/components/verticals/bookings/BusSeatBookingModal';
+import {
+  formatClockTime12h,
+  normalizeBusRoutePoints,
+  normalizeSeatMatrix,
+  type BusRouteRecord,
+  type BusScheduleRecord,
+  type BusVehicleCategory,
+  type SeatPricingMode,
+} from '@/lib/bookings/bus-types';
+import { getTodayIstYmd } from '@/lib/bookings/client-helpers';
 
 export interface VehicleBookedWindow {
   id: string;
@@ -90,6 +101,8 @@ export interface VehicleDetailOwnerMeta {
   phone: string | null;
   vehicleTypeName: string;
   vehicleTypeSlug: string | null;
+  categoryName?: string | null;
+  subcategoryName?: string | null;
 }
 
 interface VehicleReviewItem {
@@ -226,6 +239,138 @@ export function VehicleDetailClient({
     useState<VehicleAvailabilityBlockRecord[]>(initialBlocks);
   const [bookedWindows, setBookedWindows] =
     useState<VehicleBookedWindow[]>(initialBookedWindows);
+
+  // v40-V: Live scheduled 2D Seat Matrix bus/Sumo departures linked to this vehicle_listing_id
+  const [busSchedules, setBusSchedules] = useState<BusScheduleRecord[]>([]);
+  const [activeBusModalSchedule, setActiveBusModalSchedule] =
+    useState<BusScheduleRecord | null>(null);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const todayYmd = getTodayIstYmd();
+    void Promise.resolve(
+      supabase
+        .from('bus_schedules')
+        .select('*, bus_routes!inner(*)')
+        .eq('vehicle_listing_id', vehicle.id)
+        .in('status', ['scheduled', 'boarding'])
+        .gte('travel_date', todayYmd)
+        .order('travel_date', { ascending: true })
+        .order('departure_time', { ascending: true })
+        .limit(20)
+    )
+      .then(async ({ data, error }) => {
+        if (error || !Array.isArray(data) || data.length === 0) {
+          setBusSchedules([]);
+          return;
+        }
+        const rows = data as Array<Record<string, unknown>>;
+        const ids = rows.map((r) => String(r.id));
+        const countMap = new Map<
+          string,
+          { booked_count: number; available_count: number }
+        >();
+        if (ids.length > 0) {
+          const { data: counts } = await supabase.rpc(
+            'get_bus_schedules_seat_counts',
+            { p_schedule_ids: ids }
+          );
+          if (Array.isArray(counts)) {
+            for (const c of counts as Array<{
+              schedule_id: string;
+              booked_count: number;
+              available_count: number;
+            }>) {
+              countMap.set(String(c.schedule_id), c);
+            }
+          }
+        }
+        const hydrated: BusScheduleRecord[] = rows.map((row) => {
+          const rt = (row.bus_routes || {}) as Record<string, unknown>;
+          const id = String(row.id);
+          const baseFare = Number(rt.base_fare_inr ?? row.fare_inr ?? 0);
+          const schedFare = Number(row.fare_inr ?? baseFare);
+          const rawMode = String(
+            row.seat_pricing_mode || rt.seat_pricing_mode || 'per_seat'
+          ).toLowerCase();
+          const pricingMode: SeatPricingMode =
+            rawMode === 'per_person' ? 'per_person' : 'per_seat';
+          const matrixSnap = normalizeSeatMatrix(
+            row.seat_matrix_snapshot ?? rt.seat_matrix_json,
+            schedFare
+          );
+          const blocked = Array.isArray(row.blocked_seats)
+            ? (row.blocked_seats as unknown[]).map((s) => String(s))
+            : [];
+          const total = Number(row.total_seats ?? rt.total_seats ?? vehicle.total_seats ?? 10);
+          const counts = countMap.get(id);
+          const route: BusRouteRecord = {
+            id: String(rt.id || row.route_id),
+            listing_id: rt.listing_id ? String(rt.listing_id) : null,
+            vehicle_listing_id: rt.vehicle_listing_id
+              ? String(rt.vehicle_listing_id)
+              : vehicle.id,
+            hub_id: rt.hub_id ? String(rt.hub_id) : vehicle.origin_hub_id || null,
+            route_name: String(rt.route_name || vehicle.title),
+            origin_city: String(rt.origin_city || 'Churachandpur (Lamka)'),
+            destination_city: String(rt.destination_city || ''),
+            boarding_points: normalizeBusRoutePoints(rt.boarding_points),
+            dropping_points: normalizeBusRoutePoints(rt.dropping_points),
+            vehicle_category: String(
+              rt.vehicle_category || 'ac_bus'
+            ) as BusVehicleCategory,
+            seat_layout: String(
+              rt.seat_layout || '2x2_32'
+            ) as BusRouteRecord['seat_layout'],
+            seat_pricing_mode: pricingMode,
+            seat_matrix_rows: Number(rt.seat_matrix_rows ?? 8),
+            seat_matrix_cols: Number(rt.seat_matrix_cols ?? 5),
+            seat_matrix_json: matrixSnap,
+            total_seats: total,
+            base_fare_inr: baseFare,
+            estimated_duration_mins: rt.estimated_duration_mins
+              ? Number(rt.estimated_duration_mins)
+              : null,
+            amenities: Array.isArray(rt.amenities)
+              ? (rt.amenities as unknown[]).map((a) => String(a))
+              : [],
+            is_active: rt.is_active !== false,
+            listing_title: vehicle.title,
+            listing_locality: vehicle.stand_locality,
+            listing_verified: Boolean(vehicle.is_verified),
+            vehicle_title: vehicle.title,
+            vehicle_stand_locality: vehicle.stand_locality,
+            vehicle_verified: Boolean(vehicle.is_verified),
+          };
+          return {
+            id,
+            route_id: String(row.route_id),
+            listing_id: row.listing_id ? String(row.listing_id) : null,
+            vehicle_listing_id: vehicle.id,
+            hub_id: row.hub_id ? String(row.hub_id) : vehicle.origin_hub_id || null,
+            travel_date: String(row.travel_date || ''),
+            departure_time: String(row.departure_time || ''),
+            arrival_time: row.arrival_time ? String(row.arrival_time) : null,
+            vehicle_reg_no: row.vehicle_reg_no ? String(row.vehicle_reg_no) : null,
+            driver_name: row.driver_name ? String(row.driver_name) : null,
+            driver_phone: row.driver_phone ? String(row.driver_phone) : null,
+            fare_inr: schedFare,
+            total_seats: total,
+            seat_pricing_mode: pricingMode,
+            seat_matrix_snapshot: matrixSnap,
+            blocked_seats: blocked,
+            status: String(row.status || 'scheduled') as BusScheduleRecord['status'],
+            notes: row.notes ? String(row.notes) : null,
+            route,
+            booked_seats_count: counts?.booked_count ?? 0,
+            available_seats_count:
+              counts?.available_count ?? Math.max(0, total - blocked.length),
+          };
+        });
+        setBusSchedules(hydrated);
+      })
+      .catch(() => setBusSchedules([]));
+  }, [vehicle.id, vehicle.title, vehicle.stand_locality, vehicle.is_verified, vehicle.origin_hub_id, vehicle.total_seats]);
 
   const refreshAvailability = useCallback(async () => {
     if (!isSupabaseConfigured()) return;
@@ -1071,7 +1216,7 @@ export function VehicleDetailClient({
 
           <div className="pointer-events-auto inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--ps-border)]/85 bg-[var(--ps-surface)]/92 px-2 py-1 shadow-sm backdrop-blur-md">
             <Link
-              href={`/explore?category=vehicles_rentals&focusLat=${encodeURIComponent(
+              href={`/explore?vertical=vehicle_fleet&focusLat=${encodeURIComponent(
                 String(vehicle.lat)
               )}&focusLng=${encodeURIComponent(String(vehicle.lng))}`}
               data-testid="vehicle-view-stand-map-btn"
@@ -1234,6 +1379,74 @@ export function VehicleDetailClient({
           itemHubId={vehicle.origin_hub_id}
           itemTypeLabel="vehicle"
         />
+
+        {/* Taxonomy Pills (v40-V) */}
+        {(meta.categoryName || meta.subcategoryName) && (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="vehicle-taxonomy-pills">
+            {meta.categoryName && (
+              <span className="inline-flex items-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ps-text)]">
+                {meta.categoryName}
+              </span>
+            )}
+            {meta.subcategoryName && (
+              <span className="inline-flex items-center rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-2.5 py-1 text-[11px] font-semibold text-[var(--ps-accent)]">
+                {meta.subcategoryName}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* v40-V: Scheduled 2D Seat Matrix Departures */}
+        {busSchedules.length > 0 && (
+          <section
+            data-testid="vehicle-scheduled-departures"
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3 shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Route className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                <h2 className="text-sm font-bold text-[var(--ps-text)] truncate">
+                  Upcoming Scheduled Departures (2D Seat Selection)
+                </h2>
+              </div>
+              <span className="shrink-0 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                {busSchedules.length} trip{busSchedules.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {busSchedules.map((sched) => {
+                const avail = sched.available_seats_count ?? sched.total_seats;
+                return (
+                  <div
+                    key={sched.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-bold text-[var(--ps-text)] truncate">
+                        {sched.route?.origin_city} → {sched.route?.destination_city}
+                      </p>
+                      <p className="text-[11px] text-[var(--ps-text-muted)]">
+                        {sched.travel_date} · {formatClockTime12h(sched.departure_time)}
+                      </p>
+                      <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        {avail} seat{avail === 1 ? '' : 's'} open · From ₹{sched.fare_inr}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={avail <= 0}
+                      onClick={() => setActiveBusModalSchedule(sched)}
+                      data-testid={`vehicle-open-seat-map-${sched.id}`}
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>{avail <= 0 ? 'Full' : 'Select Seats'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Subtle Inter-Hub Travel Tip: Overnight Stays Cross-Link */}
         <Link
@@ -2317,6 +2530,16 @@ export function VehicleDetailClient({
           listingTitle={displayTitle}
         />
       )}
+
+      <BusSeatBookingModal
+        open={Boolean(activeBusModalSchedule)}
+        schedule={activeBusModalSchedule}
+        onClose={() => setActiveBusModalSchedule(null)}
+        onBooked={() => {
+          setActiveBusModalSchedule(null);
+          void refreshAvailability();
+        }}
+      />
     </div>
   );
 }

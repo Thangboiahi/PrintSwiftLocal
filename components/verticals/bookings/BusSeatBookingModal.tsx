@@ -107,6 +107,19 @@ export function BusSeatBookingModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [activeIntent, setActiveIntent] = useState<PaymentIntentRecord | null>(null);
+
+  // Explicit Escape-key dismissal (placed after activeIntent declaration to avoid TDZ)
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !activeIntent) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, onClose, activeIntent]);
   const [pendingBooking, setPendingBooking] = useState<BusTicketBookingRecord | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<BusTicketBookingRecord | null>(null);
   const [copiedOtp, setCopiedOtp] = useState(false);

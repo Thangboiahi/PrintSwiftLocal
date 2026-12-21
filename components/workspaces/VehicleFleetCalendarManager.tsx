@@ -47,7 +47,8 @@ import {
   type VehiclePaymentPolicy,
   type VehicleServiceCategory,
 } from '@/lib/vehicles/vehicle-options';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBusRoutesManager';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
@@ -199,7 +200,7 @@ export function VehicleFleetCalendarManager({
 }: VehicleFleetCalendarManagerProps) {
   const { user: authUser } = useAuth();
   const { hubs, activeHub } = useHub();
-  const { confirm, dialog: confirmDialog } = useConfirmDialog();
+  const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const { entitlements } = useEffectiveEntitlements(authUser?.id, null);
   const maxVehicleListingsLimit = useMemo(() => {
     const entAny = (entitlements ?? null) as {
@@ -230,8 +231,25 @@ export function VehicleFleetCalendarManager({
       (entitlements?.features as Record<string, unknown> | undefined)
         ?.seat_builder
   );
-  const [innerTab, setInnerTab] = useState<'listing' | 'calendar'>('listing');
+  const [innerTab, setInnerTab] = useState<'listing' | 'routes' | 'calendar'>('listing');
   const activeView = viewMode === 'both' ? innerTab : viewMode;
+
+  // Live Vehicle Taxonomy (public.categories where entity_type = 'vehicle')
+  const [vehicleCategories, setVehicleCategories] = useState<
+    Array<{
+      id: string;
+      display_name: string;
+      slug: string;
+      parent_id: string | null;
+      depth: number;
+      is_system_root: boolean;
+    }>
+  >([]);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
+  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string>('');
+  const [suggestCategoryName, setSuggestCategoryName] = useState('');
+  const [showSuggestCategory, setShowSuggestCategory] = useState(false);
+  const [isSuggestingCategory, setIsSuggestingCategory] = useState(false);
 
   const [isLoading, setIsLoading] = useState(true);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
@@ -325,10 +343,13 @@ export function VehicleFleetCalendarManager({
   const isUploadingMedia = stagedGallery.isUploading || stagedPanorama.isUploading;
   const setBanner = useToastNotice();
 
+  const clearStagedGallery = stagedGallery.clearAll;
+  const clearStagedPanorama = stagedPanorama.clearAll;
+
   const populateFormFromListing = useCallback((row: VehicleListingRecord | null) => {
     setStagedCoverFile(null);
-    stagedGallery.clearAll();
-    stagedPanorama.clearAll();
+    clearStagedGallery();
+    clearStagedPanorama();
     if (!row) {
       setTitle('');
       setDescription('');
@@ -360,6 +381,8 @@ export function VehicleFleetCalendarManager({
       setSeatLayout(null);
       setAllowPndEnlistment(false);
       setLinkedListingId('');
+      setSelectedCategoryId('');
+      setSelectedSubcategoryId('');
       return;
     }
     const rowAny = row as VehicleListingRecord & {
@@ -418,6 +441,12 @@ export function VehicleFleetCalendarManager({
     setSeatLayout(parseSeatLayout(row.seat_layout_json));
     setAllowPndEnlistment(row.allow_pnd_enlistment === true);
     setLinkedListingId(row.linked_listing_id || '');
+    setSelectedCategoryId(
+      String((row as { category_id?: string | null }).category_id || '')
+    );
+    setSelectedSubcategoryId(
+      String((row as { subcategory_id?: string | null }).subcategory_id || '')
+    );
     const matchedOriginHub = row.origin_hub_id
       ? hubs.find((h) => h.id === row.origin_hub_id)
       : null;
@@ -432,7 +461,7 @@ export function VehicleFleetCalendarManager({
         setDestHubNames(names);
       }
     }
-  }, [hubs, stagedGallery.clearAll, stagedPanorama.clearAll]);
+  }, [hubs, clearStagedGallery, clearStagedPanorama]);
 
   const authUserId = authUser?.id || '';
 
@@ -572,6 +601,33 @@ export function VehicleFleetCalendarManager({
               (data as Array<{ id: string; title: string | null }>).map((l) => ({
                 id: l.id,
                 title: l.title || 'Untitled storefront',
+              }))
+            );
+          }
+        })
+        .catch(() => undefined);
+
+      // v40-V: load live Vehicle Taxonomy (entity_type = 'vehicle')
+      void Promise.resolve(
+        supabase
+          .from('categories')
+          .select('id, display_name, slug, parent_id, depth, is_system_root')
+          .eq('entity_type', 'vehicle')
+          .eq('is_active', true)
+          .eq('review_status', 'official')
+          .order('sort_order', { ascending: true })
+          .order('display_name', { ascending: true })
+      )
+        .then(({ data }) => {
+          if (Array.isArray(data)) {
+            setVehicleCategories(
+              data.map((c) => ({
+                id: String(c.id),
+                display_name: String(c.display_name || c.slug || 'Category'),
+                slug: String(c.slug || ''),
+                parent_id: c.parent_id ? String(c.parent_id) : null,
+                depth: Number(c.depth ?? 2),
+                is_system_root: Boolean(c.is_system_root),
               }))
             );
           }
@@ -1014,6 +1070,8 @@ export function VehicleFleetCalendarManager({
         allow_pnd_enlistment:
           allowPndEnlistment && vehicleCategory !== 'intercity_bus',
         linked_listing_id: linkedListingId || null,
+        category_id: selectedCategoryId || null,
+        subcategory_id: selectedSubcategoryId || null,
         vehicle_reg_no: vehicleRegNo.trim().toUpperCase() || null,
         available_seats: parsedAvailSeats,
         operator_phone: operatorPhone.trim() || null,
@@ -1329,6 +1387,20 @@ export function VehicleFleetCalendarManager({
             >
               <Car className="h-3.5 w-3.5 shrink-0" />
               <span>Vehicle Listings ({myListings.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInnerTab('routes')}
+              data-testid="fleet-inner-tab-routes"
+              aria-pressed={activeView === 'routes'}
+              className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                activeView === 'routes'
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              <Route className="h-3.5 w-3.5 shrink-0" />
+              <span>Routes &amp; 2D Seat Matrix</span>
             </button>
             <button
               type="button"
@@ -1762,6 +1834,145 @@ export function VehicleFleetCalendarManager({
               }}
               testId="fleet-service-category-select"
             />
+            {vehicleCategories.filter((c) => !c.is_system_root && c.depth === 2).length > 0 && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <CustomSelectModal
+                  label="Vehicle Category (Taxonomy)"
+                  placeholder="Select vehicle category…"
+                  options={vehicleCategories
+                    .filter((c) => !c.is_system_root && c.depth === 2)
+                    .map((c) => ({
+                      value: c.id,
+                      label: c.display_name,
+                      description: c.slug,
+                    }))}
+                  value={selectedCategoryId}
+                  onChange={(v) => {
+                    setSelectedCategoryId(v);
+                    setSelectedSubcategoryId('');
+                    const picked = vehicleCategories.find((c) => c.id === v);
+                    if (picked) {
+                      const s = picked.slug.toLowerCase();
+                      if (s.includes('bus') || s.includes('coach')) {
+                        setVehicleCategory('intercity_bus');
+                      } else if (s.includes('sumo') || s.includes('cruiser') || s.includes('winger')) {
+                        setVehicleCategory('intercity_sumo');
+                      } else if (s.includes('bolero')) {
+                        setVehicleCategory('intercity_bolero');
+                      } else {
+                        setVehicleCategory('local_charter');
+                      }
+                    }
+                  }}
+                  testId="fleet-taxonomy-category-select"
+                />
+                <CustomSelectModal
+                  label="Vehicle Subcategory"
+                  placeholder={
+                    selectedCategoryId
+                      ? 'Select subcategory…'
+                      : 'Choose a category first'
+                  }
+                  options={vehicleCategories
+                    .filter(
+                      (c) =>
+                        selectedCategoryId &&
+                        c.parent_id === selectedCategoryId
+                    )
+                    .map((c) => ({
+                      value: c.id,
+                      label: c.display_name,
+                      description: c.slug,
+                    }))}
+                  value={selectedSubcategoryId}
+                  onChange={(v) => setSelectedSubcategoryId(v)}
+                  disabled={
+                    !selectedCategoryId ||
+                    vehicleCategories.filter(
+                      (c) => c.parent_id === selectedCategoryId
+                    ).length === 0
+                  }
+                  testId="fleet-taxonomy-subcategory-select"
+                />
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowSuggestCategory((prev) => !prev)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                data-testid="fleet-suggest-category-toggle"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Suggest a Vehicle Category</span>
+              </button>
+              {showSuggestCategory && (
+                <div className="flex w-full items-center gap-2">
+                  <input
+                    type="text"
+                    value={suggestCategoryName}
+                    onChange={(e) => setSuggestCategoryName(e.target.value)}
+                    placeholder="e.g. Electric Auto, Tempo Traveller…"
+                    className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSuggestingCategory || suggestCategoryName.trim().length < 2}
+                    onClick={async () => {
+                      if (!authUser?.id || suggestCategoryName.trim().length < 2) return;
+                      setIsSuggestingCategory(true);
+                      try {
+                        const cleanName = suggestCategoryName.trim();
+                        const slug = cleanName
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/^-|-$/g, '');
+                        const rootCat = vehicleCategories.find((c) => c.is_system_root);
+                        const { error } = await supabase.from('categories').insert({
+                          entity_type: 'vehicle',
+                          root_key: 'vehicles',
+                          parent_id: selectedCategoryId || rootCat?.id || null,
+                          depth: selectedCategoryId ? 3 : 2,
+                          is_system_root: false,
+                          display_name: cleanName,
+                          name: cleanName,
+                          slug: `${slug}-${Math.floor(Math.random() * 900 + 100)}`,
+                          review_status: 'pending_review',
+                          suggested_by: authUser.id,
+                          suggested_hub_id: activeHub?.id || null,
+                          is_active: false,
+                        });
+                        if (error) throw error;
+                        setSuggestCategoryName('');
+                        setShowSuggestCategory(false);
+                        setBanner({
+                          type: 'success',
+                          text: 'Category suggestion submitted for Superadmin review.',
+                        });
+                      } catch (err) {
+                        setBanner({
+                          type: 'error',
+                          text:
+                            err instanceof Error
+                              ? err.message
+                              : 'Could not submit category suggestion.',
+                        });
+                      } finally {
+                        setIsSuggestingCategory(false);
+                      }
+                    }}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSuggestingCategory ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    <span>Submit</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* v40-U1: Flexible payment policy */}
@@ -2525,6 +2736,71 @@ export function VehicleFleetCalendarManager({
             </button>
           </div>
         </form>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 1.5: ROUTES, 2D SEAT MATRIX & COUNTER BOARDING (v40-V)       */}
+      {/* ================================================================= */}
+      {activeView === 'routes' && (
+        <div className="space-y-4">
+          {myListings.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 text-center space-y-2">
+              <Route className="mx-auto h-6 w-6 text-[var(--ps-text-muted)]" />
+              <p className="text-sm font-bold text-[var(--ps-text)]">
+                Publish a vehicle first to build routes &amp; 2D seat matrices
+              </p>
+              <p className="text-xs text-[var(--ps-text-muted)]">
+                Save your Interstate Bus or Shared Sumo in Vehicle Listings, then configure exact seat layouts, prices, schedules, and offline counter holds here.
+              </p>
+              <button
+                type="button"
+                onClick={() => setInnerTab('listing')}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+              >
+                <Car className="h-3.5 w-3.5" />
+                <span>Go to Vehicle Listings</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
+                <CustomSelectModal
+                  label="Select Vehicle for Routes & 2D Seat Matrix"
+                  options={myListings.map((l) => ({
+                    value: l.id,
+                    label: l.title,
+                    description: `${l.stand_locality || 'Lamka'} · ${l.total_seats || 4} seats`,
+                  }))}
+                  value={
+                    selectedListingId !== 'new' &&
+                    myListings.some((l) => l.id === selectedListingId)
+                      ? selectedListingId
+                      : myListings[0].id
+                  }
+                  onChange={(v) => setSelectedListingId(v)}
+                  testId="fleet-routes-vehicle-select"
+                />
+              </div>
+              {(() => {
+                const activeVehicle =
+                  myListings.find((l) => l.id === selectedListingId) ||
+                  myListings[0];
+                return (
+                  <OwnerBusRoutesManager
+                    vehicleListingId={activeVehicle.id}
+                    listingId={activeVehicle.linked_listing_id || null}
+                    listingTitle={activeVehicle.title}
+                    hubId={activeVehicle.origin_hub_id || activeHub?.id || null}
+                    canUseSeatBuilder={canUseSeatBuilder}
+                    fleetRoutesEnabled={true}
+                    fleetRoutesLimit={null}
+                    onNotice={onNotice}
+                  />
+                );
+              })()}
+            </div>
+          )}
+        </div>
       )}
 
       {/* ================================================================= */}

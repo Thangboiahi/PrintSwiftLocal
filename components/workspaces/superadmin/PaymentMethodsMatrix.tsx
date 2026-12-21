@@ -68,6 +68,7 @@ const POLICY_ICON_MAP: Record<string, string> = {
   pnd: 'truck',
   bulletin: 'megaphone',
   vehicles: 'car',
+  vehicle_booking: 'car',
   bus_ticket: 'bus',
   print_order: 'printer',
   marketplace: 'shopping-bag',

@@ -54,8 +54,14 @@ export const PROMO_SERVICE_GROUPS: PromoServiceGroup[] = [
   {
     groupId: 'pick_n_drop',
     label: 'Pick N Drop',
-    description: 'Parcel deliveries, errands, and on-demand vehicle rides',
-    purposeIds: ['pick_n_drop', 'vehicle_booking'],
+    description: 'Parcel deliveries and on-demand local errands',
+    purposeIds: ['pick_n_drop'],
+  },
+  {
+    groupId: 'vehicle_fleet',
+    label: 'Vehicles & Fleet',
+    description: 'Charter taxis, hill Boleros, rentals & shared fleet seats',
+    purposeIds: ['vehicle_booking', 'vehicle_fleet'],
   },
   {
     groupId: 'shop_orders',

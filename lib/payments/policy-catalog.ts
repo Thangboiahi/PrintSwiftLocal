@@ -50,6 +50,20 @@ export const CANONICAL_PAYMENT_POLICY_CATALOG: CanonicalPaymentPolicyCatalogItem
       },
     },
     {
+      scope_key: 'vehicle_booking',
+      scope_type: 'feature',
+      default_label: 'Vehicle & Fleet Charter Bookings',
+      group_label: 'Platform Services',
+      icon_name: 'car',
+      description: 'Charter taxis, hill Boleros, hourly/daily rentals & seat holds',
+      defaults: {
+        upi_enabled: true,
+        manual_enabled: true,
+        escrow_required: true,
+        allow_listing_override: true,
+      },
+    },
+    {
       scope_key: 'bus_ticket',
       scope_type: 'feature',
       default_label: 'Inter-City Bus & Counter Tickets',

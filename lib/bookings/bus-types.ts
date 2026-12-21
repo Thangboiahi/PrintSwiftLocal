@@ -109,7 +109,8 @@ export interface BusRoutePoint {
 
 export interface BusRouteRecord {
   id: string;
-  listing_id: string;
+  listing_id?: string | null;
+  vehicle_listing_id?: string | null;
   hub_id: string | null;
   route_name: string;
   origin_city: string;
@@ -134,12 +135,20 @@ export interface BusRouteRecord {
   listing_locality?: string;
   listing_verified?: boolean;
   listing_phone?: string | null;
+  vehicle_title?: string;
+  vehicle_stand_locality?: string;
+  vehicle_verified?: boolean;
+  vehicle_phone?: string | null;
+  vehicle_thumbnail_url?: string | null;
+  vehicle_category_id?: string | null;
+  vehicle_subcategory_id?: string | null;
 }
 
 export interface BusScheduleRecord {
   id: string;
   route_id: string;
-  listing_id: string;
+  listing_id?: string | null;
+  vehicle_listing_id?: string | null;
   hub_id: string | null;
   travel_date: string; // YYYY-MM-DD
   departure_time: string; // HH:MM:SS or HH:MM
@@ -167,7 +176,8 @@ export interface BusTicketBookingRecord {
   booking_code: string;
   schedule_id: string;
   route_id: string;
-  listing_id: string;
+  listing_id?: string | null;
+  vehicle_listing_id?: string | null;
   hub_id: string | null;
   user_id: string | null;
   passenger_name: string;

@@ -442,6 +442,9 @@ export function OwnerOverviewAndPlanPanel({
           string,
           Record<string, unknown>
         >;
+        const rawBasePlans = Array.isArray(raw.active_base_plans)
+          ? (raw.active_base_plans as Array<Record<string, unknown>>)
+          : [];
         const rawAddons = Array.isArray(raw.active_addons)
           ? (raw.active_addons as Array<Record<string, unknown>>)
           : [];
@@ -490,6 +493,23 @@ export function OwnerOverviewAndPlanPanel({
                 ? activeSub.days_remaining
                 : null,
           },
+          active_base_plans: rawBasePlans.map((bp) => ({
+            subscription_id:
+              typeof bp.subscription_id === 'string'
+                ? bp.subscription_id
+                : null,
+            plan_id: typeof bp.plan_id === 'string' ? bp.plan_id : null,
+            plan_slug: String(bp.plan_slug || 'default-free-tier'),
+            plan_name: String(bp.plan_name || 'Active Plan'),
+            plan_info: String(bp.plan_info || ''),
+            status: String(bp.status || 'active'),
+            is_trial: Boolean(bp.is_trial),
+            is_default_free: Boolean(bp.is_default_free),
+            starts_at: typeof bp.starts_at === 'string' ? bp.starts_at : null,
+            ends_at: typeof bp.ends_at === 'string' ? bp.ends_at : null,
+            days_remaining:
+              typeof bp.days_remaining === 'number' ? bp.days_remaining : null,
+          })),
           active_addons: rawAddons.map((a) => ({
             subscription_id: String(a.subscription_id || ''),
             plan_id: String(a.plan_id || ''),
@@ -513,15 +533,26 @@ export function OwnerOverviewAndPlanPanel({
               ),
             },
             real_estate: {
-              used: Number(quotas.real_estate?.used ?? 0),
+              used: Number(quotas.real_estate?.used ?? quotas.real_estate_listings?.used ?? 0),
               limit:
                 typeof quotas.real_estate?.limit === 'number'
                   ? quotas.real_estate.limit
-                  : 0,
+                  : typeof quotas.real_estate_listings?.limit === 'number'
+                    ? quotas.real_estate_listings.limit
+                    : 0,
               plan_paused_count: Math.max(
                 Number(quotas.real_estate?.plan_paused_count ?? 0),
                 pausedPropertyCountFallback
               ),
+            },
+            vehicle_listings: {
+              used: Number(quotas.vehicle_listings?.used ?? 0),
+              limit:
+                typeof quotas.vehicle_listings?.limit === 'number'
+                  ? quotas.vehicle_listings.limit
+                  : quotas.vehicle_listings?.limit === null
+                    ? null
+                    : 0,
             },
             marketplace_items: {
               used: Number(
@@ -1148,7 +1179,7 @@ export function OwnerOverviewAndPlanPanel({
       return summary.active_base_plans;
     }
     return summary?.active_subscription ? [summary.active_subscription] : [];
-  }, [summary?.active_base_plans, summary?.active_subscription]);
+  }, [summary]);
   const activeAddonsList = summary?.active_addons || [];
   const hasActivePaidPlan = Boolean(
     basePlans.some((plan) => !plan.is_default_free)

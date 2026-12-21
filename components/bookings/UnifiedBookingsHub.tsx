@@ -712,7 +712,7 @@ export function UnifiedBookingsHub({
     } finally {
       setIsLoadingMySchedule(false);
     }
-  }, [user?.id]);
+  }, [user]);
 
   // Main batched Bookings Hub data loader (preserves get_active_booking_entitlements_batch!)
   const loadBookingsData = useCallback(async () => {
@@ -762,7 +762,8 @@ export function UnifiedBookingsHub({
           *,
           bus_routes!inner (
             *,
-            listings ( id, title, locality, is_verified, phone )
+            listings ( id, title, locality, is_verified, phone ),
+            vehicle_listings ( id, title, stand_locality, is_verified, operator_phone, contact_phone, thumbnail_url )
           )
         `
         )
@@ -859,6 +860,11 @@ export function UnifiedBookingsHub({
               ? rawRoute.listings[0]
               : rawRoute.listings
           ) as Record<string, unknown> | undefined;
+          const rawVehicle = (
+            Array.isArray(rawRoute.vehicle_listings)
+              ? rawRoute.vehicle_listings[0]
+              : rawRoute.vehicle_listings
+          ) as Record<string, unknown> | undefined;
 
           const baseFare = Number(rawRoute.base_fare_inr ?? 0);
           const routeRec: BusRouteRecord = {
@@ -895,17 +901,36 @@ export function UnifiedBookingsHub({
               ? (rawRoute.amenities as string[])
               : [],
             is_active: rawRoute.is_active !== false,
+            vehicle_listing_id: rawRoute.vehicle_listing_id
+              ? String(rawRoute.vehicle_listing_id)
+              : null,
             listing_title:
               typeof rawListing?.title === 'string'
                 ? rawListing.title
-                : String(rawRoute.route_name || ''),
+                : typeof rawVehicle?.title === 'string'
+                  ? rawVehicle.title
+                  : String(rawRoute.route_name || ''),
             listing_locality:
               typeof rawListing?.locality === 'string'
                 ? rawListing.locality
-                : activeHubName,
-            listing_verified: Boolean(rawListing?.is_verified),
+                : typeof rawVehicle?.stand_locality === 'string'
+                  ? rawVehicle.stand_locality
+                  : activeHubName,
+            listing_verified: Boolean(
+              rawListing?.is_verified || rawVehicle?.is_verified
+            ),
             listing_phone:
-              typeof rawListing?.phone === 'string' ? rawListing.phone : null,
+              typeof rawListing?.phone === 'string'
+                ? rawListing.phone
+                : typeof rawVehicle?.operator_phone === 'string'
+                  ? rawVehicle.operator_phone
+                  : typeof rawVehicle?.contact_phone === 'string'
+                    ? rawVehicle.contact_phone
+                    : null,
+            vehicle_thumbnail_url:
+              typeof rawVehicle?.thumbnail_url === 'string'
+                ? rawVehicle.thumbnail_url
+                : null,
           };
 
           const schedId = String(row.id || '');
@@ -977,7 +1002,7 @@ export function UnifiedBookingsHub({
           );
           nextItems.push({
             id: `bus-${route.id}`,
-            entityId: route.listing_id || route.id,
+            entityId: route.vehicle_listing_id || route.listing_id || route.id,
             kind: 'bus',
             verticalGroup: 'travel',
             bookingUnits: ['seat'],
@@ -996,7 +1021,7 @@ export function UnifiedBookingsHub({
             rating: 4.8,
             reviewCount: 0,
             verified: Boolean(route.listing_verified),
-            thumbnailUrl: null,
+            thumbnailUrl: route.vehicle_thumbnail_url || null,
             phone: route.listing_phone || null,
             hubId: route.hub_id,
             entitled: true,
@@ -1005,16 +1030,22 @@ export function UnifiedBookingsHub({
             busSchedule: first,
             busSchedules: schedules,
             primaryCtaLabel: 'Select Seat',
-            primaryHref: route.listing_id
-              ? `/listing/${encodeURIComponent(route.listing_id)}?book=1`
-              : '/bookings?tab=travel',
-            mapFocusHref: route.listing_id
-              ? `/explore?focusListing=${encodeURIComponent(route.listing_id)}`
-              : null,
+            primaryHref: route.vehicle_listing_id
+              ? `/vehicles/${encodeURIComponent(route.vehicle_listing_id)}`
+              : route.listing_id
+                ? `/listing/${encodeURIComponent(route.listing_id)}?book=1`
+                : '/bookings?tab=vehicles',
+            mapFocusHref: route.vehicle_listing_id
+              ? `/explore?vertical=vehicle_fleet`
+              : route.listing_id
+                ? `/explore?focusListing=${encodeURIComponent(route.listing_id)}`
+                : null,
             pickNDropHref: route.listing_id
               ? `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(route.listing_id)}`
               : null,
-            shareUrl: '/bookings?tab=travel',
+            shareUrl: route.vehicle_listing_id
+              ? `/vehicles/${encodeURIComponent(route.vehicle_listing_id)}`
+              : '/bookings?tab=vehicles',
             sortRank: 8,
           });
         }

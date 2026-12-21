@@ -194,7 +194,7 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
   let { data: rawVehicle, error: rawVehErr } = await db
     .from('vehicle_listings')
     .select(
-      'id, vehicle_id, owner_id, driver_id, vehicle_type_id, origin_hub_id, destination_hub_ids, category_id, locality_id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, features, thumbnail_url, image_urls, panorama_url, panorama_360_urls, seat_layout_json, vehicle_category, payment_policy, fixed_token_inr, blocked_dates, is_active, is_verified, paid_until, created_at, updated_at, contact_phone, operator_phone'
+      'id, vehicle_id, owner_id, driver_id, vehicle_type_id, origin_hub_id, destination_hub_ids, category_id, subcategory_id, locality_id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, advance_percent, with_driver, features, thumbnail_url, image_urls, panorama_url, panorama_360_urls, seat_layout_json, seat_pricing_mode, vehicle_category, payment_policy, fixed_token_inr, blocked_dates, is_active, is_verified, paid_until, created_at, updated_at, contact_phone, operator_phone'
     )
     .eq('id', id)
     // v21a (P0-16): paused/inactive vehicles are not publicly bookable
@@ -244,7 +244,7 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
     );
   }
 
-  const [vTypeRes, ownerRes, driverRes, blocksRes, bookingsRes] =
+  const [vTypeRes, ownerRes, driverRes, blocksRes, bookingsRes, catRes, subcatRes] =
     await Promise.all([
       rawVehicle.vehicle_type_id
         ? db
@@ -288,6 +288,20 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
         ])
         .gte('end_time', nowIso)
         .order('start_time', { ascending: true }),
+      rawVehicle.category_id
+        ? db
+            .from('categories')
+            .select('display_name, name')
+            .eq('id', rawVehicle.category_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      (rawVehicle as { subcategory_id?: string | null }).subcategory_id
+        ? db
+            .from('categories')
+            .select('display_name, name')
+            .eq('id', (rawVehicle as { subcategory_id: string }).subcategory_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
     ]);
 
   const vehicle: VehicleListingRecord = {
@@ -331,6 +345,15 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
     slug?: string | null;
   } | null;
 
+  const catRow = catRes.data as {
+    display_name?: string | null;
+    name?: string | null;
+  } | null;
+  const subcatRow = subcatRes.data as {
+    display_name?: string | null;
+    name?: string | null;
+  } | null;
+
   const meta: VehicleDetailOwnerMeta = {
     ownerName:
       ownerRow?.full_name || ownerRow?.name || 'Verified Lamka Operator',
@@ -343,6 +366,8 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
       null,
     vehicleTypeName: vTypeRow?.name || 'Charter Vehicle',
     vehicleTypeSlug: vTypeRow?.slug || null,
+    categoryName: catRow?.display_name || catRow?.name || null,
+    subcategoryName: subcatRow?.display_name || subcatRow?.name || null,
   };
 
   return (
