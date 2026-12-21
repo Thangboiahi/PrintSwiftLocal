@@ -245,7 +245,9 @@ export function RealEstateDetailClient({
     profile.contact_reveal_policy === 'direct_call' ||
     Boolean(
       visitRecord &&
-        (visitRecord.status === 'accepted' || visitRecord.contact_revealed)
+        (visitRecord.status === 'accepted' ||
+          visitRecord.status === 'completed' ||
+          visitRecord.contact_revealed)
     );
   const resolvedContactPhone = liveContactPhone || contactPhone;
 
