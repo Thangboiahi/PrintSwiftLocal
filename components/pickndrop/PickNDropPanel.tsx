@@ -1949,7 +1949,7 @@ export function PickNDropPanel({
                     </span>
                   </div>
                   <span className="text-[10px] text-[var(--ps-text-muted)]">
-                    {activeBreakdown.free_wait_minutes}m free wait • UPI Escrow
+                    {activeBreakdown.free_wait_minutes}m free wait • Protected UPI
                   </span>
                 </div>
               </div>
@@ -1970,7 +1970,7 @@ export function PickNDropPanel({
                   Safety &amp; Prohibited Items Waiver:
                 </strong>{' '}
                 {serviceMode === 'passenger'
-                  ? 'I agree to local ride safety rules and prepaid UPI escrow verification.'
+                  ? 'I agree to local ride safety rules and prepaid Protected UPI verification.'
                   : serviceMode === 'gas'
                     ? 'I confirm the domestic LPG cylinder valve is sealed safely with no leak.'
                     : 'I confirm this parcel contains no illegal, hazardous, explosive, or restricted contraband.'}
@@ -1993,8 +1993,8 @@ export function PickNDropPanel({
                 <>
                   <ShieldCheck className="h-4 w-4" />
                   {activeQuote
-                    ? `Proceed to UPI Escrow (₹${activeQuote.total_fare_inr.toFixed(0)})`
-                    : 'Proceed to UPI Escrow'}
+                    ? `Proceed to Protected UPI (₹${activeQuote.total_fare_inr.toFixed(0)})`
+                    : 'Proceed to Protected UPI'}
                 </>
               )}
             </button>
@@ -2007,7 +2007,7 @@ export function PickNDropPanel({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                      Order Created • Pay via UPI Escrow
+                      Order Created • Pay via Protected UPI
                     </div>
                     <div className="font-mono text-xs font-bold text-[var(--ps-text)]">
                       {paymentInfo.order_code}
@@ -2027,7 +2027,7 @@ export function PickNDropPanel({
                   <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-xl border border-[var(--ps-border)] bg-white p-1.5 text-slate-900">
                     <QrCode className="h-10 w-10" />
                     <span className="text-[8px] font-bold uppercase">
-                      UPI ESCROW
+                      PROTECTED UPI
                     </span>
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">

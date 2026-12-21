@@ -387,13 +387,13 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
         `Order: ${order.order_code} · Quoted Fare: ₹${order.quoted_fare_inr}`,
         `UTR Ref: ${latestUpi?.upi_utr_ref || 'Not recorded'}`,
       ],
-      confirmLabel: 'Verify UPI & Hold Escrow',
+      confirmLabel: 'Verify & Hold Protected UPI',
       variant: 'warning',
     });
     if (!ok) return;
 
     setBusyOrderId(order.id);
-    setAppStatus('saving', 'Verifying UPI escrow');
+    setAppStatus('saving', 'Verifying Protected UPI');
     try {
 
       const { error: updateErr } = await guardWrite(supabase
@@ -412,7 +412,7 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
         amount_inr: order.quoted_fare_inr,
         upi_utr_ref: latestUpi?.upi_utr_ref || null,
         recorded_by: authUser?.id || null,
-        notes: 'Mediator verified manual UPI payment and locked funds in escrow',
+        notes: 'Mediator verified manual UPI payment and locked funds in Protected UPI',
       });
 
       await supabase.from('delivery_order_events').insert({
@@ -425,17 +425,17 @@ export function PickNDropConsole({ onNotice }: PickNDropConsoleProps) {
         },
       });
 
-      setAppStatus('success', 'Escrow held');
+      setAppStatus('success', 'Protected UPI held');
       emitNotice(
         'success',
-        `Verified UPI payment for ${order.order_code}. Funds held in escrow — ready for driver assignment.`
+        `Verified UPI payment for ${order.order_code}. Funds held in Protected UPI — ready for driver assignment.`
       );
       await loadConsoleData();
     } catch (err) {
-      setAppStatus('error', 'Escrow update failed');
+      setAppStatus('error', 'Payment update failed');
       emitNotice(
         'error',
-        err instanceof Error ? err.message : 'Failed to verify UPI escrow.'
+        err instanceof Error ? err.message : 'Failed to verify Protected UPI.'
       );
     } finally {
       setBusyOrderId(null);

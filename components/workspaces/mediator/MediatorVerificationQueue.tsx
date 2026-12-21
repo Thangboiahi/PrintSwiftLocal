@@ -41,6 +41,7 @@ const DOMAIN_FILTERS: Array<{ id: MediatorDomainFilter; label: string }> = [
   { id: 'pick_n_drop', label: 'Pick N Drop Trips' },
   { id: 'shop_order', label: 'Shop Orders' },
   { id: 'restaurant_order', label: 'Food Orders' },
+  { id: 'print_order', label: 'Print Orders' },
   { id: 'vehicle_booking', label: 'Scheduled Vehicle Bookings' },
   { id: 'bus_ticket', label: 'Bus & Sumo Tickets' },
   { id: 'resource_booking', label: 'Turf & Venue Bookings' },
@@ -334,7 +335,9 @@ export function MediatorVerificationQueue({
                                 ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
                                 : item.domain === 'restaurant_order'
                                   ? 'bg-orange-500/12 text-orange-800 dark:text-orange-300'
-                                  : item.domain === 'resource_booking'
+                                  : item.domain === 'print_order'
+                                    ? 'bg-cyan-500/12 text-cyan-800 dark:text-cyan-300'
+                                    : item.domain === 'resource_booking'
                                     ? 'bg-teal-500/12 text-teal-800 dark:text-teal-300'
                                     : 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
                         }`}
@@ -347,7 +350,9 @@ export function MediatorVerificationQueue({
                               ? 'Shop Order'
                               : item.domain === 'restaurant_order'
                                 ? 'Food Order'
-                                : item.domain === 'resource_booking'
+                                : item.domain === 'print_order'
+                                  ? 'Print Order'
+                                  : item.domain === 'resource_booking'
                                   ? 'Turf & Venue Booking'
                                   : 'Scheduled Vehicle Booking'}
                       </span>
@@ -520,8 +525,8 @@ export function MediatorVerificationQueue({
         description={
           verifyTarget?.domain === 'bus_ticket'
             ? "Confirm that the customer's payment reference matches the amount received in the collection account. This confirms the bus/Sumo seats and activates the passenger's boarding pass."
-            : verifyTarget?.domain === 'shop_order' || verifyTarget?.domain === 'restaurant_order'
-              ? "Confirm that the customer's payment reference matches the amount received in the collection account. This confirms the order for the store/kitchen and releases any linked Pick N Drop trip."
+            : verifyTarget?.domain === 'shop_order' || verifyTarget?.domain === 'restaurant_order' || verifyTarget?.domain === 'print_order'
+              ? "Confirm that the customer's payment reference matches the amount received in the collection account. This confirms the order for the store/kitchen/print shop and releases any linked Pick N Drop trip."
               : verifyTarget?.domain === 'resource_booking'
                 ? "Confirm that the customer's payment reference matches the amount received in the collection account. This confirms the booking slot and activates the check-in pass."
                 : "Confirm that the customer's payment reference matches the amount received in the collection account. This releases the booking to live rider dispatch."
@@ -543,7 +548,9 @@ export function MediatorVerificationQueue({
                         ? 'Shop Order'
                         : verifyTarget.domain === 'restaurant_order'
                           ? 'Food Order'
-                          : verifyTarget.domain === 'resource_booking'
+                          : verifyTarget.domain === 'print_order'
+                            ? 'Print Order'
+                            : verifyTarget.domain === 'resource_booking'
                             ? 'Turf & Venue Booking'
                             : 'Scheduled Vehicle Booking'
                 })`,
@@ -555,7 +562,9 @@ export function MediatorVerificationQueue({
                     ? 'Next State: Shop Order Confirmed (Protected UPI Held)'
                     : verifyTarget.domain === 'restaurant_order'
                       ? 'Next State: Kitchen Notified (Protected UPI Held)'
-                      : verifyTarget.domain === 'resource_booking'
+                      : verifyTarget.domain === 'print_order'
+                        ? 'Next State: Print Shop Confirmed (Protected UPI Held)'
+                        : verifyTarget.domain === 'resource_booking'
                         ? 'Next State: Slot Confirmed & Check-In Pass Active'
                         : 'Next State: Released to Live Dispatch Pool',
               ]
@@ -564,7 +573,7 @@ export function MediatorVerificationQueue({
         confirmLabel={
           verifyTarget?.domain === 'bus_ticket'
             ? 'Verify & Confirm Ticket'
-            : verifyTarget?.domain === 'shop_order' || verifyTarget?.domain === 'restaurant_order'
+            : verifyTarget?.domain === 'shop_order' || verifyTarget?.domain === 'restaurant_order' || verifyTarget?.domain === 'print_order'
               ? 'Verify & Confirm Order'
               : verifyTarget?.domain === 'resource_booking'
                 ? 'Verify & Confirm Booking'

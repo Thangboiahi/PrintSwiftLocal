@@ -123,6 +123,7 @@ interface RawPaymentIntentRow {
   resource_booking_id?: string | null;
   shop_order_id?: string | null;
   restaurant_order_id?: string | null;
+  print_order_id?: string | null;
   amount_inr: number;
   convenience_fee_inr?: number | null;
   upi_utr_ref: string | null;
@@ -237,7 +238,7 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
         supabase
           .from('payment_intents')
           .select(
-            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, resource_booking_id, shop_order_id, restaurant_order_id, amount_inr, convenience_fee_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
+            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, resource_booking_id, shop_order_id, restaurant_order_id, print_order_id, amount_inr, convenience_fee_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
           )
           .in('purpose', [
             'pick_n_drop',
@@ -248,6 +249,8 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
             'shop_order_with_delivery',
             'restaurant_order',
             'restaurant_order_with_delivery',
+            'print_order',
+            'print_order_with_delivery',
           ])
           .order('created_at', { ascending: false })
           .limit(150),
@@ -743,6 +746,64 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
             vehicleClassName: 'Restaurant Food Order',
             submittedAt: pi.updated_at || pi.created_at,
             createdAt: ro?.created_at || pi.created_at,
+            cancellationRequest: null,
+          });
+        }
+      }
+
+      // v41a: Include pending manual UPI Print & Digital Orders (METADATA ONLY — zero file access!)
+      const pendingPrintIntents = (rawIntents || []).filter(
+        (pi) =>
+          (pi.purpose === 'print_order' || pi.purpose === 'print_order_with_delivery') &&
+          pi.status === 'pending_manual'
+      );
+      if (pendingPrintIntents.length > 0) {
+        const printIds = Array.from(
+          new Set(
+            pendingPrintIntents
+              .map((pi) => pi.print_order_id || pi.reference_id)
+              .filter((v): v is string => Boolean(v))
+          )
+        );
+        const printMetaById = new Map<string, { order_code: string; listing_title: string; quoted_amount_inr: number; fulfillment_status: string; handover_mode: string; job_mode: string; created_at: string }>();
+        if (printIds.length > 0) {
+          const { data: pRows } = await supabase
+            .from('print_orders')
+            .select('id, order_code, quoted_amount_inr, fulfillment_status, handover_mode, job_mode, created_at, listings(title)')
+            .in('id', printIds);
+          for (const po of (pRows || []) as Array<Record<string, unknown>>) {
+            const lst = (Array.isArray(po.listings) ? po.listings[0] : po.listings) as Record<string, unknown> | undefined;
+            printMetaById.set(String(po.id), {
+              order_code: String(po.order_code || ''),
+              listing_title: String(lst?.title || 'Print Shop'),
+              quoted_amount_inr: Number(po.quoted_amount_inr || 0),
+              fulfillment_status: String(po.fulfillment_status || 'draft'),
+              handover_mode: String(po.handover_mode || 'walk_in_pickup'),
+              job_mode: String(po.job_mode || 'instant_print'),
+              created_at: String(po.created_at || ''),
+            });
+          }
+        }
+        for (const pi of pendingPrintIntents) {
+          const refId = pi.print_order_id || pi.reference_id;
+          const po = refId ? printMetaById.get(refId) : undefined;
+          nextUpiQueue.push({
+            id: refId || pi.id,
+            domain: 'print_order',
+            code: po?.order_code || pi.intent_code || pi.id.slice(0, 8),
+            status: po?.fulfillment_status || 'draft',
+            paymentIntentId: pi.id,
+            utrRef: pi.upi_utr_ref || null,
+            proofPath: pi.payment_proof_path || null,
+            expectedAmountInr: Number(pi.amount_inr || po?.quoted_amount_inr || 0),
+            submittedAmountInr: Number(pi.amount_inr || 0),
+            customerName: 'Print Customer',
+            customerPhone: '',
+            routeSummary: `${po?.listing_title || 'Print Order'} · ${po?.job_mode === 'custom_digital' ? 'Custom Digital' : 'Instant Print'} · ${po?.handover_mode === 'pick_n_drop' ? 'With Pick N Drop' : 'Counter Pickup'}`,
+            vehicleClassSlug: 'print',
+            vehicleClassName: 'Print & Digital Order',
+            submittedAt: pi.updated_at || pi.created_at,
+            createdAt: po?.created_at || pi.created_at,
             cancellationRequest: null,
           });
         }
