@@ -2490,11 +2490,19 @@ export function DiscoveryWorkspace({
   }, []);
 
   const handleToggleVerticalAttribute = useCallback((attrKey: string) => {
-    setActiveVerticalAttributes((prev) =>
-      prev.includes(attrKey)
-        ? prev.filter((k) => k !== attrKey)
-        : [...prev, attrKey]
-    );
+    setActiveVerticalAttributes((prev) => {
+      if (prev.includes(attrKey)) {
+        return prev.filter((k) => k !== attrKey);
+      }
+      // On vehicle_fleet, Fixed Route & Charter / Hire are mutually exclusive so tapping both never zeroes out results
+      if (attrKey === 'fixed_route') {
+        return [...prev.filter((k) => k !== 'charter_hire'), attrKey];
+      }
+      if (attrKey === 'charter_hire') {
+        return [...prev.filter((k) => k !== 'fixed_route'), attrKey];
+      }
+      return [...prev, attrKey];
+    });
   }, []);
 
   const [printProfilesByListingId, setPrintProfilesByListingId] = useState<
@@ -8743,9 +8751,9 @@ export function DiscoveryWorkspace({
                   <span>All</span>
                   <span
                     className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
-                      selectedCategory === 'all'
+                      selectedCategory === 'all' && !isVehicleFleetVertical
                         ? 'bg-[var(--ps-accent-fg)]/15 text-[var(--ps-accent-fg)]'
-                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                        : 'bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
                     }`}
                   >
                     ({publishedListings.length})

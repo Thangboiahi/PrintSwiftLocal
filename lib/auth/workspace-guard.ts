@@ -470,6 +470,10 @@ export async function resolveServerWorkspaceContext(
   )
     ? hatsPayload.active_staff_assignments.length
     : 0;
+  const pendingStaffInvitesCount = Number(
+    (hatsPayload as { pending_staff_invites_count?: number } | null)
+      ?.pending_staff_invites_count ?? 0
+  );
   const hasDriverProfile = Boolean(
     hatsPayload?.driver_profile &&
       typeof hatsPayload.driver_profile === 'object'
@@ -600,11 +604,13 @@ export async function resolveServerWorkspaceContext(
 
     if (
       staffAssignmentsCount > 0 ||
+      pendingStaffInvitesCount > 0 ||
       effectiveRole === 'staff' ||
       isEffectiveAdmin
     ) {
       authorizedHats.push('staff');
-      if (staffAssignmentsCount > 0) hatCounts.staff = staffAssignmentsCount;
+      const totalStaffCount = staffAssignmentsCount + pendingStaffInvitesCount;
+      if (totalStaffCount > 0) hatCounts.staff = totalStaffCount;
     }
 
     if (

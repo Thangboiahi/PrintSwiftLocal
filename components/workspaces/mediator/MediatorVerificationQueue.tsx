@@ -40,6 +40,7 @@ const DOMAIN_FILTERS: Array<{ id: MediatorDomainFilter; label: string }> = [
   { id: 'all', label: 'All Proofs' },
   { id: 'pick_n_drop', label: 'Pick N Drop Trips' },
   { id: 'vehicle_booking', label: 'Scheduled Vehicle Bookings' },
+  { id: 'bus_ticket', label: 'Bus & Sumo Tickets' },
 ];
 
 export function MediatorVerificationQueue({
@@ -324,12 +325,16 @@ export function MediatorVerificationQueue({
                         className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold ${
                           item.domain === 'pick_n_drop'
                             ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
-                            : 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
+                            : item.domain === 'bus_ticket'
+                              ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                              : 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
                         }`}
                       >
                         {item.domain === 'pick_n_drop'
                           ? 'Pick N Drop Trip'
-                          : 'Scheduled Vehicle Booking'}
+                          : item.domain === 'bus_ticket'
+                            ? 'Bus & Sumo Ticket'
+                            : 'Scheduled Vehicle Booking'}
                       </span>
 
                       <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ps-text-muted)]">
@@ -485,27 +490,47 @@ export function MediatorVerificationQueue({
         </div>
       )}
 
-      {/* Verify & Release to Dispatch ConfirmDialog */}
+      {/* Verify & Confirm / Release ConfirmDialog */}
       <ConfirmDialog
         isOpen={Boolean(verifyTarget)}
-        title={`Verify & Release to Dispatch (${verifyTarget?.code || ''})?`}
-        description="Confirm that the customer's payment reference matches the amount received in the collection account. This releases the booking to live rider dispatch."
-        caution="Never release a booking before verifying the payment reference and amount."
+        title={
+          verifyTarget?.domain === 'bus_ticket'
+            ? `Verify Payment & Confirm Ticket (${verifyTarget.code})?`
+            : `Verify & Release to Dispatch (${verifyTarget?.code || ''})?`
+        }
+        description={
+          verifyTarget?.domain === 'bus_ticket'
+            ? "Confirm that the customer's payment reference matches the amount received in the collection account. This confirms the bus/Sumo seats and activates the passenger's boarding pass."
+            : "Confirm that the customer's payment reference matches the amount received in the collection account. This releases the booking to live rider dispatch."
+        }
+        caution={
+          verifyTarget?.domain === 'bus_ticket'
+            ? 'Never confirm a ticket before verifying the payment reference and amount.'
+            : 'Never release a booking before verifying the payment reference and amount.'
+        }
         impactSummary={
           verifyTarget
             ? [
                 `Booking: ${verifyTarget.code} (${
                   verifyTarget.domain === 'pick_n_drop'
                     ? 'Pick N Drop Trip'
-                    : 'Scheduled Vehicle Booking'
+                    : verifyTarget.domain === 'bus_ticket'
+                      ? 'Bus & Sumo Ticket'
+                      : 'Scheduled Vehicle Booking'
                 })`,
                 `Payment Reference: ${verifyTarget.utrRef || 'N/A'}`,
                 `Verified Amount: ₹${verifyTarget.expectedAmountInr.toLocaleString('en-IN')}`,
-                'Next State: Released to Live Dispatch Pool',
+                verifyTarget.domain === 'bus_ticket'
+                  ? 'Next State: Ticket Confirmed & Ready for Boarding'
+                  : 'Next State: Released to Live Dispatch Pool',
               ]
             : undefined
         }
-        confirmLabel="Verify & Release to Dispatch"
+        confirmLabel={
+          verifyTarget?.domain === 'bus_ticket'
+            ? 'Verify & Confirm Ticket'
+            : 'Verify & Release to Dispatch'
+        }
         cancelLabel="Cancel"
         variant="info"
         loading={Boolean(verifyTarget && busyId === verifyTarget.id)}

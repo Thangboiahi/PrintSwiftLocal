@@ -17,7 +17,7 @@ export type MediatorSectionId =
   | 'escrow_payouts'
   | 'audit_history';
 
-export type MediatorDomainFilter = 'all' | 'pick_n_drop' | 'vehicle_booking';
+export type MediatorDomainFilter = 'all' | 'pick_n_drop' | 'vehicle_booking' | 'bus_ticket';
 
 export type FleetClassSlug =
   | 'cycle_rickshaw'
@@ -185,8 +185,8 @@ export interface MediatorVehicleType {
 }
 
 export interface MediatorPaymentQueueItem {
-  id: string; // canonical booking_id (delivery_orders.id or vehicle_bookings.id)
-  domain: 'pick_n_drop' | 'vehicle_booking';
+  id: string; // canonical booking_id (delivery_orders.id, vehicle_bookings.id, or bus_ticket_bookings.id)
+  domain: 'pick_n_drop' | 'vehicle_booking' | 'bus_ticket';
   code: string;
   status: string;
   paymentIntentId: string | null;

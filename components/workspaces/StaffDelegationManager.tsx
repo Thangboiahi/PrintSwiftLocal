@@ -63,13 +63,15 @@ export interface StagedStaffDelegation {
 
 export interface StaffDelegationManagerProps {
   listingId: string | null | undefined;
+  targetType?: 'listing' | 'vehicle';
   listingTitle?: string;
   listingVertical?: ListingVertical;
-  /** Optional list of owner listings so the Invite modal can target any listing directly */
+  /** Optional list of owner listings/vehicles so the Invite modal can target any directly */
   availableListings?: Array<{
     id: string;
     title: string;
     vertical: ListingVertical;
+    targetType?: 'listing' | 'vehicle';
   }>;
   onChangeTargetListingId?: (listingId: string) => void;
   /** Optional jump CTA to Plans & Trials when staff seats are disabled or full */
@@ -204,6 +206,7 @@ function getDefaultPermissionsForVertical(
 
 export function StaffDelegationManager({
   listingId,
+  targetType = 'listing',
   listingTitle,
   listingVertical = 'general',
   availableListings,
@@ -320,12 +323,15 @@ export function StaffDelegationManager({
   }, [currentAuthUserId, entitlements]);
 
   const loadQrSeats = useCallback(async () => {
-    if (!validListingId || !currentAuthUserId || !isSupabaseConfigured()) return;
+    if (!validListingId || targetType === 'vehicle' || !currentAuthUserId || !isSupabaseConfigured()) {
+      setQrSeats(null);
+      return;
+    }
     const { data, error } = await supabase.rpc('get_staff_seat_state', {
       p_listing_id: validListingId,
     });
     setQrSeats(error || !data ? null : (data as { used: number; limit: number | null; has_free_seat: boolean }));
-  }, [validListingId, currentAuthUserId]);
+  }, [validListingId, targetType, currentAuthUserId]);
 
   const loadDelegations = useCallback(async () => {
     if (!validListingId) {
@@ -336,7 +342,7 @@ export function StaffDelegationManager({
 
     setIsLoading(true);
     try {
-      const records = await fetchDelegations(validListingId);
+      const records = await fetchDelegations(validListingId, targetType);
       setDelegations(records);
       setErrorMessage(null);
     } catch (err) {
@@ -348,7 +354,7 @@ export function StaffDelegationManager({
     } finally {
       setIsLoading(false);
     }
-  }, [validListingId]);
+  }, [validListingId, targetType]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -652,6 +658,9 @@ export function StaffDelegationManager({
     }
 
     const targetId = inviteTargetListingId || validListingId!;
+    const resolvedTargetObj = availableListings?.find((l) => l.id === targetId);
+    const resolvedTargetType: 'listing' | 'vehicle' =
+      resolvedTargetObj?.targetType || targetType;
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
@@ -659,7 +668,8 @@ export function StaffDelegationManager({
         targetId,
         selectedCandidate,
         candidatePermissions,
-        candidateScopes
+        candidateScopes,
+        resolvedTargetType
       );
       if (targetId === validListingId) {
         setDelegations((prev) => [
@@ -1328,7 +1338,10 @@ export function StaffDelegationManager({
                 options={availableListings.map((l) => ({
                   value: l.id,
                   label: l.title,
-                  description: l.vertical.replace(/_/g, ' '),
+                  description:
+                    l.targetType === 'vehicle'
+                      ? 'Fleet Vehicle · Station Manager & Boarding Check-In'
+                      : l.vertical.replace(/_/g, ' '),
                 }))}
               />
             </div>

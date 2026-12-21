@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -93,6 +94,14 @@ import {
   type HubModuleSwitchFlags,
 } from '@/lib/verticals/capabilities';
 import type { Listing } from '@/lib/types';
+
+const MyTicketsPassesTab = dynamic(
+  () =>
+    import('@/components/verticals/bookings/MyTicketsPassesTab').then(
+      (m) => m.MyTicketsPassesTab
+    ),
+  { ssr: false }
+);
 
 export type BookingsHubTab =
   | 'all'
@@ -683,7 +692,7 @@ export function UnifiedBookingsHub({
               : 'Upcoming Trip',
             status: String(row.status || 'confirmed'),
             code: String(row.booking_code || '').slice(0, 12) || 'BUS',
-            href: '/activity',
+            href: '/bookings?tab=my_tickets',
           });
         }
       }
@@ -2560,6 +2569,31 @@ export function UnifiedBookingsHub({
 
       {/* MAIN CONTENT GRID WITH GENEROUS BOTTOM CLEARANCE */}
       <main className="mx-auto max-w-6xl px-3 pb-36 pt-4 sm:px-5 sm:pb-28">
+        {user?.id && showMyPasses && (
+          <section
+            aria-label="My Boarding Passes and Bookings"
+            className="mb-6 rounded-3xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-xs"
+          >
+            <div className="mb-3 flex items-center justify-between gap-3 border-b border-[var(--ps-border)]/70 pb-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Ticket className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" aria-hidden="true" />
+                <span className="truncate text-sm font-black text-[var(--ps-text)]">
+                  My Passes &amp; Boarding OTPs
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMyPasses(false)}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Hide Passes</span>
+              </button>
+            </div>
+            <MyTicketsPassesTab />
+          </section>
+        )}
+
         {errorMessage && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs font-bold text-rose-700 dark:text-rose-300">
             <span>{errorMessage}</span>

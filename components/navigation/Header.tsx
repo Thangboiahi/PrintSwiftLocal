@@ -1540,9 +1540,9 @@ export function Header({
                   </div>
 
                   {/* Scrollable Drawer Body */}
-                  <div className="flex-1 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 space-y-4">
+                  <div className="flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-6 space-y-4">
                     {/* SECTION 1: Identity & Hub Banner */}
-                    <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
+                    <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5 overflow-hidden">
                       {isAuthenticated ? (
                         <div className="flex items-center gap-3">
                           {resolvedAvatarUrl ? (
@@ -1573,8 +1573,8 @@ export function Header({
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
+                        <div className="flex items-center justify-between gap-2.5 min-w-0">
+                          <div className="min-w-0 flex-1">
                             <div className="font-bold text-sm text-[var(--ps-text)]">
                               Welcome to DD oodle
                             </div>
@@ -1588,7 +1588,7 @@ export function Header({
                               setIsUnifiedMenuOpen(false);
                               onOpenAuthModal();
                             }}
-                            className="h-8 px-3 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold shrink-0 cursor-pointer"
+                            className="min-h-[44px] px-3.5 rounded-xl bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] text-xs font-bold shrink-0 cursor-pointer"
                           >
                             Sign In
                           </button>
@@ -2042,10 +2042,12 @@ export function Header({
                         </span>
                       </Link>
 
-                      <PWAInstallButton
-                        variant="drawer"
-                        onActionComplete={() => setIsUnifiedMenuOpen(false)}
-                      />
+                      <div className="w-full min-w-0 overflow-hidden">
+                        <PWAInstallButton
+                          variant="drawer"
+                          onActionComplete={() => setIsUnifiedMenuOpen(false)}
+                        />
+                      </div>
 
                       <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-[11px] font-medium text-[var(--ps-text-muted)]">
                         <Link

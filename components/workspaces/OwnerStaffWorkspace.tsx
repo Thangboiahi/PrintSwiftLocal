@@ -75,6 +75,7 @@ import {
   PropertyType,
   StaffPermission,
 } from '@/lib/types';
+import type { ListingVertical } from '@/lib/verticals/types';
 import {
   CATEGORY_LABELS,
   PROPERTY_TYPE_LABELS,
@@ -323,6 +324,34 @@ export default function OwnerStaffWorkspace({
   const [supabaseOwnerListings, setSupabaseOwnerListings] = useState<Listing[]>(
     []
   );
+  const [ownerFleetVehiclesForStaff, setOwnerFleetVehiclesForStaff] = useState<
+    Array<{ id: string; title: string }>
+  >([]);
+
+  useEffect(() => {
+    if (!authUser?.id || !isSupabaseConfigured) {
+      setOwnerFleetVehiclesForStaff([]);
+      return;
+    }
+    let active = true;
+    void supabase
+      .from('vehicle_listings')
+      .select('id, title')
+      .eq('owner_id', authUser.id)
+      .order('created_at', { ascending: false })
+      .then(({ data }) => {
+        if (!active || !Array.isArray(data)) return;
+        setOwnerFleetVehiclesForStaff(
+          (data as Array<{ id: string; title: string | null }>).map((v) => ({
+            id: String(v.id),
+            title: String(v.title || 'Fleet Vehicle'),
+          }))
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser?.id]);
 
   const effectiveRole =
     forcedRole ||
@@ -3369,59 +3398,81 @@ export default function OwnerStaffWorkspace({
       {activeTab === 'staff' && !isStaffMode && (
         <div className="space-y-4">
           {(() => {
+            const combinedTargets: Array<{
+              id: string;
+              title: string;
+              vertical: ListingVertical;
+              targetType: 'listing' | 'vehicle';
+            }> = [
+              ...accessibleListings.map((l) => ({
+                id: l.id,
+                title: l.title,
+                vertical: (l.listing_vertical || 'general') as ListingVertical,
+                targetType: 'listing' as const,
+              })),
+              ...ownerFleetVehiclesForStaff.map((v) => ({
+                id: v.id,
+                title: v.title,
+                vertical: 'booking_venue' as ListingVertical,
+                targetType: 'vehicle' as const,
+              })),
+            ];
             const isWaitingForInitialTarget = Boolean(
               initialListingId &&
-                !accessibleListings.some((l) => l.id === initialListingId)
+                !combinedTargets.some((l) => l.id === initialListingId)
             );
             if (
               isLoadingRemoteListings &&
-              (supabaseOwnerListings.length === 0 || isWaitingForInitialTarget)
+              (combinedTargets.length === 0 || isWaitingForInitialTarget)
             ) {
               return <OwnerSubTabSkeleton />;
             }
             const defaultStaffListingId =
               (staffTabListingId &&
-                accessibleListings.some((l) => l.id === staffTabListingId) &&
+                combinedTargets.some((l) => l.id === staffTabListingId) &&
                 staffTabListingId) ||
               (initialListingId &&
-                accessibleListings.some((l) => l.id === initialListingId) &&
+                combinedTargets.some((l) => l.id === initialListingId) &&
                 initialListingId) ||
               primaryEntitlementListing?.id ||
-              accessibleListings[0]?.id ||
+              combinedTargets[0]?.id ||
               '';
-            const targetListing =
-              accessibleListings.find((l) => l.id === defaultStaffListingId) ||
-              primaryEntitlementListing ||
-              accessibleListings[0];
+            const targetObj =
+              combinedTargets.find((l) => l.id === defaultStaffListingId) ||
+              combinedTargets[0];
             return (
               <>
                 <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-bold text-[var(--ps-text)]">Select Business to Manage Team &amp; Permissions</h2>
-                    <p className="text-xs text-[var(--ps-text-muted)]">Search registered members by @username and configure individual permissions per staff member.</p>
+                    <h2 className="text-sm font-bold text-[var(--ps-text)]">Select Business or Fleet Vehicle to Manage Team</h2>
+                    <p className="text-xs text-[var(--ps-text-muted)]">Invite Station Managers onto standalone vehicles or delegate staff onto business storefronts.</p>
                   </div>
-                  <div className="min-w-[240px]">
+                  <div className="min-w-[260px]">
                     <CustomSelectModal
                       testId="staff-listing-select"
                       value={defaultStaffListingId}
                       onChange={(nextId) => setStaffTabListingId(nextId)}
-                      options={accessibleListings.map((l) => ({
+                      options={combinedTargets.map((l) => ({
                         value: l.id,
-                        label: `${l.title} (${(l.listing_vertical || 'general').replace(/_/g, ' ')})`,
+                        label:
+                          l.targetType === 'vehicle'
+                            ? `${l.title} (Fleet Vehicle)`
+                            : `${l.title} (${l.vertical.replace(/_/g, ' ')})`,
+                        description:
+                          l.targetType === 'vehicle'
+                            ? 'Station Manager · Boarding Check-In'
+                            : 'Business Storefront',
                       }))}
-                      placeholder="Select a listing"
+                      placeholder="Select a business or vehicle"
                     />
                   </div>
                 </div>
                 <StaffDelegationManager
-                  listingId={targetListing?.id}
-                  listingTitle={targetListing?.title}
-                  listingVertical={targetListing?.listing_vertical || 'general'}
-                  availableListings={accessibleListings.map((l) => ({
-                    id: l.id,
-                    title: l.title,
-                    vertical: l.listing_vertical || 'general',
-                  }))}
+                  listingId={targetObj?.id}
+                  targetType={targetObj?.targetType || 'listing'}
+                  listingTitle={targetObj?.title}
+                  listingVertical={targetObj?.vertical || 'general'}
+                  availableListings={combinedTargets}
                   onChangeTargetListingId={(nextId) => setStaffTabListingId(nextId)}
                   onUpgradePlan={() => setActiveTab('plans_trials')}
                 />

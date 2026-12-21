@@ -116,13 +116,15 @@ interface RawVehicleBookingRow {
 
 interface RawPaymentIntentRow {
   id: string;
+  intent_code?: string | null;
   purpose: string;
-  target_id: string | null;
+  reference_id: string | null;
+  bus_ticket_booking_id?: string | null;
   amount_inr: number;
-  utr_ref: string | null;
-  proof_path: string | null;
+  upi_utr_ref: string | null;
+  payment_proof_path: string | null;
   status: string;
-  submitted_at: string | null;
+  updated_at?: string | null;
   created_at: string;
 }
 
@@ -231,9 +233,9 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
         supabase
           .from('payment_intents')
           .select(
-            'id, purpose, target_id, amount_inr, utr_ref, proof_path, status, submitted_at, created_at'
+            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, amount_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
           )
-          .in('purpose', ['pick_n_drop', 'vehicle_booking'])
+          .in('purpose', ['pick_n_drop', 'vehicle_booking', 'bus_ticket'])
           .order('created_at', { ascending: false })
           .limit(150),
         supabase
@@ -348,8 +350,9 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
 
       const intentByTargetId = new Map<string, RawPaymentIntentRow>();
       for (const pi of rawIntents) {
-        if (pi.target_id && !intentByTargetId.has(pi.target_id)) {
-          intentByTargetId.set(pi.target_id, pi);
+        const key = pi.bus_ticket_booking_id || pi.reference_id;
+        if (key && !intentByTargetId.has(key)) {
+          intentByTargetId.set(key, pi);
         }
       }
 
@@ -364,6 +367,7 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
           (o.status === 'awaiting_payment' &&
             (Boolean(o.payment_utr_ref) ||
               Boolean(o.payment_proof_path) ||
+              pi?.status === 'pending_manual' ||
               pi?.status === 'proof_submitted'));
 
         if (!isPendingUpi) continue;
@@ -372,11 +376,11 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
         const vt = o.vehicle_type_id
           ? vTypeById.get(o.vehicle_type_id)
           : undefined;
-        const utrRef = o.payment_utr_ref || tx?.utr_ref || pi?.utr_ref || null;
+        const utrRef = o.payment_utr_ref || tx?.utr_ref || pi?.upi_utr_ref || null;
         const proofPath =
-          o.payment_proof_path || tx?.proof_path || pi?.proof_path || null;
+          o.payment_proof_path || tx?.proof_path || pi?.payment_proof_path || null;
         const submittedAt =
-          o.payment_submitted_at || pi?.submitted_at || o.created_at;
+          o.payment_submitted_at || pi?.updated_at || o.created_at;
 
         nextUpiQueue.push({
           id: o.id,
@@ -405,9 +409,10 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
       for (const b of rawVBookings) {
         const pi = intentByTargetId.get(b.id);
         const isPendingUpi =
-          (b.status === 'pending_payment' || b.escrow_status === 'pending') &&
+          (b.status === 'pending_payment' || b.status === 'soft_hold' || b.escrow_status === 'pending') &&
           (Boolean(b.payment_utr_ref) ||
             Boolean(b.payment_proof_path) ||
+            pi?.status === 'pending_manual' ||
             pi?.status === 'proof_submitted');
 
         if (!isPendingUpi) continue;
@@ -425,8 +430,8 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
           code: b.booking_code,
           status: b.status,
           paymentIntentId: pi?.id || null,
-          utrRef: b.payment_utr_ref || pi?.utr_ref || null,
-          proofPath: b.payment_proof_path || pi?.proof_path || null,
+          utrRef: b.payment_utr_ref || pi?.upi_utr_ref || null,
+          proofPath: b.payment_proof_path || pi?.payment_proof_path || null,
           expectedAmountInr: expectedAmt,
           submittedAmountInr: Number(pi?.amount_inr || expectedAmt),
           customerName: cust?.full_name || 'Vehicle Passenger',
@@ -440,10 +445,87 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
           vehicleClassName: formatFleetClassLabel(
             listing?.vehicle_type || 'mini_van'
           ),
-          submittedAt: pi?.submitted_at || b.updated_at || b.created_at,
+          submittedAt: pi?.updated_at || b.updated_at || b.created_at,
           createdAt: b.created_at,
           cancellationRequest: b.cancellation_reason || null,
         });
+      }
+
+      // 1C. Bus & Shared Sumo Ticket Protected UPI Proofs (v40-W)
+      const pendingBusIntents = rawIntents.filter(
+        (pi) => pi.purpose === 'bus_ticket' && pi.status === 'pending_manual'
+      );
+      if (pendingBusIntents.length > 0) {
+        const busIds = Array.from(
+          new Set(
+            pendingBusIntents
+              .map((pi) => pi.bus_ticket_booking_id || pi.reference_id)
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+        const busMetaById = new Map<
+          string,
+          {
+            booking_code: string;
+            passenger_name: string;
+            passenger_phone: string;
+            boarding_point: string;
+            dropping_point: string | null;
+            seat_numbers: string[];
+            total_fare_inr: number;
+            status: string;
+            created_at: string;
+          }
+        >();
+        if (busIds.length > 0) {
+          const { data: busRows } = await supabase
+            .from('bus_ticket_bookings')
+            .select(
+              'id, booking_code, passenger_name, passenger_phone, boarding_point, dropping_point, seat_numbers, total_fare_inr, status, created_at'
+            )
+            .in('id', busIds);
+          for (const br of (busRows || []) as Array<Record<string, unknown>>) {
+            busMetaById.set(String(br.id), {
+              booking_code: String(br.booking_code || ''),
+              passenger_name: String(br.passenger_name || 'Bus Passenger'),
+              passenger_phone: String(br.passenger_phone || ''),
+              boarding_point: String(br.boarding_point || ''),
+              dropping_point: br.dropping_point ? String(br.dropping_point) : null,
+              seat_numbers: Array.isArray(br.seat_numbers)
+                ? (br.seat_numbers as unknown[]).map(String)
+                : [],
+              total_fare_inr: Number(br.total_fare_inr || 0),
+              status: String(br.status || 'pending_payment'),
+              created_at: String(br.created_at || ''),
+            });
+          }
+        }
+        for (const pi of pendingBusIntents) {
+          const refId = pi.bus_ticket_booking_id || pi.reference_id;
+          const b = refId ? busMetaById.get(refId) : undefined;
+          const seatsLabel = b?.seat_numbers.length ? `Seats ${b.seat_numbers.join(', ')}` : 'Bus Seat Ticket';
+          nextUpiQueue.push({
+            id: refId || pi.id,
+            domain: 'bus_ticket',
+            code: b?.booking_code || pi.intent_code || pi.id.slice(0, 8),
+            status: b?.status || 'pending_payment',
+            paymentIntentId: pi.id,
+            utrRef: pi.upi_utr_ref || null,
+            proofPath: pi.payment_proof_path || null,
+            expectedAmountInr: Number(b?.total_fare_inr || pi.amount_inr || 0),
+            submittedAmountInr: Number(pi.amount_inr || 0),
+            customerName: b?.passenger_name || 'Bus Passenger',
+            customerPhone: b?.passenger_phone || '',
+            routeSummary: `${seatsLabel}${b?.boarding_point ? ` · ${b.boarding_point}` : ''}${
+              b?.dropping_point ? ` → ${b.dropping_point}` : ''
+            }`,
+            vehicleClassSlug: 'bus',
+            vehicleClassName: 'Inter-City Bus / Sumo',
+            submittedAt: pi.updated_at || pi.created_at,
+            createdAt: b?.created_at || pi.created_at,
+            cancellationRequest: null,
+          });
+        }
       }
 
       // Sort oldest submission first so closest to 10-minute SLA is at the top
@@ -761,11 +843,11 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
     setBusyId(item.id);
     setNotice(null);
     try {
-      const { error } = await supabase.rpc('mediator_verify_payment', {
+      const { error } = await supabase.rpc('mediator_verify_upi_payment', {
         p_booking_id: item.id,
-        p_decision: 'approve',
-        p_note:
-          note || 'Payment reference verified and released to live dispatch',
+        p_decision: 'verify',
+        p_notes:
+          note || 'Payment reference verified and confirmed via Protected UPI',
       });
       if (error) {
         setNotice({
@@ -793,10 +875,10 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
     setBusyId(item.id);
     setNotice(null);
     try {
-      const { error } = await supabase.rpc('mediator_verify_payment', {
+      const { error } = await supabase.rpc('mediator_verify_upi_payment', {
         p_booking_id: item.id,
         p_decision: 'reject',
-        p_note: reason,
+        p_notes: reason,
       });
       if (error) {
         setNotice({

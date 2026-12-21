@@ -88,6 +88,13 @@ const OwnerBookingManager = dynamic(
     import('./bookings/OwnerBookingManager').then((m) => m.OwnerBookingManager),
   { ssr: false, loading: StaffSubTabSkeleton }
 );
+const OwnerBusRoutesManager = dynamic(
+  () =>
+    import('./bookings/OwnerBusRoutesManager').then(
+      (m) => m.OwnerBusRoutesManager
+    ),
+  { ssr: false, loading: StaffSubTabSkeleton }
+);
 const OwnerPrintManager = dynamic(
   () => import('./print/OwnerPrintManager').then((m) => m.OwnerPrintManager),
   { ssr: false, loading: StaffSubTabSkeleton }
@@ -117,6 +124,8 @@ type StaffDeskTabId =
 interface ActiveStaffAssignment {
   delegationId: string;
   listingId: string;
+  vehicleListingId?: string | null;
+  targetType?: 'listing' | 'vehicle';
   listingTitle: string;
   listingLocality: string;
   listingVertical: string;
@@ -223,7 +232,7 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
         supabase
           .from('staff_delegations')
           .select(
-            'id, listing_id, status, permissions, vertical_scopes, granted_at, listings:listing_id(id, title, owner_id, listing_vertical)'
+            'id, listing_id, vehicle_listing_id, status, permissions, vertical_scopes, granted_at, listings:listing_id(id, title, owner_id, listing_vertical), vehicle_listings:vehicle_listing_id(id, title, owner_id, stand_locality, origin_hub_id)'
           )
           .eq('staff_id', authUserId)
           .in('status', ['pending', 'pending_acceptance'])
@@ -231,7 +240,7 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
         supabase
           .from('staff_delegations')
           .select(
-            'id, listing_id, status, permissions, vertical_scopes, granted_at, listings:listing_id(*)'
+            'id, listing_id, vehicle_listing_id, status, permissions, vertical_scopes, granted_at, listings:listing_id(*), vehicle_listings:vehicle_listing_id(*)'
           )
           .eq('staff_id', authUserId)
           .in('status', [
@@ -256,17 +265,27 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
           const joinedListing = Array.isArray(raw.listings)
             ? (raw.listings[0] as Record<string, unknown> | undefined)
             : (raw.listings as Record<string, unknown> | null);
+          const joinedVehicle = Array.isArray(raw.vehicle_listings)
+            ? (raw.vehicle_listings[0] as Record<string, unknown> | undefined)
+            : (raw.vehicle_listings as Record<string, unknown> | null);
           const scopes = parseStaffScopes(raw.vertical_scopes) ?? [];
           mergedInvitesMap.set(id, {
             id,
-            listing_id: String(raw.listing_id || ''),
+            listing_id: raw.listing_id ? String(raw.listing_id) : null,
+            vehicle_listing_id: raw.vehicle_listing_id
+              ? String(raw.vehicle_listing_id)
+              : null,
             listing_title: String(
-              joinedListing?.title || 'Assigned Business Listing'
+              joinedListing?.title ||
+                joinedVehicle?.title ||
+                'Assigned Business / Vehicle'
             ),
             listing_vertical: joinedListing?.listing_vertical
               ? String(joinedListing.listing_vertical)
-              : null,
-            owner_name: 'Business Owner',
+              : joinedVehicle
+                ? 'vehicle_fleet'
+                : null,
+            owner_name: joinedVehicle ? 'Fleet Operator' : 'Business Owner',
             vertical_scopes: scopes,
             invited_at: raw.granted_at ? String(raw.granted_at) : null,
           });
@@ -286,7 +305,14 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
               const l = Array.isArray(r.listings)
                 ? (r.listings[0] as Record<string, unknown> | undefined)
                 : (r.listings as Record<string, unknown> | null);
-              return l?.owner_id ? String(l.owner_id) : '';
+              const vl = Array.isArray(r.vehicle_listings)
+                ? (r.vehicle_listings[0] as Record<string, unknown> | undefined)
+                : (r.vehicle_listings as Record<string, unknown> | null);
+              return l?.owner_id
+                ? String(l.owner_id)
+                : vl?.owner_id
+                  ? String(vl.owner_id)
+                  : '';
             })
             .filter((oid) => isUuid(oid))
         )
@@ -361,14 +387,26 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
         const joinedListing = Array.isArray(row.listings)
           ? (row.listings[0] as SupabaseListingRow | undefined)
           : (row.listings as SupabaseListingRow | null);
+        const joinedVehicle = Array.isArray(row.vehicle_listings)
+          ? (row.vehicle_listings[0] as Record<string, unknown> | undefined)
+          : (row.vehicle_listings as Record<string, unknown> | null);
+        const vehicleListingId = row.vehicle_listing_id
+          ? String(row.vehicle_listing_id)
+          : joinedVehicle?.id
+            ? String(joinedVehicle.id)
+            : null;
         const listingId = String(
-          row.listing_id || joinedListing?.id || ''
+          row.listing_id || joinedListing?.id || vehicleListingId || ''
         ).trim();
         if (!listingId) continue;
 
+        const isVehicleTarget = Boolean(vehicleListingId && !row.listing_id && !joinedListing?.id);
+
         const mappedListing = joinedListing
           ? mapRowToListing(joinedListing)
-          : storeListings.find((l) => l.id === listingId) || null;
+          : !isVehicleTarget
+            ? storeListings.find((l) => l.id === listingId) || null
+            : null;
 
         const rawListingRec = (joinedListing || {}) as unknown as Record<
           string,
@@ -376,36 +414,49 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
         >;
         const ownerId = rawListingRec.owner_id
           ? String(rawListingRec.owner_id)
-          : mappedListing?.ownerId || null;
+          : joinedVehicle?.owner_id
+            ? String(joinedVehicle.owner_id)
+            : mappedListing?.ownerId || null;
         const ownerMeta = ownerId ? ownerProfileMap.get(ownerId) : undefined;
         const delStatus = String(row.status || 'active');
         const isTemporarilyClosed =
-          Boolean(rawListingRec.is_temporarily_closed) ||
-          delStatus === 'suspended_parent_closed' ||
-          String(rawListingRec.availability_status || '') ===
-            'temporarily_closed';
+          isVehicleTarget
+            ? joinedVehicle?.is_active === false || delStatus === 'suspended_parent_closed'
+            : Boolean(rawListingRec.is_temporarily_closed) ||
+              delStatus === 'suspended_parent_closed' ||
+              String(rawListingRec.availability_status || '') ===
+                'temporarily_closed';
         const isPlanExpired =
           delStatus === 'paused_plan_expired' ||
           Boolean(ownerMeta?.planExpired);
 
         const perms = normalizePermissionsJson(row.permissions);
-        const scopes = parseStaffScopes(row.vertical_scopes) ?? ['enquiries'];
+        const scopes = parseStaffScopes(row.vertical_scopes) ?? (isVehicleTarget ? ['booking_checkin'] : ['enquiries']);
 
         mappedAssignments.push({
           delegationId: String(row.id || ''),
           listingId,
-          listingTitle:
-            mappedListing?.title ||
-            String(rawListingRec.title || 'Assigned Business'),
-          listingLocality:
-            mappedListing?.locality ||
-            String(rawListingRec.locality || 'Churachandpur'),
-          listingVertical:
-            mappedListing?.listing_vertical ||
-            String(rawListingRec.listing_vertical || 'general'),
-          listingHubId: rawListingRec.hub_id
-            ? String(rawListingRec.hub_id)
-            : null,
+          vehicleListingId,
+          targetType: isVehicleTarget ? 'vehicle' : 'listing',
+          listingTitle: isVehicleTarget
+            ? String(joinedVehicle?.title || 'Assigned Fleet Vehicle')
+            : mappedListing?.title ||
+              String(rawListingRec.title || 'Assigned Business'),
+          listingLocality: isVehicleTarget
+            ? String(joinedVehicle?.stand_locality || 'Churachandpur')
+            : mappedListing?.locality ||
+              String(rawListingRec.locality || 'Churachandpur'),
+          listingVertical: isVehicleTarget
+            ? 'vehicle_fleet'
+            : mappedListing?.listing_vertical ||
+              String(rawListingRec.listing_vertical || 'general'),
+          listingHubId: isVehicleTarget
+            ? joinedVehicle?.origin_hub_id
+              ? String(joinedVehicle.origin_hub_id)
+              : null
+            : rawListingRec.hub_id
+              ? String(rawListingRec.hub_id)
+              : null,
           listingPhone: mappedListing?.contactPhone || null,
           ownerId,
           ownerName: ownerMeta?.name || 'Business Owner',
@@ -527,10 +578,11 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
         ownerCan('hotel_multi_room') ||
         ownerCan('restaurant_table_booking') ||
         v === 'booking_venue' ||
-        v === 'hotel_stay'
+        v === 'hotel_stay' ||
+        v === 'vehicle_fleet'
     );
     const canBookingsCheckin =
-      ownerAllowsBookings && scopes.includes('booking_checkin');
+      ownerAllowsBookings && (scopes.includes('booking_checkin') || v === 'vehicle_fleet');
 
     const canPropertyVisits = Boolean(
       scopes.includes('property_visits') ||
@@ -1475,10 +1527,25 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
             />
           )}
 
-        {/* PERMITTED DESK 5: BOOKINGS & CHECK-IN */}
+        {/* PERMITTED DESK 5: BOOKINGS & CHECK-IN (incl. Standalone Vehicle Boarding Desk v40-W) */}
         {resolvedActiveTab === 'bookings_checkin' &&
           activeAssignment &&
-          permittedDesks.canBookingsCheckin && (
+          permittedDesks.canBookingsCheckin &&
+          (activeAssignment.targetType === 'vehicle' &&
+          activeAssignment.vehicleListingId ? (
+            <div data-testid="staff-vehicle-boarding-desk" className="space-y-4">
+              <OwnerBusRoutesManager
+                vehicleListingId={activeAssignment.vehicleListingId}
+                listingTitle={activeAssignment.listingTitle}
+                hubId={activeAssignment.listingHubId}
+                isStaffMode={true}
+                canUseSeatBuilder={false}
+                fleetRoutesEnabled={true}
+                fleetRoutesLimit={null}
+                onNotice={setToastBanner}
+              />
+            </div>
+          ) : (
             <OwnerBookingManager
               isStaffMode={true}
               activeListingId={activeAssignment.listingId}
@@ -1493,7 +1560,7 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
               ]}
               onNotice={setToastBanner}
             />
-          )}
+          ))}
 
         {/* PERMITTED DESK 5B: PROPERTY SITE VISITS & ARRIVAL QR DESK */}
         {resolvedActiveTab === 'property_visits' &&

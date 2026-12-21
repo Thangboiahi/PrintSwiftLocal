@@ -38,7 +38,8 @@ export interface SupabaseProfileSummary {
 
 export interface StaffDelegationRecord {
   id: string;
-  listing_id: string;
+  listing_id: string | null;
+  vehicle_listing_id?: string | null;
   staff_id: string;
   staff_username: string;
   staff_name: string;
@@ -91,20 +92,22 @@ export function normalizePermissionsJson(raw: unknown): StaffPermissionsJson {
  * display name, avatar, and `vertical_scopes` without exposing private email addresses in UI.
  */
 export async function fetchDelegations(
-  listingId: string
+  listingId: string,
+  targetType: 'listing' | 'vehicle' = 'listing'
 ): Promise<StaffDelegationRecord[]> {
   if (!listingId || !isUuid(listingId) || !isSupabaseConfigured()) {
     return [];
   }
 
   const trimmedListingId = listingId.trim();
+  const filterCol = targetType === 'vehicle' ? 'vehicle_listing_id' : 'listing_id';
 
   // Attempt relational join with profiles first (include pending/declined invites plus
   // active & suspended rows so Owners can cancel, re-invite, reactivate or revoke)
   const { data: joinedData, error: joinError } = await supabase
     .from('staff_delegations')
     .select('*, profiles:staff_id(id, username, full_name, avatar_url)')
-    .eq('listing_id', trimmedListingId)
+    .eq(filterCol, trimmedListingId)
     .in('status', [
       'pending',
       'pending_acceptance',
@@ -139,7 +142,7 @@ export async function fetchDelegations(
     const { data: baseRows, error: baseError } = await supabase
       .from('staff_delegations')
       .select('*')
-      .eq('listing_id', trimmedListingId)
+      .eq(filterCol, trimmedListingId)
       .order('granted_at', { ascending: false });
 
     if (baseError) {
@@ -198,7 +201,8 @@ export async function fetchDelegations(
 
     return {
       id: row.id,
-      listing_id: row.listing_id,
+      listing_id: row.listing_id ? String(row.listing_id) : null,
+      vehicle_listing_id: (row as { vehicle_listing_id?: string | null }).vehicle_listing_id ?? null,
       staff_id: row.staff_id,
       staff_username: resolvedUsername,
       staff_name: resolvedName,
@@ -225,10 +229,11 @@ export async function addDelegateByUserId(
     avatar_url?: string | null;
   },
   permissions: StaffPermissionsJson,
-  verticalScopes: string[] = ['enquiries']
+  verticalScopes: string[] = ['enquiries'],
+  targetType: 'listing' | 'vehicle' = 'listing'
 ): Promise<StaffDelegationRecord> {
   if (!listingId || !isUuid(listingId)) {
-    throw new Error('Save listing first to assign staff members.');
+    throw new Error('Save listing or vehicle first to assign staff members.');
   }
   if (!staffProfile?.id || !isUuid(staffProfile.id)) {
     throw new Error('Please select a valid user by @username.');
@@ -237,13 +242,14 @@ export async function addDelegateByUserId(
     throw new Error('Supabase backend is not configured.');
   }
 
-  const trimmedListingId = listingId.trim();
+  const trimmedTargetId = listingId.trim();
+  const filterCol = targetType === 'vehicle' ? 'vehicle_listing_id' : 'listing_id';
 
-  // Check if already delegated on this listing
+  // Check if already delegated on this listing or vehicle
   const { data: existingRow } = await supabase
     .from('staff_delegations')
     .select('id, status')
-    .eq('listing_id', trimmedListingId)
+    .eq(filterCol, trimmedTargetId)
     .eq('staff_id', staffProfile.id)
     .maybeSingle();
 
@@ -281,7 +287,8 @@ export async function addDelegateByUserId(
     const { data: insertedRow, error: insertError } = await supabase
       .from('staff_delegations')
       .insert({
-        listing_id: trimmedListingId,
+        listing_id: targetType === 'listing' ? trimmedTargetId : null,
+        vehicle_listing_id: targetType === 'vehicle' ? trimmedTargetId : null,
         staff_id: staffProfile.id,
         status: 'pending',
         permissions,
@@ -305,7 +312,8 @@ export async function addDelegateByUserId(
 
   return {
     id: delegationId,
-    listing_id: trimmedListingId,
+    listing_id: targetType === 'listing' ? trimmedTargetId : null,
+    vehicle_listing_id: targetType === 'vehicle' ? trimmedTargetId : null,
     staff_id: staffProfile.id,
     staff_username: cleanUsername,
     staff_name: staffProfile.full_name || cleanUsername,
@@ -511,7 +519,8 @@ export async function removeDelegate(
 // -----------------------------------------------------------------------------
 export interface PendingStaffInvite {
   id: string;
-  listing_id: string;
+  listing_id: string | null;
+  vehicle_listing_id?: string | null;
   listing_title: string;
   listing_vertical?: string | null;
   owner_name: string;
@@ -526,7 +535,8 @@ export async function fetchMyPendingStaffInvites(): Promise<PendingStaffInvite[]
   if (error || !Array.isArray(data)) return [];
   return (data as Array<Record<string, unknown>>).map((row) => ({
     id: String(row.id || ''),
-    listing_id: String(row.listing_id || ''),
+    listing_id: row.listing_id ? String(row.listing_id) : null,
+    vehicle_listing_id: row.vehicle_listing_id ? String(row.vehicle_listing_id) : null,
     listing_title: String(row.listing_title || 'Business Listing'),
     listing_vertical: (row.listing_vertical as string | null) ?? null,
     owner_name: String(row.owner_name || 'Business Owner'),
