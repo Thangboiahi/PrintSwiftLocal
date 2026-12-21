@@ -238,9 +238,10 @@ export function RealEstateDetailClient({
 
   const isBoosted = Boolean(
     mountNowMs > 0
-      ? profile.verified_boost_expires_at &&
+      ? (profile.verified_boost_expires_at &&
           !Number.isNaN(Date.parse(profile.verified_boost_expires_at)) &&
-          Date.parse(profile.verified_boost_expires_at) > mountNowMs
+          Date.parse(profile.verified_boost_expires_at) > mountNowMs) ||
+        isVerifiedBoostActive
       : isVerifiedBoostActive ?? false
   );
 

@@ -19,7 +19,7 @@ import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
-import { useConfirmDialog } from '@/components/ui/ConfirmActionModal';
+import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { PhoneInputWithCountry } from '@/components/ui/PhoneInputWithCountry';
 import { useAuth } from '@/lib/store';
 import { useAppStatus } from '@/lib/hooks/useAppStatus';
@@ -99,7 +99,7 @@ export function GetFeaturedModal({
   const isMounted = useHydrated();
   const { user } = useAuth();
   const { setStatus } = useAppStatus();
-  const { confirm, dialog: confirmDialog } = useConfirmDialog();
+  const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   useModalLock(open, onClose);
 
   const [loadingItems, setLoadingItems] = useState(false);
@@ -287,7 +287,7 @@ export function GetFeaturedModal({
       description: `Duration: ${selectedDuration.days} days (Quoted ₹${selectedDuration.feeInr}). Our ${hubName} Hub Manager will contact you via ${preferredContact === 'whatsapp' ? 'WhatsApp' : 'Phone'} on ${cleanPhone} to activate your slot.`,
       confirmLabel: 'Confirm & Submit Request',
       cancelLabel: 'Review',
-      variant: 'default',
+      variant: 'info',
     });
     if (!ok) return;
 

@@ -1027,27 +1027,120 @@ export function DirectBookingSheet({
     }
   };
 
-  // Submit Event RSVP Pass
-  const handleSubmitEventRsvp = () => {
+  // Submit Event RSVP / Ticket Checkout via real POST /api/bookings/create
+  const handleSubmitEventRsvp = async () => {
+    setFormError(null);
     if (!guestName.trim()) {
       setFormError('Please enter attendee name for the event pass.');
       return;
     }
-    const tierLabel =
-      EVENT_TICKET_TIERS.find((t) => t.id === eventTier)?.label ||
-      'General Entry';
-    const passCode = `EVT-${item.entityId.slice(0, 4).toUpperCase()}-${String(
-      Date.now()
-    ).slice(-4)}`;
-    setConfirmation({
-      code: passCode,
-      title: item.title,
-      whenLabel: `${formatShortIstDate(request.dateYmd)} · ${formatHour12Short(selectedHour)}`,
-      detailLine: `${partyOrSeatCount} × ${tierLabel} · ${guestName.trim()}`,
-      crossVerticalHref: item.pickNDropHref || '/explore?mode=pick_n_drop',
-      crossVerticalLabel: 'Arrange Pick N Drop to Event',
-    });
-    onBooked?.();
+    if (!user?.id) {
+      setFormError('Please sign in first to reserve your event pass.');
+      return;
+    }
+
+    const eventResource =
+      activeResources.find((r) => r.id === request.resourceId) ||
+      activeResources.find((r) =>
+        r.name
+          .toLowerCase()
+          .includes(
+            eventTier === 'vip' ? 'vip' : eventTier === 'group' ? 'group' : 'free'
+          )
+      ) ||
+      activeResources[0] ||
+      null;
+
+    if (!eventResource || !item.entityId) {
+      // External-link / bulletin-only events open cleanly without fabricating a fake EVT-... pass
+      if (item.primaryHref) {
+        if (typeof window !== 'undefined') {
+          window.location.assign(item.primaryHref);
+        }
+        onClose();
+        return;
+      }
+      setFormError('This event has no online ticket tier configured yet.');
+      return;
+    }
+
+    const tierLabel = eventResource.name || 'General Entry';
+    const targetYmd = request.dateYmd || nowIst.ymd;
+    const startH = Number.isFinite(eventResource.open_hour)
+      ? eventResource.open_hour
+      : selectedHour;
+    const endH =
+      Number.isFinite(eventResource.close_hour) && eventResource.close_hour > startH
+        ? eventResource.close_hour
+        : Math.min(23, startH + 2);
+
+    setIsSubmitting(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      const res = await fetch('/api/bookings/create', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          listingId: item.entityId,
+          resourceId: eventResource.id,
+          startAt: buildIsoForYmdHour(targetYmd, startH, 0),
+          endAt: buildIsoForYmdHour(targetYmd, endH, 0),
+          unitsBooked: partyOrSeatCount,
+          guestsCount: partyOrSeatCount,
+          guestName: guestName.trim(),
+          guestPhone: guestPhone.trim() || undefined,
+          notes: `Event tier: ${tierLabel}`,
+          paymentRail:
+            Number(eventResource.base_rate_inr || 0) > 0
+              ? 'platform_escrow'
+              : 'direct_counter',
+          payFullUpfront: Number(eventResource.base_rate_inr || 0) > 0,
+        }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as {
+        booking?: { id?: string; booking_code?: string };
+        paymentIntent?: PaymentIntentRecord;
+        checkinOtp?: string;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        setFormError(json.error || 'Could not reserve event pass. Please try again.');
+        return;
+      }
+
+      if (json.paymentIntent) {
+        setPaymentSubtitle(
+          `${formatShortIstDate(targetYmd)} · ${partyOrSeatCount} × ${tierLabel}`
+        );
+        setPaymentIntent(json.paymentIntent);
+        return;
+      }
+
+      const realCode = json.booking?.booking_code || 'CONFIRMED';
+      setConfirmation({
+        code: realCode,
+        title: item.title,
+        whenLabel: `${formatShortIstDate(targetYmd)} · ${formatHour12Short(startH)}`,
+        detailLine: `${partyOrSeatCount} × ${tierLabel} · ${guestName.trim()}${
+          json.checkinOtp ? ` · Gate OTP: ${json.checkinOtp}` : ''
+        }`,
+        crossVerticalHref: '/bookings?tab=my_tickets',
+        crossVerticalLabel: 'View Event Pass QR',
+      });
+      onBooked?.();
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Unable to reserve event pass right now.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const isCallEnquiryFallback =

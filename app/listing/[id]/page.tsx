@@ -1520,7 +1520,11 @@ export default async function ListingDetailPage({
           coordinates={listing.coordinates}
           listingPanoramas={listing.panoramas_360}
           isVerifiedBoostActive={(() => {
-            const raw = realEstateProfile.verified_boost_expires_at;
+            const raw =
+              realEstateProfile.verified_boost_expires_at ??
+              (listing as { verified_boost_expires_at?: string | null })
+                .verified_boost_expires_at ??
+              null;
             if (!raw) return false;
             const expMs = Date.parse(raw);
             return !Number.isNaN(expMs) && expMs > Date.now();
