@@ -125,11 +125,20 @@ export function BookingListingCard({
     activeResources.length >= 2 ? activeResources[0].id : null
   );
 
-  // Determine switchable period units for hybrid listings
+  // Determine switchable period units for hybrid listings or hybrid courts (v40x)
   const switchableUnits = useMemo(() => {
-    const uniq = Array.from(new Set(item.bookingUnits));
+    const selectedRes =
+      (selectedResourceId
+        ? activeResources.find((r) => r.id === selectedResourceId)
+        : activeResources[0]) || null;
+    const resUnits = Array.isArray(selectedRes?.allowed_booking_units)
+      ? (selectedRes!.allowed_booking_units as BookingCapabilityUnit[]).filter(
+          (u) => u === 'hourly' || u === 'half_day' || u === 'full_day'
+        )
+      : [];
+    const uniq = Array.from(new Set([...item.bookingUnits, ...resUnits]));
     return uniq.length >= 2 ? uniq : [];
-  }, [item.bookingUnits]);
+  }, [item.bookingUnits, activeResources, selectedResourceId]);
 
   const [selectedUnit, setSelectedUnit] = useState<BookingCapabilityUnit>(
     item.bookingUnits[0] || 'hourly'
@@ -247,6 +256,7 @@ export function BookingListingCard({
     return null;
   }, [
     item,
+    effectiveUnit,
     visibleHourlyPills.length,
     selectedDate,
     occupancyByResource,
@@ -372,12 +382,52 @@ export function BookingListingCard({
       );
     }
 
-    // 1. TURFS (Hourly horizontal slot pills or smart Next Open jump)
+    // 1. TURFS (Hourly horizontal slot pills, hybrid half-day/full-day pill, or smart Next Open jump)
     if (item.kind === 'turf' || (item.kind === 'hall' && effectiveUnit === 'hourly')) {
+      if (effectiveUnit === 'half_day' || effectiveUnit === 'full_day') {
+        const rate =
+          effectiveUnit === 'half_day'
+            ? activeResource?.half_day_rate_inr ?? activeResource?.base_rate_inr ?? null
+            : activeResource?.full_day_rate_inr ?? activeResource?.base_rate_inr ?? null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                {effectiveUnit === 'half_day' ? 'Half-Day Tournament Block' : 'Full-Day Venue Rental'}
+              </p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                {rate ? `₹${Math.round(Number(rate)).toLocaleString('en-IN')} flat` : 'Custom quote'} · {formatShortIstDate(selectedDate)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onDirectBook({
+                  item,
+                  dateYmd: selectedDate,
+                  period: effectiveUnit,
+                  resourceId: activeResource?.id ?? null,
+                })
+              }
+              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] cursor-pointer"
+            >
+              <span>Book {effectiveUnit === 'half_day' ? 'Half-Day' : 'Full Day'}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        );
+      }
+
       if (visibleHourlyPills.length === 0) {
         const dayWord = selectedDate === nowIst.ymd ? 'today' : formatShortIstDate(selectedDate);
+        const weekdayFull = (() => {
+          const dt = new Date(`${selectedDate}T06:00:00+05:30`);
+          return Number.isNaN(dt.getTime())
+            ? dayWord
+            : dt.toLocaleDateString('en-IN', { weekday: 'long', timeZone: 'Asia/Kolkata' });
+        })();
         const prefix = isClosedToday
-          ? `Closed ${dayWord}`
+          ? `Closed ${weekdayFull}`
           : timeWindow.band !== 'all'
           ? `No slots in window`
           : `Fully booked ${dayWord}`;
@@ -953,7 +1003,7 @@ export function BookingListingCard({
                     key={res.id}
                     type="button"
                     onClick={() => setSelectedResourceId(res.id)}
-                    className={`min-h-[32px] shrink-0 rounded-lg border px-2.5 text-[11px] font-bold transition ${
+                    className={`min-h-[40px] shrink-0 rounded-lg border px-3 text-[11px] font-bold transition cursor-pointer ${
                       isActive
                         ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                         : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'

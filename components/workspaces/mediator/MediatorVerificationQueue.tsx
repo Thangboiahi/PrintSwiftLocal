@@ -41,6 +41,7 @@ const DOMAIN_FILTERS: Array<{ id: MediatorDomainFilter; label: string }> = [
   { id: 'pick_n_drop', label: 'Pick N Drop Trips' },
   { id: 'vehicle_booking', label: 'Scheduled Vehicle Bookings' },
   { id: 'bus_ticket', label: 'Bus & Sumo Tickets' },
+  { id: 'resource_booking', label: 'Turf & Venue Bookings' },
 ];
 
 export function MediatorVerificationQueue({

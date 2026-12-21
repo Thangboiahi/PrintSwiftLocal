@@ -14,12 +14,15 @@ import { getPublicSupabaseConfig } from '@/lib/env';
 import {
   isValidBookingUnit,
   isValidHotelStayType,
+  type BookingUnit,
   type HotelAmenities,
   type HotelPaymentPolicy,
   type ListingBookingResource,
   type ListingHotelProfile,
+  type PaymentPolicyMode,
   type ResourceAddon,
   type ResourceVertical,
+  type SlotPricingRule,
 } from '@/lib/bookings/types';
 
 export interface AuthenticatedBookingActor {
@@ -217,13 +220,88 @@ export function normalizeBookingResourceRow(
       Number.isFinite(Number(row.peak_start_hour))
         ? Math.min(23, Math.max(0, Math.floor(Number(row.peak_start_hour))))
         : null,
+    peak_end_hour:
+      row.peak_end_hour !== null &&
+      row.peak_end_hour !== undefined &&
+      Number.isFinite(Number(row.peak_end_hour))
+        ? Math.min(24, Math.max(0, Math.floor(Number(row.peak_end_hour))))
+        : null,
+    base_hourly_rate_inr:
+      row.base_hourly_rate_inr !== null &&
+      row.base_hourly_rate_inr !== undefined &&
+      Number.isFinite(Number(row.base_hourly_rate_inr))
+        ? Math.max(0, Number(row.base_hourly_rate_inr))
+        : null,
+    peak_hourly_rate_inr:
+      row.peak_hourly_rate_inr !== null &&
+      row.peak_hourly_rate_inr !== undefined &&
+      Number.isFinite(Number(row.peak_hourly_rate_inr))
+        ? Math.max(0, Number(row.peak_hourly_rate_inr))
+        : null,
+    resource_type: row.resource_type ? String(row.resource_type) : null,
+    sport_type: row.sport_type ? String(row.sport_type) : null,
+    surface_type: row.surface_type ? String(row.surface_type) : null,
+    team_size_label: row.team_size_label ? String(row.team_size_label) : null,
+    slot_pricing_rules: Array.isArray(row.slot_pricing_rules)
+      ? (row.slot_pricing_rules as Array<Record<string, unknown>>)
+          .map((r) => ({
+            start_hour: Number(r.start_hour),
+            end_hour: Number(r.end_hour),
+            rate_inr: Math.max(0, Number(r.rate_inr ?? 0)),
+            label: r.label ? String(r.label) : null,
+            weekdays: Array.isArray(r.weekdays) ? r.weekdays.map(Number) : null,
+          }))
+          .filter((r) => Number.isFinite(r.start_hour) && Number.isFinite(r.end_hour) && Number.isFinite(r.rate_inr)) as SlotPricingRule[]
+      : [],
+    allowed_booking_units: Array.isArray(row.allowed_booking_units) && row.allowed_booking_units.length > 0
+      ? (row.allowed_booking_units.map((u) => String(u)).filter(isValidBookingUnit) as BookingUnit[])
+      : [bookingUnit],
+    half_day_rate_inr:
+      row.half_day_rate_inr !== null &&
+      row.half_day_rate_inr !== undefined &&
+      Number.isFinite(Number(row.half_day_rate_inr))
+        ? Math.max(0, Number(row.half_day_rate_inr))
+        : null,
+    full_day_rate_inr:
+      row.full_day_rate_inr !== null &&
+      row.full_day_rate_inr !== undefined &&
+      Number.isFinite(Number(row.full_day_rate_inr))
+        ? Math.max(0, Number(row.full_day_rate_inr))
+        : null,
+    payment_policy_mode: (
+      row.payment_policy_mode === 'pay_at_venue' ||
+      row.payment_policy_mode === 'full_prepaid_upi' ||
+      row.payment_policy_mode === 'deposit_upi'
+        ? row.payment_policy_mode
+        : Number(row.advance_percent ?? 30) <= 0
+          ? 'pay_at_venue'
+          : Number(row.advance_percent ?? 30) >= 100
+            ? 'full_prepaid_upi'
+            : 'deposit_upi'
+    ) as PaymentPolicyMode,
+    deposit_percent:
+      row.deposit_percent !== null &&
+      row.deposit_percent !== undefined &&
+      Number.isFinite(Number(row.deposit_percent))
+        ? Math.min(100, Math.max(0, Math.round(Number(row.deposit_percent))))
+        : null,
+    floodlight_included: row.floodlight_included !== false,
     advance_percent: Math.min(
       100,
       Math.max(0, Math.round(Number(row.advance_percent ?? 30)))
     ),
     addons,
     photos,
-    weekly_off_days: Array.isArray(row.weekly_off_days) ? row.weekly_off_days.map(Number) : [],
+    weekly_off_days: Array.isArray(row.weekly_off_days)
+      ? row.weekly_off_days.map(Number)
+      : Array.isArray(row.closed_weekdays)
+        ? row.closed_weekdays.map(Number)
+        : [],
+    closed_weekdays: Array.isArray(row.closed_weekdays)
+      ? row.closed_weekdays.map(Number)
+      : Array.isArray(row.weekly_off_days)
+        ? row.weekly_off_days.map(Number)
+        : [],
     blackout_dates: Array.isArray(row.blackout_dates) ? row.blackout_dates.map((d) => String(d).slice(0, 10)) : [],
     is_active: row.is_active !== false,
     sort_order: Number(row.sort_order ?? 0),

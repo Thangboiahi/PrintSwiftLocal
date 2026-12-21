@@ -72,6 +72,19 @@ export interface ResourceAddon {
   per_unit?: boolean;
 }
 
+export type PaymentPolicyMode =
+  | 'deposit_upi'
+  | 'full_prepaid_upi'
+  | 'pay_at_venue';
+
+export interface SlotPricingRule {
+  start_hour: number; // inclusive 0..23
+  end_hour: number; // exclusive 1..24
+  rate_inr: number;
+  label?: string | null;
+  weekdays?: number[] | null;
+}
+
 export interface ListingBookingResource {
   id: string;
   listing_id: string;
@@ -102,12 +115,19 @@ export interface ListingBookingResource {
     | 'ticketed_event'
     | string
     | null;
+  sport_type?: string | null;
   surface_type?: string | null;
   team_size_label?: string | null;
+  slot_pricing_rules?: SlotPricingRule[] | null;
+  allowed_booking_units?: BookingUnit[] | null;
+  half_day_rate_inr?: number | null;
+  full_day_rate_inr?: number | null;
+  payment_policy_mode?: PaymentPolicyMode | null;
   deposit_percent?: number | null;
   floodlight_included?: boolean | null;
-  /** v40-SIM2: 0 = Sunday … 6 = Saturday (IST). */
+  /** v40-SIM2 / v40x: 0 = Sunday … 6 = Saturday (IST). */
   weekly_off_days?: number[] | null;
+  closed_weekdays?: number[] | null;
   /** v40-SIM2: YYYY-MM-DD (IST) dates closed for online booking. */
   blackout_dates?: string[] | null;
   advance_percent: number;
@@ -213,6 +233,8 @@ export interface ResourceBooking {
   slot_label?: string | null;
   deposit_paid_inr?: number | null;
   balance_due_inr?: number | null;
+  balance_collected_method?: string | null;
+  balance_collected_at?: string | null;
   player_count?: number | null;
   team_name?: string | null;
   booking_status: BookingStatus;

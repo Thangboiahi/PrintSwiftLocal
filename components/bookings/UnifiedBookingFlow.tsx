@@ -2132,7 +2132,20 @@ export function UnifiedBookingFlow({
                                       {formatBookingInr(slot.rateInr)}
                                     </span>
                                     {slot.isAvailable ? (
-                                      slot.isPeak ? (
+                                      slot.bandLabel ? (
+                                        <span
+                                          className={`inline-flex items-center gap-0.5 rounded px-1 py-0.2 text-[8px] font-extrabold uppercase ${
+                                            isSelectedSlot
+                                              ? 'bg-white/20 text-white'
+                                              : slot.isPeak
+                                                ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                                                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                          }`}
+                                        >
+                                          {slot.isPeak && <Sparkles className="h-2.5 w-2.5" />}
+                                          {slot.bandLabel}
+                                        </span>
+                                      ) : slot.isPeak ? (
                                         <span
                                           className={`inline-flex items-center gap-0.5 rounded px-1 py-0.2 text-[8px] font-extrabold uppercase ${
                                             isSelectedSlot
@@ -2155,8 +2168,8 @@ export function UnifiedBookingFlow({
                                         </span>
                                       )
                                     ) : (
-                                      <span className="text-[9px]">
-                                        {slot.isPast ? 'Past' : slot.isClosed ? 'Closed' : 'Booked'}
+                                      <span className="rounded bg-[var(--ps-surface-alt)] px-1 py-0.5 text-[9px] font-bold text-[var(--ps-text-muted)]">
+                                        {slot.isPast ? 'Past' : slot.isClosed ? 'Off' : 'U/A'}
                                       </span>
                                     )}
                                   </div>

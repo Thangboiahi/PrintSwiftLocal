@@ -120,6 +120,7 @@ interface RawPaymentIntentRow {
   purpose: string;
   reference_id: string | null;
   bus_ticket_booking_id?: string | null;
+  resource_booking_id?: string | null;
   amount_inr: number;
   upi_utr_ref: string | null;
   payment_proof_path: string | null;
@@ -233,9 +234,9 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
         supabase
           .from('payment_intents')
           .select(
-            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, amount_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
+            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, resource_booking_id, amount_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
           )
-          .in('purpose', ['pick_n_drop', 'vehicle_booking', 'bus_ticket'])
+          .in('purpose', ['pick_n_drop', 'vehicle_booking', 'bus_ticket', 'resource_booking'])
           .order('created_at', { ascending: false })
           .limit(150),
         supabase
@@ -521,6 +522,96 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
             }`,
             vehicleClassSlug: 'bus',
             vehicleClassName: 'Inter-City Bus / Sumo',
+            submittedAt: pi.updated_at || pi.created_at,
+            createdAt: b?.created_at || pi.created_at,
+            cancellationRequest: null,
+          });
+        }
+      }
+
+      // 1D. Turf, Court & Venue Booking Protected UPI Proofs (v40x)
+      const pendingResourceIntents = rawIntents.filter(
+        (pi) => pi.purpose === 'resource_booking' && pi.status === 'pending_manual'
+      );
+      if (pendingResourceIntents.length > 0) {
+        const resBookingIds = Array.from(
+          new Set(
+            pendingResourceIntents
+              .map((pi) => pi.resource_booking_id || pi.reference_id)
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+        const resMetaById = new Map<
+          string,
+          {
+            booking_code: string;
+            guest_name: string;
+            guest_phone: string;
+            slot_label: string;
+            booking_date: string;
+            resource_name: string;
+            listing_title: string;
+            advance_amount_inr: number;
+            convenience_fee_inr: number;
+            booking_status: string;
+            created_at: string;
+          }
+        >();
+        if (resBookingIds.length > 0) {
+          const { data: rbRows } = await supabase
+            .from('resource_bookings')
+            .select(
+              'id, booking_code, guest_name, guest_phone, slot_label, booking_date, advance_amount_inr, convenience_fee_inr, total_amount_inr, booking_status, created_at, listings(title), listing_booking_resources(name)'
+            )
+            .in('id', resBookingIds);
+          for (const rb of (rbRows || []) as Array<Record<string, unknown>>) {
+            const lst = rb.listings as Record<string, unknown> | null;
+            const resObj = rb.listing_booking_resources as Record<string, unknown> | null;
+            resMetaById.set(String(rb.id), {
+              booking_code: String(rb.booking_code || ''),
+              guest_name: String(rb.guest_name || 'Venue Guest'),
+              guest_phone: String(rb.guest_phone || ''),
+              slot_label: String(rb.slot_label || ''),
+              booking_date: String(rb.booking_date || ''),
+              resource_name: String(resObj?.name || 'Court / Space'),
+              listing_title: String(lst?.title || 'Sports Venue'),
+              advance_amount_inr: Number(rb.advance_amount_inr || rb.total_amount_inr || 0),
+              convenience_fee_inr: Number(rb.convenience_fee_inr || 0),
+              booking_status: String(rb.booking_status || 'pending_payment'),
+              created_at: String(rb.created_at || ''),
+            });
+          }
+        }
+        for (const pi of pendingResourceIntents) {
+          const refId = pi.resource_booking_id || pi.reference_id;
+          const b = refId ? resMetaById.get(refId) : undefined;
+          nextUpiQueue.push({
+            id: refId || pi.id,
+            domain: 'resource_booking',
+            code: b?.booking_code || pi.intent_code || pi.id.slice(0, 8),
+            status: b?.booking_status || 'pending_payment',
+            paymentIntentId: pi.id,
+            utrRef: pi.upi_utr_ref || null,
+            proofPath: pi.payment_proof_path || null,
+            expectedAmountInr: b
+              ? Number(b.advance_amount_inr || 0) + Number(b.convenience_fee_inr || 0) ||
+                Number(pi.amount_inr || 0)
+              : Number(pi.amount_inr || 0),
+            submittedAmountInr: Number(pi.amount_inr || 0),
+            customerName: b?.guest_name || 'Venue Guest',
+            customerPhone: b?.guest_phone || '',
+            routeSummary: [
+              b?.listing_title,
+              b?.resource_name,
+              b?.booking_date && !(b.slot_label || '').includes(b.booking_date)
+                ? b.booking_date
+                : '',
+              b?.slot_label,
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'Turf / Venue Slot',
+            vehicleClassSlug: 'turf',
+            vehicleClassName: 'Turf & Venue Booking',
             submittedAt: pi.updated_at || pi.created_at,
             createdAt: b?.created_at || pi.created_at,
             cancellationRequest: null,

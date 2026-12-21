@@ -9,6 +9,7 @@ import {
   BookingPricingError,
   computeBookingPrice,
 } from '@/lib/bookings/pricing-engine';
+import { getClosedDayReason, overlapsClosedDay } from '@/lib/bookings/closed-days';
 import {
   assertBookingModuleEnabledForHub,
   assertListingHasBookingEntitlement,
@@ -22,9 +23,11 @@ import {
   normalizeHotelProfileRow,
   parseClockTimeToMinutes,
 } from '@/lib/bookings/server-helpers';
-import type {
-  BookingPaymentRail,
-  ListingHotelProfile,
+import {
+  isValidBookingUnit,
+  type BookingPaymentRail,
+  type BookingUnit,
+  type ListingHotelProfile,
 } from '@/lib/bookings/types';
 import { getListingTemporaryClosedState } from '@/lib/listings/availability';
 
@@ -183,6 +186,43 @@ export async function POST(req: NextRequest) {
       'endAt'
     );
 
+    // Enforce closed weekdays & blackout dates with clear human message
+    const startMs = Date.parse(startAtIso);
+    const endMs = Date.parse(endAtIso);
+    if (overlapsClosedDay(resource, startMs, endMs, resource.booking_unit === 'nightly')) {
+      const startIstYmd = new Date(startMs + 330 * 60 * 1000).toISOString().slice(0, 10);
+      const reason = getClosedDayReason(resource, startIstYmd) || 'Closed on selected date';
+      return NextResponse.json(
+        {
+          error: `${reason}. Please pick another day.`,
+          code: 'COURT_CLOSED_DAY',
+        },
+        { status: 409 }
+      );
+    }
+
+    // Optional bookingUnit override for hybrid courts (e.g., hourly | half_day | full_day)
+    const rawUnitOverride = String(body.bookingUnit ?? body.booking_unit ?? '').trim();
+    let bookingUnitOverride: BookingUnit | null = null;
+    if (rawUnitOverride) {
+      if (!isValidBookingUnit(rawUnitOverride)) {
+        return NextResponse.json(
+          { error: `Invalid bookingUnit "${rawUnitOverride}".` },
+          { status: 400 }
+        );
+      }
+      const allowed = Array.isArray(resource.allowed_booking_units) && resource.allowed_booking_units.length > 0
+        ? resource.allowed_booking_units
+        : [resource.booking_unit];
+      if (!allowed.includes(rawUnitOverride) && !(rawUnitOverride === 'hourly' && allowed.includes('slot'))) {
+        return NextResponse.json(
+          { error: `Booking mode "${rawUnitOverride}" is not enabled for ${resource.name}.` },
+          { status: 400 }
+        );
+      }
+      bookingUnitOverride = rawUnitOverride;
+    }
+
     const unitsBooked = Math.floor(
       Number(body.unitsBooked ?? body.units_booked ?? 1)
     );
@@ -269,7 +309,7 @@ export async function POST(req: NextRequest) {
     const allowDirectCounter =
       resource.resource_vertical === 'hotel_stay'
         ? Boolean(hotelProfile?.payment_policy?.allow_direct_pay)
-        : resource.advance_percent === 0;
+        : resource.payment_policy_mode === 'pay_at_venue' || resource.advance_percent === 0;
 
     // Preview base calculation to inspect whether advance_amount_inr > 0
     const previewQuote = computeBookingPrice({
@@ -279,30 +319,35 @@ export async function POST(req: NextRequest) {
       unitsBooked,
       guestsCount,
       selectedAddonKeys,
+      bookingUnitOverride,
       payFullUpfront,
       paymentRail: 'platform_escrow',
       bookingSource: 'online',
     });
 
     const requiresEscrow =
-      previewQuote.advance_amount_inr > 0 ||
-      payFullUpfront ||
-      requestedRail === 'platform_escrow';
+      resource.payment_policy_mode !== 'pay_at_venue' &&
+      (previewQuote.advance_amount_inr > 0 ||
+        payFullUpfront ||
+        resource.payment_policy_mode === 'full_prepaid_upi' ||
+        requestedRail === 'platform_escrow');
 
     if (!requiresEscrow && !allowDirectCounter) {
       return NextResponse.json(
         {
           error:
-            'Direct pay-at-counter booking is not enabled for this property. Please pay via Platform Escrow.',
+            'Pay-at-venue booking is not enabled for this property. Please pay via Protected UPI.',
           code: 'DIRECT_COUNTER_NOT_ALLOWED',
         },
         { status: 400 }
       );
     }
 
-    // If caller explicitly selected platform_escrow on a 0%-advance resource, collect full subtotal via escrow
+    // If caller explicitly selected platform_escrow on a 0%-advance resource, collect full subtotal via Protected UPI
     const effectivePayFull =
-      payFullUpfront || (requiresEscrow && previewQuote.advance_amount_inr === 0);
+      payFullUpfront ||
+      resource.payment_policy_mode === 'full_prepaid_upi' ||
+      (requiresEscrow && previewQuote.advance_amount_inr === 0);
 
     const resolvedRail: BookingPaymentRail = requiresEscrow
       ? 'platform_escrow'
@@ -317,6 +362,7 @@ export async function POST(req: NextRequest) {
       unitsBooked,
       guestsCount,
       selectedAddonKeys,
+      bookingUnitOverride,
       payFullUpfront: effectivePayFull,
       paymentRail: resolvedRail,
       bookingSource: 'online',

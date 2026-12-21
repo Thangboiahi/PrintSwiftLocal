@@ -56,7 +56,7 @@ const PAYMENT_PURPOSE_LABELS: Record<PaymentPurpose, string> = {
   print_order: 'Print & Digital Order Escrow',
   print_order_with_delivery: 'Print Order + Pick N Drop Delivery',
   print_pro_subscription: 'Print & Digital Pro Subscription',
-  resource_booking: 'Venue & Stay Booking Escrow',
+  resource_booking: 'Protected UPI · Venue & Stay Booking',
   booking_pro_subscription: 'Booking Venue Pro Subscription',
   stay_pro_subscription: 'Hotel & Homestay Pro Subscription',
   shop_order: 'Shop Order Escrow',
@@ -405,8 +405,18 @@ export function UniversalPaymentModal({
     [netAmountInr, razorpayConvenienceFeeInr]
   );
 
+  const intentConvenienceFeeInr = useMemo(
+    () => round2(Math.max(0, Number(activeIntent?.convenience_fee_inr || 0))),
+    [activeIntent?.convenience_fee_inr]
+  );
+
+  const manualPayableInr = useMemo(
+    () => round2(netAmountInr + intentConvenienceFeeInr),
+    [netAmountInr, intentConvenienceFeeInr]
+  );
+
   const displayedPayableInr =
-    activeMethod === 'razorpay' ? razorpayFinalAmountInr : netAmountInr;
+    activeMethod === 'razorpay' ? razorpayFinalAmountInr : manualPayableInr;
 
   const isExpired = Boolean(activeExpiresAt && remainingMs === 0);
 
@@ -416,13 +426,13 @@ export function UniversalPaymentModal({
       activeIntentCode
         ? buildPlatformUpiDetails({
             intentCode: activeIntentCode,
-            amountInr: netAmountInr,
+            amountInr: manualPayableInr,
             purpose: activePurpose,
             upiIdOverride: effectiveUpiId,
             upiPayeeNameOverride: effectivePayee,
           }).upi_deep_link
         : '',
-    [effectiveUpiId, effectivePayee, netAmountInr, activeIntentCode, activePurpose]
+    [effectiveUpiId, effectivePayee, manualPayableInr, activeIntentCode, activePurpose]
   );
 
   // Live countdown for soft-hold expiration
@@ -1058,6 +1068,11 @@ export function UniversalPaymentModal({
                       </span>
                     )}
                   </div>
+                  {intentConvenienceFeeInr > 0 && activeMethod !== 'razorpay' && (
+                    <p className="mt-0.5 text-[10px] font-medium text-[var(--ps-text-muted)] tabular-nums">
+                      incl. {formatInrAmount(intentConvenienceFeeInr)} Booking Protection fee
+                    </p>
+                  )}
                 </div>
                 <div className="text-right">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] block">

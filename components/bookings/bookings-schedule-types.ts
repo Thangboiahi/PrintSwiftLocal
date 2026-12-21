@@ -4,7 +4,9 @@ import {
   addDaysToYmd,
   getTodayIstYmd,
 } from '@/lib/bookings/client-helpers';
+import { resolveHourlySlotRate } from '@/lib/bookings/pricing-engine';
 import type { BusScheduleRecord } from '@/lib/bookings/bus-types';
+import type { PaymentPolicyMode, SlotPricingRule } from '@/lib/bookings/types';
 
 export type BookingsHubVertical =
   | 'all'
@@ -136,7 +138,14 @@ export interface ListingResourceSummary {
   total_units: number;
   advance_percent: number;
   weekly_off_days: number[];
+  closed_weekdays?: number[];
   blackout_dates: string[];
+  slot_pricing_rules?: SlotPricingRule[];
+  allowed_booking_units?: string[];
+  half_day_rate_inr?: number | null;
+  full_day_rate_inr?: number | null;
+  payment_policy_mode?: PaymentPolicyMode | null;
+  sport_type?: string | null;
   is_active: boolean;
   supports_recurrence?: boolean;
   recurrence_pass_rules?: RecurrencePassRules | null;
@@ -546,6 +555,9 @@ function countBookedUnitsInInterval(
 export function isResourceClosedOnDate(res: ListingResourceSummary, ymd: string): boolean {
   const dow = getIstDayOfWeek(ymd);
   if (Array.isArray(res.weekly_off_days) && res.weekly_off_days.includes(dow)) {
+    return true;
+  }
+  if (Array.isArray(res.closed_weekdays) && res.closed_weekdays.includes(dow)) {
     return true;
   }
   if (Array.isArray(res.blackout_dates) && res.blackout_dates.includes(ymd)) {
@@ -1061,15 +1073,22 @@ export function computeItemHourlyCells(
       const rem = Math.max(0, units - booked);
       remainingForHour += rem;
 
-      const peakStart = res.peak_start_hour;
-      const peakEnd = res.peak_end_hour ?? closeH;
-      const hourIsPeak =
-        typeof peakStart === 'number' &&
-        hour >= peakStart &&
-        hour < peakEnd &&
-        typeof res.peak_rate_inr === 'number' &&
-        res.peak_rate_inr > 0;
-      const rate = hourIsPeak ? Number(res.peak_rate_inr) : Number(res.base_rate_inr || 0);
+      const dow = getIstDayOfWeek(dateYmd);
+      const resolved = resolveHourlySlotRate(
+        {
+          base_rate_inr: Number(res.base_rate_inr || 0),
+          base_hourly_rate_inr: Number(res.base_rate_inr || 0),
+          peak_rate_inr: res.peak_rate_inr ?? null,
+          peak_hourly_rate_inr: res.peak_rate_inr ?? null,
+          peak_start_hour: res.peak_start_hour ?? null,
+          peak_end_hour: res.peak_end_hour ?? closeH,
+          slot_pricing_rules: res.slot_pricing_rules ?? [],
+        },
+        hour,
+        dow
+      );
+      const rate = resolved.rateInr;
+      const hourIsPeak = resolved.isPeak;
 
       if (rem > 0 && (bestRate === null || rate < bestRate)) {
         bestRate = rate;

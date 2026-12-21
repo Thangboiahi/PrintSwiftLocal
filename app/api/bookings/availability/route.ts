@@ -4,9 +4,11 @@ import { isUuid } from '@/lib/payments/types';
 import {
   BookingPricingError,
   computeBookingPrice,
-  isPeakStartTimestamp,
+  getIstHour,
+  getIstWeekday,
+  resolveHourlySlotRate,
 } from '@/lib/bookings/pricing-engine';
-import { overlapsClosedDay } from '@/lib/bookings/closed-days';
+import { getClosedDayReason, overlapsClosedDay } from '@/lib/bookings/closed-days';
 import {
   assertBookingModuleEnabledForHub,
   BookingApiError,
@@ -44,6 +46,7 @@ interface ComputedSlotAvailability {
   remainingUnits: number;
   rateInr: number;
   isPeak: boolean;
+  bandLabel: string | null;
   isPast: boolean;
   isClosed: boolean;
   isAvailable: boolean;
@@ -500,11 +503,13 @@ export async function GET(req: NextRequest) {
           }
 
           const remainingUnits = Math.max(0, resource.total_units - bookedUnits);
-          const isPeak = isPeakStartTimestamp(resource, slotStartMs);
-          const rateInr =
-            isPeak && resource.peak_rate_inr !== null
-              ? resource.peak_rate_inr
-              : resource.base_rate_inr;
+          const resolvedRate = resolveHourlySlotRate(
+            resource,
+            getIstHour(slotStartMs),
+            getIstWeekday(slotStartMs)
+          );
+          const isPeak = resolvedRate.isPeak;
+          const rateInr = resolvedRate.rateInr;
           const isPast = slotStartMs <= nowMs;
           const isClosed = overlapsClosedDay(resource, slotStartMs, slotEndMs);
           const isAvailable =
@@ -519,6 +524,7 @@ export async function GET(req: NextRequest) {
             remainingUnits,
             rateInr,
             isPeak,
+            bandLabel: resolvedRate.bandLabel,
             isPast,
             isClosed,
             isAvailable,
@@ -526,12 +532,22 @@ export async function GET(req: NextRequest) {
         }
 
         const availableSlotsCount = slots.filter((s) => s.isAvailable).length;
+        const closedReason = getClosedDayReason(resource, win.queryDateYmd);
 
         return {
           resourceId: resource.id,
           resourceName: resource.name,
           resourceVertical: resource.resource_vertical,
           bookingUnit: resource.booking_unit,
+          sportType: resource.sport_type || null,
+          surfaceType: resource.surface_type || null,
+          slotPricingRules: resource.slot_pricing_rules || [],
+          allowedBookingUnits: resource.allowed_booking_units || [resource.booking_unit],
+          halfDayRateInr: resource.half_day_rate_inr ?? null,
+          fullDayRateInr: resource.full_day_rate_inr ?? null,
+          paymentPolicyMode: resource.payment_policy_mode || 'deposit_upi',
+          closedWeekdays: resource.closed_weekdays || resource.weekly_off_days || [],
+          closedReason,
           date: win.queryDateYmd,
           totalUnits: resource.total_units,
           baseRateInr: resource.base_rate_inr,

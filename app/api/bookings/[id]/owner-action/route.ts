@@ -141,6 +141,15 @@ export async function POST(
       const balanceCollected = Boolean(
         body.balanceCollected ?? body.balance_collected ?? false
       );
+      const balanceMethodRaw = String(
+        body.balanceMethod ?? body.balance_method ?? ''
+      ).trim().toLowerCase();
+      const balanceMethod =
+        balanceMethodRaw === 'upi' || balanceMethodRaw === 'counter_upi'
+          ? 'counter_upi'
+          : balanceMethodRaw === 'cash'
+            ? 'cash'
+            : null;
 
       if (!otp) {
         return NextResponse.json(
@@ -159,6 +168,7 @@ export async function POST(
           p_booking_id: bookingId,
           p_otp: otp,
           p_balance_collected: balanceCollected,
+          p_balance_method: balanceMethod,
         }
       );
 
@@ -170,26 +180,28 @@ export async function POST(
             ? 429
           : /forbidden/i.test(msg)
             ? 403
-            : /cannot check in/i.test(msg)
+            : /cannot check in|already been checked in/i.test(msg)
               ? 409
               : 400;
         return NextResponse.json({ error: msg }, { status });
       }
 
-      // v37d-part2c: a wrong OTP returns { ok: false } (instead of raising) so the
-      // attempt counter / lockout survives the transaction.
+      // v37d-part2c / v40x: wrong OTP or duplicate replay returns { ok: false }
       const checkinResult = (rpcResult ?? {}) as {
         ok?: boolean;
+        code?: string;
         error?: string;
         attempts_remaining?: number;
       };
       if (checkinResult.ok === false) {
+        const isReplay = checkinResult.code === 'already_checked_in';
         return NextResponse.json(
           {
             error: checkinResult.error || 'Invalid check-in OTP.',
+            code: checkinResult.code || 'CHECKIN_FAILED',
             attemptsRemaining: checkinResult.attempts_remaining ?? null,
           },
-          { status: 400 }
+          { status: isReplay ? 409 : 400 }
         );
       }
 

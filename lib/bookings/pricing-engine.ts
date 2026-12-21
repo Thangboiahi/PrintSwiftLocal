@@ -8,6 +8,7 @@ import type {
   BookingPriceSnapshot,
   BookingQuoteBreakdown,
   BookingSource,
+  BookingUnit,
   ListingBookingResource,
   ResourceAddon,
   SelectedBookingAddon,
@@ -46,12 +47,101 @@ export interface ComputeBookingPriceInput {
   unitsBooked?: number;
   guestsCount?: number;
   selectedAddonKeys?: string[];
+  bookingUnitOverride?: BookingUnit | null;
   convenienceFeePercent?: number;
   convenienceFeeCapInr?: number;
   payFullUpfront?: boolean;
   paymentRail?: BookingPaymentRail;
   bookingSource?: BookingSource;
   advancePercentOverride?: number | null;
+}
+
+export function getIstWeekday(epochMs: number): number {
+  const shifted = new Date(epochMs + IST_OFFSET_MS);
+  return shifted.getUTCDay();
+}
+
+/**
+ * Resolves the exact hourly rate & optional band label for an IST hour/weekday
+ * by checking `slot_pricing_rules` first, then falling back to `peak_rate_inr` / `base_rate_inr`.
+ */
+export function resolveHourlySlotRate(
+  resource: Pick<
+    ListingBookingResource,
+    | 'base_rate_inr'
+    | 'base_hourly_rate_inr'
+    | 'peak_rate_inr'
+    | 'peak_hourly_rate_inr'
+    | 'peak_start_hour'
+    | 'peak_end_hour'
+    | 'slot_pricing_rules'
+  >,
+  hour: number,
+  weekday?: number | null
+): { rateInr: number; isPeak: boolean; bandLabel: string | null } {
+  const baseRate = Math.max(
+    0,
+    Number(
+      Number(resource.base_hourly_rate_inr || 0) > 0
+        ? resource.base_hourly_rate_inr
+        : resource.base_rate_inr || 0
+    )
+  );
+  const rawPeak =
+    Number(resource.peak_hourly_rate_inr || 0) > 0
+      ? Number(resource.peak_hourly_rate_inr)
+      : resource.peak_rate_inr !== null &&
+          resource.peak_rate_inr !== undefined &&
+          Number.isFinite(Number(resource.peak_rate_inr))
+        ? Number(resource.peak_rate_inr)
+        : null;
+  const peakRate = rawPeak !== null ? Math.max(baseRate, rawPeak) : null;
+  const peakStart =
+    resource.peak_start_hour !== null &&
+    resource.peak_start_hour !== undefined &&
+    Number.isFinite(Number(resource.peak_start_hour))
+      ? Number(resource.peak_start_hour)
+      : 17;
+  const peakEnd =
+    resource.peak_end_hour !== null &&
+    resource.peak_end_hour !== undefined &&
+    Number.isFinite(Number(resource.peak_end_hour))
+      ? Number(resource.peak_end_hour)
+      : 22;
+
+  const rules = Array.isArray(resource.slot_pricing_rules)
+    ? resource.slot_pricing_rules
+    : [];
+  for (const rule of rules) {
+    if (!rule || typeof rule !== 'object') continue;
+    const startH = Number(rule.start_hour);
+    const endH = Number(rule.end_hour);
+    const rate = Number(rule.rate_inr);
+    if (!Number.isFinite(startH) || !Number.isFinite(endH) || !Number.isFinite(rate) || rate < 0) {
+      continue;
+    }
+    if (
+      Array.isArray(rule.weekdays) &&
+      rule.weekdays.length > 0 &&
+      weekday !== null &&
+      weekday !== undefined &&
+      !rule.weekdays.includes(weekday)
+    ) {
+      continue;
+    }
+    if (hour >= startH && hour < endH) {
+      return {
+        rateInr: round2(rate),
+        isPeak: rate > baseRate,
+        bandLabel: rule.label ? String(rule.label).trim() || null : null,
+      };
+    }
+  }
+
+  if (peakRate !== null && peakRate > baseRate && hour >= peakStart && hour < peakEnd) {
+    return { rateInr: round2(peakRate), isPeak: true, bandLabel: 'Peak' };
+  }
+  return { rateInr: round2(baseRate), isPeak: false, bandLabel: null };
 }
 
 export function round2(value: number): number {
@@ -114,6 +204,7 @@ export function computeBookingPrice(
     startAt,
     endAt,
     selectedAddonKeys = [],
+    bookingUnitOverride = null,
     convenienceFeePercent = DEFAULT_CONVENIENCE_FEE_PERCENT,
     convenienceFeeCapInr = DEFAULT_CONVENIENCE_FEE_CAP_INR,
     payFullUpfront = false,
@@ -121,6 +212,8 @@ export function computeBookingPrice(
     bookingSource = 'online',
     advancePercentOverride = null,
   } = input;
+
+  const effectiveUnit: BookingUnit = bookingUnitOverride || resource.booking_unit;
 
   if (!resource || !resource.id) {
     throw new BookingPricingError(
@@ -177,7 +270,7 @@ export function computeBookingPrice(
   let peakUnitsCount = 0;
   let singleUnitBaseSubtotal = 0;
 
-  switch (resource.booking_unit) {
+  switch (effectiveUnit) {
     case 'hourly':
     case 'slot': {
       const slotDurationMins = Math.max(
@@ -189,17 +282,21 @@ export function computeBookingPrice(
 
       for (let i = 0; i < slotCount; i += 1) {
         const slotStartMs = startMs + i * slotMs;
-        if (peakRate !== null && isPeakStartTimestamp(resource, slotStartMs)) {
+        const resolved = resolveHourlySlotRate(
+          resource,
+          getIstHour(slotStartMs),
+          getIstWeekday(slotStartMs)
+        );
+        if (resolved.isPeak) {
           peakUnitsCount += 1;
-          singleUnitBaseSubtotal += peakRate;
         } else {
           standardUnitsCount += 1;
-          singleUnitBaseSubtotal += baseRate;
         }
+        singleUnitBaseSubtotal += resolved.rateInr;
       }
 
       durationCount = slotCount;
-      if (resource.booking_unit === 'hourly' && slotDurationMins === 60) {
+      if (effectiveUnit === 'hourly' && slotDurationMins === 60) {
         durationLabel = `${slotCount} ${slotCount === 1 ? 'hr' : 'hrs'}`;
       } else {
         durationLabel = `${slotCount} ${slotCount === 1 ? 'slot' : 'slots'} (${slotDurationMins}m)`;
@@ -208,24 +305,45 @@ export function computeBookingPrice(
     }
 
     case 'half_day': {
-      const halfDayMins = Math.max(
-        60,
-        Math.floor(Number(resource.slot_duration_mins || 300))
-      );
-      const halfDayMs = halfDayMins * 60 * 1000;
-      const blocks = Math.max(1, Math.ceil(durationMs / halfDayMs));
+      const halfDayRate =
+        resource.half_day_rate_inr !== null &&
+        resource.half_day_rate_inr !== undefined &&
+        Number(resource.half_day_rate_inr) > 0
+          ? Number(resource.half_day_rate_inr)
+          : baseRate;
+      const blocks =
+        bookingUnitOverride === 'half_day'
+          ? 1
+          : Math.max(
+              1,
+              Math.ceil(
+                durationMs /
+                  (Math.max(60, Math.floor(Number(resource.slot_duration_mins || 300))) *
+                    60 *
+                    1000)
+              )
+            );
       durationCount = blocks;
       standardUnitsCount = blocks;
-      singleUnitBaseSubtotal = blocks * baseRate;
+      singleUnitBaseSubtotal = blocks * halfDayRate;
       durationLabel = `${blocks} ${blocks === 1 ? 'half-day' : 'half-days'}`;
       break;
     }
 
     case 'full_day': {
-      const days = Math.max(1, Math.ceil(durationMs / MS_PER_DAY));
+      const fullDayRate =
+        resource.full_day_rate_inr !== null &&
+        resource.full_day_rate_inr !== undefined &&
+        Number(resource.full_day_rate_inr) > 0
+          ? Number(resource.full_day_rate_inr)
+          : baseRate;
+      const days =
+        bookingUnitOverride === 'full_day'
+          ? 1
+          : Math.max(1, Math.ceil(durationMs / MS_PER_DAY));
       durationCount = days;
       standardUnitsCount = days;
-      singleUnitBaseSubtotal = days * baseRate;
+      singleUnitBaseSubtotal = days * fullDayRate;
       durationLabel = `${days} ${days === 1 ? 'day' : 'days'}`;
       break;
     }
@@ -250,7 +368,7 @@ export function computeBookingPrice(
 
     default: {
       throw new BookingPricingError(
-        `Unsupported booking unit "${String(resource.booking_unit)}".`,
+        `Unsupported booking unit "${String(effectiveUnit)}".`,
         400,
         'UNSUPPORTED_BOOKING_UNIT'
       );
@@ -304,14 +422,18 @@ export function computeBookingPrice(
 
   const serviceSubtotalInr = round2(subtotalBaseInr + addonsTotalInr);
 
-  // Advance & balance split
+  // Advance & balance split (respects payment_policy_mode)
   const rawAdvancePct = payFullUpfront
     ? 100
     : advancePercentOverride !== null &&
         advancePercentOverride !== undefined &&
         Number.isFinite(Number(advancePercentOverride))
       ? Number(advancePercentOverride)
-      : Number(resource.advance_percent ?? 30);
+      : resource.payment_policy_mode === 'pay_at_venue'
+        ? 0
+        : resource.payment_policy_mode === 'full_prepaid_upi'
+          ? 100
+          : Number(resource.advance_percent ?? resource.deposit_percent ?? 30);
 
   const effectiveAdvancePercent = Math.min(
     100,
@@ -361,7 +483,7 @@ export function computeBookingPrice(
   const snapshot: Readonly<BookingPriceSnapshot> = Object.freeze({
     resource_id: resource.id,
     resource_name: resource.name,
-    booking_unit: resource.booking_unit,
+    booking_unit: effectiveUnit,
     units_booked: unitsBooked,
     duration_count: durationCount,
     duration_label: durationLabel,
@@ -384,7 +506,7 @@ export function computeBookingPrice(
     resource_id: resource.id,
     resource_name: resource.name,
     resource_vertical: resource.resource_vertical,
-    booking_unit: resource.booking_unit,
+    booking_unit: effectiveUnit,
     start_at: startDate.toISOString(),
     end_at: endDate.toISOString(),
     units_booked: unitsBooked,

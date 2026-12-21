@@ -1229,7 +1229,7 @@ export function UnifiedBookingsHub({
             supabase
               .from('listing_booking_resources')
               .select(
-                'id, listing_id, name, booking_unit, base_rate_inr, peak_rate_inr, peak_start_hour, peak_end_hour, open_hour, close_hour, total_units, advance_percent, weekly_off_days, blackout_dates, is_active, supports_recurrence, recurrence_pass_rules, seat_matrix_json, resource_subtype'
+                'id, listing_id, name, booking_unit, base_rate_inr, peak_rate_inr, peak_start_hour, peak_end_hour, open_hour, close_hour, total_units, advance_percent, weekly_off_days, closed_weekdays, blackout_dates, slot_pricing_rules, allowed_booking_units, half_day_rate_inr, full_day_rate_inr, payment_policy_mode, sport_type, is_active, supports_recurrence, recurrence_pass_rules, seat_matrix_json, resource_subtype'
               )
               .in('listing_id', candidateIds)
               .eq('is_active', true),
@@ -1290,10 +1290,42 @@ export function UnifiedBookingsHub({
                 advance_percent: Number(rr.advance_percent ?? 20),
                 weekly_off_days: Array.isArray(rr.weekly_off_days)
                   ? (rr.weekly_off_days as number[]).map(Number)
-                  : [],
+                  : Array.isArray(rr.closed_weekdays)
+                    ? (rr.closed_weekdays as number[]).map(Number)
+                    : [],
+                closed_weekdays: Array.isArray(rr.closed_weekdays)
+                  ? (rr.closed_weekdays as number[]).map(Number)
+                  : Array.isArray(rr.weekly_off_days)
+                    ? (rr.weekly_off_days as number[]).map(Number)
+                    : [],
                 blackout_dates: Array.isArray(rr.blackout_dates)
                   ? (rr.blackout_dates as string[]).map(String)
                   : [],
+                slot_pricing_rules: Array.isArray(rr.slot_pricing_rules)
+                  ? (rr.slot_pricing_rules as Array<{ start_hour: number; end_hour: number; rate_inr: number; label?: string | null }>)
+                  : [],
+                allowed_booking_units: Array.isArray(rr.allowed_booking_units)
+                  ? (rr.allowed_booking_units as string[])
+                  : [String(rr.booking_unit || 'hourly')],
+                half_day_rate_inr:
+                  rr.half_day_rate_inr !== null && rr.half_day_rate_inr !== undefined
+                    ? Number(rr.half_day_rate_inr)
+                    : null,
+                full_day_rate_inr:
+                  rr.full_day_rate_inr !== null && rr.full_day_rate_inr !== undefined
+                    ? Number(rr.full_day_rate_inr)
+                    : null,
+                payment_policy_mode:
+                  rr.payment_policy_mode === 'pay_at_venue' ||
+                  rr.payment_policy_mode === 'full_prepaid_upi' ||
+                  rr.payment_policy_mode === 'deposit_upi'
+                    ? rr.payment_policy_mode
+                    : Number(rr.advance_percent ?? 20) <= 0
+                      ? 'pay_at_venue'
+                      : Number(rr.advance_percent ?? 20) >= 100
+                        ? 'full_prepaid_upi'
+                        : 'deposit_upi',
+                sport_type: rr.sport_type ? String(rr.sport_type) : null,
                 is_active: rr.is_active !== false,
                 supports_recurrence: rr.supports_recurrence !== false,
                 recurrence_pass_rules: parseRecurrencePassRules(
@@ -1322,19 +1354,14 @@ export function UnifiedBookingsHub({
           if (allResourceIds.length > 0) {
             const occStartIso = `${addDaysToYmd(todayYmd, -1)}T00:00:00+05:30`;
             const occEndIso = `${addDaysToYmd(todayYmd, 35)}T23:59:59+05:30`;
-            const { data: occRows } = await supabase
-              .from('resource_bookings')
-              .select('resource_id, start_at, end_at, units_booked, booking_status')
-              .in('resource_id', allResourceIds)
-              .in('booking_status', [
-                'confirmed',
-                'checked_in',
-                'blocked',
-                'pending_payment',
-              ])
-              .gte('end_at', occStartIso)
-              .lte('start_at', occEndIso)
-              .limit(600);
+            const { data: occRows } = await supabase.rpc(
+              'get_public_resource_occupancy',
+              {
+                p_resource_ids: allResourceIds,
+                p_start_at: occStartIso,
+                p_end_at: occEndIso,
+              }
+            );
 
             if (Array.isArray(occRows)) {
               for (const oc of occRows as Array<Record<string, unknown>>) {

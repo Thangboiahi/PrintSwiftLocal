@@ -19,6 +19,10 @@ import QRCode from 'qrcode';
 import { Download, Lock, Minus, Plus, QrCode, Sparkles, X } from 'lucide-react';
 
 import { useModalLock } from '@/hooks/useModalLock';
+import {
+  CustomSelectModal,
+  type CustomSelectOption,
+} from '@/components/ui/CustomSelectModal';
 import { buildScanUrl, type ScanIntent } from '@/lib/scanner/parse-scan-payload';
 
 export interface QrKitListing {
@@ -37,6 +41,11 @@ export type QrKitTemplateKey =
   | 'colony_layout'
   | 'status_slots';
 
+export interface QrKitResourceOption {
+  id: string;
+  name: string;
+}
+
 export interface QrKitStudioModalProps {
   open: boolean;
   onClose: () => void;
@@ -45,6 +54,9 @@ export interface QrKitStudioModalProps {
   brandedUnlocked: boolean;
   entitlementLoading?: boolean;
   initialTemplate?: QrKitTemplateKey;
+  /** Optional courts/resources for multi-court WhatsApp Status Weekly Slot Poster. */
+  resources?: QrKitResourceOption[];
+  initialResourceId?: string | null;
   onUpgrade?: () => void;
 }
 
@@ -120,7 +132,19 @@ async function drawQr(ctx: CanvasRenderingContext2D, url: string, x: number, y: 
   ctx.fillStyle = '#ffffff';
   roundRect(ctx, bx - 6, by - 6, badge + 12, badge + 12, 18);
   ctx.fill();
-  if (logo) ctx.drawImage(logo, bx, by, badge, badge);
+  if (logo) {
+    ctx.drawImage(logo, bx, by, badge, badge);
+  } else {
+    ctx.fillStyle = '#047857';
+    roundRect(ctx, bx, by, badge, badge, 14);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${Math.round(badge * 0.42)}px system-ui, sans-serif`;
+    ctx.fillText('DD', bx + badge / 2, by + badge / 2 + 2);
+    ctx.textBaseline = 'alphabetic';
+  }
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -141,42 +165,122 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, 
   } while (ctx.measureText(text).width > maxWidth && px > 14);
 }
 
+interface StatusDaySummary {
+  ymd: string;
+  dayShort: string;
+  dateShort: string;
+  isClosed: boolean;
+  closedReason: string | null;
+  openCount: number;
+  bookedCount: number;
+  sampleBookedLabels: string[];
+  minRate: number | null;
+  maxRate: number | null;
+}
+
 interface StatusSlots {
+  courtName: string | null;
   dayLabel: string;
-  rows: { label: string; rateInr: number; isPeak: boolean }[];
+  rows: { label: string; rateInr: number; isPeak: boolean; bandLabel?: string | null; status: 'open' | 'booked' }[];
+  week: StatusDaySummary[];
   more: number;
 }
 
-/** The next day (today or the 6 after) that still has open hourly slots, from the public availability API. */
-async function loadStatusSlots(listingId: string): Promise<StatusSlots | null> {
+/** 7-day weekly slot snapshot for the selected court/resource (live BOOKED / OFF stamps). */
+async function loadStatusSlots(listingId: string, resourceId?: string | null): Promise<StatusSlots | null> {
   const istNow = Date.now() + 330 * 60 * 1000;
-  for (let offset = 0; offset < 7; offset++) {
+  const days = Array.from({ length: 7 }, (_, offset) => {
     const day = new Date(istNow + offset * 86_400_000);
-    const ymd = day.toISOString().slice(0, 10);
-    try {
-      const res = await fetch(`/api/bookings/availability?listingId=${encodeURIComponent(listingId)}&date=${ymd}`, { cache: 'no-store' });
-      if (!res.ok) return null;
-      const data = (await res.json()) as {
-        slots?: { label: string; rateInr: number; isPeak: boolean; isAvailable: boolean }[];
-        resources?: { slots?: { label: string; rateInr: number; isPeak: boolean; isAvailable: boolean }[] }[];
-      };
-      const all = data.slots?.length ? data.slots : (data.resources ?? []).flatMap((r) => r.slots ?? []);
-      const open = all.filter((slot, i) => slot.isAvailable && all.findIndex((o) => o.label === slot.label && o.isAvailable) === i);
-      if (!open.length) continue;
-      const date = day.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
-      return {
-        dayLabel: offset === 0 ? `Today · ${date}` : date,
-        rows: open.slice(0, 7),
-        more: Math.max(0, open.length - 7),
-      };
-    } catch {
-      return null;
+    return {
+      offset,
+      ymd: day.toISOString().slice(0, 10),
+      dayShort: day.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' }),
+      dateShort: day.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }),
+    };
+  });
+
+  type AvailPayload = {
+    slots?: { label: string; rateInr: number; isPeak: boolean; bandLabel?: string | null; isAvailable: boolean; isClosed?: boolean; isPast?: boolean; remainingUnits?: number }[];
+    resources?: {
+      resourceId?: string;
+      resourceName?: string;
+      closedReason?: string | null;
+      slots?: { label: string; rateInr: number; isPeak: boolean; bandLabel?: string | null; isAvailable: boolean; isClosed?: boolean; isPast?: boolean; remainingUnits?: number }[];
+    }[];
+  };
+
+  const results = await Promise.all(
+    days.map(async (d) => {
+      try {
+        const qs = new URLSearchParams({ listingId, date: d.ymd });
+        if (resourceId) qs.set('resourceId', resourceId);
+        const res = await fetch(`/api/bookings/availability?${qs.toString()}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        return { day: d, data: (await res.json()) as AvailPayload };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  const week: StatusDaySummary[] = [];
+  let courtName: string | null = null;
+  let featuredDayLabel = '';
+  let featuredRows: StatusSlots['rows'] = [];
+  let featuredMore = 0;
+
+  for (const item of results) {
+    if (!item) continue;
+    const { day, data } = item;
+    const targetRes = resourceId
+      ? data.resources?.find((r) => r.resourceId === resourceId) || data.resources?.[0]
+      : data.resources?.[0];
+    if (!courtName && targetRes?.resourceName) courtName = targetRes.resourceName;
+    const all = (data.slots?.length ? data.slots : targetRes?.slots) ?? [];
+    const nonPast = all.filter((s) => !s.isPast);
+    const isClosed = Boolean(targetRes?.closedReason) || (nonPast.length > 0 && nonPast.every((s) => s.isClosed));
+    const openSlots = nonPast.filter((s) => s.isAvailable);
+    const bookedSlots = nonPast.filter((s) => !s.isAvailable && !s.isClosed);
+    const rates = nonPast.map((s) => s.rateInr).filter((r) => Number.isFinite(r) && r > 0);
+
+    week.push({
+      ymd: day.ymd,
+      dayShort: day.dayShort,
+      dateShort: day.dateShort,
+      isClosed,
+      closedReason: targetRes?.closedReason || null,
+      openCount: openSlots.length,
+      bookedCount: bookedSlots.length,
+      sampleBookedLabels: bookedSlots.slice(0, 2).map((s) => s.label.split('–')[0].trim()),
+      minRate: rates.length ? Math.min(...rates) : null,
+      maxRate: rates.length ? Math.max(...rates) : null,
+    });
+
+    if (!featuredDayLabel && !isClosed && (openSlots.length > 0 || bookedSlots.length > 0)) {
+      featuredDayLabel = day.offset === 0 ? `Today · ${day.dayShort} ${day.dateShort}` : `${day.dayShort} ${day.dateShort}`;
+      const combined = [...bookedSlots.slice(0, 2), ...openSlots.slice(0, 4)].slice(0, 5);
+      featuredRows = combined.map((s) => ({
+        label: s.label,
+        rateInr: s.rateInr,
+        isPeak: s.isPeak,
+        bandLabel: s.bandLabel,
+        status: s.isAvailable ? 'open' : 'booked',
+      }));
+      featuredMore = Math.max(0, openSlots.length - Math.min(4, openSlots.length));
     }
   }
-  return null;
+
+  if (week.length === 0) return null;
+  return {
+    courtName,
+    dayLabel: featuredDayLabel || `${week[0].dayShort} ${week[0].dateShort}`,
+    rows: featuredRows,
+    week,
+    more: featuredMore,
+  };
 }
 
-/** 9:16 poster sized for WhatsApp / Instagram Status. */
+/** 9:16 poster sized for WhatsApp / Instagram Status with 7-day grid + BOOKED / OFF stamps. */
 async function renderStatusPoster(template: TemplateDef, listingTitle: string, url: string, slots: StatusSlots | null): Promise<string> {
   const W = 1080;
   const H = 1920;
@@ -185,48 +289,127 @@ async function renderStatusPoster(template: TemplateDef, listingTitle: string, u
   canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = template.accent;
+
+  // Clean dark-emerald slate gradient background
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#064e3b');
+  grad.addColorStop(0.55, '#047857');
+  grad.addColorStop(1, '#0f172a');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffffff';
-  fitText(ctx, listingTitle, W - 140, 64);
-  ctx.fillText(listingTitle, W / 2, 150);
-  ctx.font = '900 96px system-ui, sans-serif';
-  ctx.fillText(slots ? template.headline : 'Book your slot', W / 2, 290);
-  ctx.font = '600 40px system-ui, sans-serif';
-  ctx.globalAlpha = 0.9;
-  ctx.fillText(slots ? slots.dayLabel : 'Live availability on DD oodle', W / 2, 355);
-  ctx.globalAlpha = 1;
 
-  let y = 400;
-  for (const row of slots?.rows ?? []) {
-    ctx.fillStyle = '#ffffff';
-    roundRect(ctx, 80, y, W - 160, 94, 24);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#a7f3d0';
+  ctx.font = '800 30px system-ui, sans-serif';
+  ctx.fillText('WEEKLY LIVE SCHEDULE · DD OODLE', W / 2, 92);
+
+  ctx.fillStyle = '#ffffff';
+  fitText(ctx, listingTitle, W - 120, 62);
+  ctx.fillText(listingTitle, W / 2, 168);
+
+  if (slots?.courtName) {
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    roundRect(ctx, 180, 200, W - 360, 68, 34);
     ctx.fill();
-    ctx.fillStyle = '#0f172a';
-    ctx.textAlign = 'left';
-    ctx.font = '800 38px system-ui, sans-serif';
-    ctx.fillText(row.label, 120, y + 61);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = row.isPeak ? '#B45309' : template.accent;
-    ctx.fillText(`${row.isPeak ? 'Peak · ' : ''}₹${Math.round(row.rateInr)}`, W - 120, y + 61);
-    y += 108;
-  }
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffffff';
-  if (slots?.more) {
-    ctx.font = '700 32px system-ui, sans-serif';
-    ctx.fillText(`+ ${slots.more} more open`, W / 2, y + 30);
+    ctx.fillStyle = '#ffffff';
+    fitText(ctx, slots.courtName, W - 400, 36, 800);
+    ctx.fillText(slots.courtName, W / 2, 246);
   }
 
-  roundRect(ctx, 290, 1230, 500, 500, 36);
-  ctx.fill();
-  await drawQr(ctx, url, 310, 1250, 460);
+  // 7-day strip with OFF / BOOKED / OPEN badges
+  if (slots?.week && slots.week.length > 0) {
+    let wy = 310;
+    const cols = 7;
+    const gap = 12;
+    const boxW = Math.floor((W - 120 - gap * (cols - 1)) / cols);
+    const boxH = 176;
+    slots.week.forEach((d, idx) => {
+      const x = 60 + idx * (boxW + gap);
+      ctx.fillStyle = d.isClosed ? '#fef2f2' : d.bookedCount > 0 ? '#fffbeb' : '#ffffff';
+      roundRect(ctx, x, wy, boxW, boxH, 20);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '800 24px system-ui, sans-serif';
+      ctx.fillText(d.dayShort.toUpperCase(), x + boxW / 2, wy + 40);
+      ctx.fillStyle = '#475569';
+      ctx.font = '700 22px system-ui, sans-serif';
+      ctx.fillText(d.dateShort, x + boxW / 2, wy + 72);
+
+      if (d.isClosed) {
+        ctx.fillStyle = '#b91c1c';
+        roundRect(ctx, x + 12, wy + 96, boxW - 24, 52, 12);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 24px system-ui, sans-serif';
+        ctx.fillText('OFF', x + boxW / 2, wy + 131);
+      } else {
+        ctx.fillStyle = d.bookedCount > 0 ? '#b45309' : '#047857';
+        ctx.font = '900 26px system-ui, sans-serif';
+        ctx.fillText(`${d.openCount} open`, x + boxW / 2, wy + 118);
+        if (d.bookedCount > 0) {
+          ctx.fillStyle = '#92400e';
+          ctx.font = '800 18px system-ui, sans-serif';
+          ctx.fillText('BOOKED', x + boxW / 2, wy + 150);
+        } else if (d.minRate) {
+          ctx.fillStyle = '#065f46';
+          ctx.font = '700 19px system-ui, sans-serif';
+          ctx.fillText(`₹${Math.round(d.minRate)}+`, x + boxW / 2, wy + 150);
+        }
+      }
+    });
+
+    wy += boxH + 46;
+    ctx.fillStyle = '#d1fae5';
+    ctx.font = '800 34px system-ui, sans-serif';
+    ctx.fillText(`Featured Slots · ${slots.dayLabel}`, W / 2, wy);
+  }
+
+  let y = 576;
+  for (const row of slots?.rows ?? []) {
+    const isBooked = row.status === 'booked';
+    ctx.fillStyle = isBooked ? '#fee2e2' : '#ffffff';
+    roundRect(ctx, 72, y, W - 144, 96, 22);
+    ctx.fill();
+    ctx.fillStyle = isBooked ? '#991b1b' : '#0f172a';
+    ctx.textAlign = 'left';
+    ctx.font = '800 36px system-ui, sans-serif';
+    ctx.fillText(row.label, 112, y + 60);
+
+    ctx.textAlign = 'right';
+    if (isBooked) {
+      ctx.fillStyle = '#b91c1c';
+      roundRect(ctx, W - 290, y + 20, 180, 56, 14);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = '900 26px system-ui, sans-serif';
+      ctx.fillText('BOOKED', W - 200, y + 57);
+    } else {
+      ctx.fillStyle = row.isPeak ? '#b45309' : '#047857';
+      ctx.font = '800 36px system-ui, sans-serif';
+      const prefix = row.bandLabel ? `${row.bandLabel} · ` : row.isPeak ? 'Peak · ' : '';
+      ctx.fillText(`${prefix}₹${Math.round(row.rateInr)}`, W - 112, y + 60);
+    }
+    y += 112;
+  }
+
+  ctx.textAlign = 'center';
+  if (slots?.more) {
+    ctx.fillStyle = '#d1fae5';
+    ctx.font = '700 32px system-ui, sans-serif';
+    ctx.fillText(`+ ${slots.more} more open slots`, W / 2, y + 28);
+  }
+
   ctx.fillStyle = '#ffffff';
-  ctx.font = '700 36px system-ui, sans-serif';
-  ctx.fillText(template.sub, W / 2, 1795);
+  roundRect(ctx, 300, 1245, 480, 480, 34);
+  ctx.fill();
+  await drawQr(ctx, url, 320, 1265, 440);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 36px system-ui, sans-serif';
+  ctx.fillText(template.sub, W / 2, 1785);
+  ctx.fillStyle = '#94a3b8';
   ctx.font = '500 24px ui-monospace, Menlo, monospace';
-  ctx.fillText(url.replace(/^https?:\/\//, ''), W / 2, 1845);
+  ctx.fillText(url.replace(/^https?:\/\//, ''), W / 2, 1838);
   return canvas.toDataURL('image/png');
 }
 
@@ -311,6 +494,8 @@ export function QrKitStudioModal({
   brandedUnlocked,
   entitlementLoading,
   initialTemplate,
+  resources = [],
+  initialResourceId = null,
   onUpgrade,
 }: QrKitStudioModalProps) {
   useModalLock(open, onClose);
@@ -323,9 +508,23 @@ export function QrKitStudioModal({
       ? initialTemplate
       : templateKeys[0]
   );
+  const [selectedResourceId, setSelectedResourceId] = useState<string>(
+    initialResourceId || resources[0]?.id || ''
+  );
   const [tables, setTables] = useState(6);
   const [preview, setPreview] = useState<string>('');
   const [busy, setBusy] = useState(false);
+
+  const courtOptions: CustomSelectOption[] = useMemo(
+    () => resources.map((r) => ({ value: r.id, label: r.name })),
+    [resources]
+  );
+
+  useEffect(() => {
+    if (open) {
+      setSelectedResourceId(initialResourceId || resources[0]?.id || '');
+    }
+  }, [open, initialResourceId, resources]);
 
   useEffect(() => {
     const preferred =
@@ -365,7 +564,12 @@ export function QrKitStudioModal({
     const url = currentUrl;
     const png =
       template.key === 'status_slots'
-        ? await renderStatusPoster(template, listing.title, url, await loadStatusSlots(listing.id))
+        ? await renderStatusPoster(
+            template,
+            listing.title,
+            url,
+            await loadStatusSlots(listing.id, selectedResourceId || null)
+          )
         : await renderPoster({
             template,
             listingTitle: listing.title,
@@ -374,7 +578,7 @@ export function QrKitStudioModal({
             caption: !basic && template.key === 'table_tent' ? 'Table 1' : undefined,
           });
     setPreview(png);
-  }, [listing, tab, brandedUnlocked, templateKey, currentUrl]);
+  }, [listing, tab, brandedUnlocked, templateKey, currentUrl, selectedResourceId]);
 
   useEffect(() => {
     if (open) void renderCurrent();
@@ -490,6 +694,24 @@ export function QrKitStudioModal({
                       </button>
                     ))}
                   </div>
+                  {templateKey === 'status_slots' && resources.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] px-3 py-2 text-xs">
+                      <span className="font-bold text-[var(--ps-text-muted)]">Court / Pitch for Poster</span>
+                      <div className="min-w-[200px]">
+                        <CustomSelectModal
+                          options={courtOptions}
+                          value={selectedResourceId || resources[0]?.id || ''}
+                          onChange={(val) => {
+                            setPreview('');
+                            setSelectedResourceId(val);
+                          }}
+                          label="Select Court for Weekly Poster"
+                          hideLabel
+                          testId="qr-kit-court-selector"
+                        />
+                      </div>
+                    </div>
+                  )}
                   {templateKey === 'table_tent' && (
                     <div className="flex items-center justify-between rounded-xl border border-[var(--ps-border)] px-3 py-1.5 text-xs font-semibold">
                       <span>Tables to print</span>

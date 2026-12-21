@@ -232,6 +232,7 @@ export interface ApiSlotAvailability {
   remainingUnits: number;
   rateInr: number;
   isPeak: boolean;
+  bandLabel?: string | null;
   isPast: boolean;
   isClosed?: boolean;
   isAvailable: boolean;
@@ -239,6 +240,7 @@ export interface ApiSlotAvailability {
 
 export interface ApiResourceAvailability {
   isClosed?: boolean;
+  closedReason?: string | null;
   resourceId: string;
   resourceName: string;
   resourceVertical: 'booking_venue' | 'hotel_stay';

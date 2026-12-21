@@ -468,26 +468,31 @@ export function MyTicketsPassesTab() {
                           <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
                             Date &amp; Slot
                           </p>
-                          <p className="font-bold text-[var(--ps-text)] flex items-center gap-1">
-                            <CalendarDays className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                          <p className="font-bold text-[var(--ps-text)] flex flex-wrap items-center gap-1">
+                            <CalendarDays className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
                             {bk.booking_date && bk.slot_label
-                              ? `${bk.booking_date} · ${bk.slot_label}`
+                              ? bk.slot_label.includes(bk.booking_date)
+                                ? bk.slot_label
+                                : `${bk.booking_date} · ${bk.slot_label}`
                               : `${formatIstDateTime(bk.start_at)} → ${formatIstDateTime(bk.end_at)}`}
                           </p>
                         </div>
                         <div>
                           <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                            Total / Paid
+                            Paid Advance
                           </p>
-                          <p className="font-mono font-extrabold text-[var(--ps-text)]">
-                            {formatBookingInr(Number(bk.total_amount_inr || 0))}
+                          <p className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
+                            {formatBookingInr(Number(bk.deposit_paid_inr ?? bk.advance_amount_inr ?? 0))}
+                          </p>
+                          <p className="text-[10px] text-[var(--ps-text-muted)] font-mono">
+                            of {formatBookingInr(Number(bk.total_amount_inr || 0))}
                           </p>
                         </div>
                         <div>
                           <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                            {balanceDue > 0 ? 'Balance at Venue' : 'Players'}
+                            {balanceDue > 0 ? 'Balance Due at Venue' : 'Players'}
                           </p>
-                          <p className="font-mono font-extrabold text-[var(--ps-text)] flex items-center gap-1">
+                          <p className={`font-mono font-extrabold flex items-center gap-1 ${balanceDue > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-[var(--ps-text)]'}`}>
                             {balanceDue > 0 ? (
                               formatBookingInr(balanceDue)
                             ) : (
@@ -501,22 +506,33 @@ export function MyTicketsPassesTab() {
                       </div>
 
                       {otp && bk.booking_status !== 'cancelled' && (
-                        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2">
-                          <div className="flex items-center gap-2">
-                            <KeyRound className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
-                            <div>
-                              <p className="text-[10px] font-bold uppercase text-emerald-800 dark:text-emerald-300">
-                                Check-In OTP
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="rounded-lg bg-white p-1 border border-emerald-500/20 shrink-0">
+                              <InlineQrCode
+                                value={`ddoodle://booking/${bk.booking_code}`}
+                                size={64}
+                                margin={1}
+                                label={`Venue booking QR for ${bk.booking_code}`}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-800 dark:text-emerald-300">
+                                <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                                <span>Check-In OTP</span>
                               </p>
                               <p className="font-mono text-lg font-black tracking-[0.2em] text-[var(--ps-text)]">
                                 {otp}
+                              </p>
+                              <p className="text-[10px] text-[var(--ps-text-muted)]">
+                                Show QR or OTP at turf gate
                               </p>
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={() => void handleCopyOtp(bk.id, otp)}
-                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-emerald-500/35 bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-emerald-500/35 bg-[var(--ps-surface)] px-3 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
                           >
                             {copiedId === bk.id ? (
                               <>

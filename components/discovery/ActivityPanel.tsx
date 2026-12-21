@@ -3399,6 +3399,18 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                         )}
                       </div>
 
+                      {(pi.purpose === 'bus_ticket' ||
+                        pi.purpose === 'resource_booking') &&
+                        pi.status !== 'awaiting_payment' && (
+                          <Link
+                            href="/bookings?tab=my_tickets"
+                            data-testid={`activity-view-pass-${pi.intent_code}`}
+                            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-extrabold text-emerald-800 hover:bg-emerald-500/15 dark:text-emerald-300"
+                          >
+                            <span>View Pass →</span>
+                          </Link>
+                        )}
+
                       {pi.status === 'awaiting_payment' && (
                         <button
                           type="button"
