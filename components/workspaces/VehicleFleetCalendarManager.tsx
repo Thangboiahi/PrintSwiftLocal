@@ -11,18 +11,21 @@ import {
   CheckCircle2,
   Clock,
   Compass,
-  ExternalLink,
+  Edit3,
+  Eye,
   ImagePlus,
   KeyRound,
   Loader2,
   Lock,
   MapPin,
+  PauseCircle,
   Phone,
+  PlayCircle,
   Plus,
   QrCode,
   RefreshCw,
   Route,
-  Save,
+  ShieldCheck,
   Trash2,
   Truck,
   Users,
@@ -48,6 +51,11 @@ import {
   type VehicleServiceCategory,
 } from '@/lib/vehicles/vehicle-options';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
+import { FormModal } from '@/components/ui/FormModal';
+import {
+  ActionMenuDropdown,
+  type ActionMenuItem,
+} from '@/components/ui/ActionMenuDropdown';
 import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBusRoutesManager';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
@@ -257,6 +265,9 @@ export function VehicleFleetCalendarManager({
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
   const [myListings, setMyListings] = useState<VehicleListingRecord[]>([]);
   const [selectedListingId, setSelectedListingId] = useState<string>('new');
+  const [isVehicleModalOpen, setIsVehicleModalOpen] = useState(false);
+  const [vehicleFormSnapshot, setVehicleFormSnapshot] = useState('');
+  const [showQuotaUpgradeHint, setShowQuotaUpgradeHint] = useState(false);
   const [bookings, setBookings] = useState<HydratedBookingRow[]>([]);
   const [blocks, setBlocks] = useState<VehicleAvailabilityBlockRecord[]>([]);
 
@@ -764,23 +775,155 @@ export function VehicleFleetCalendarManager({
     [vehicleTypes]
   );
 
-  const listingSelectOptions = useMemo<CustomSelectOption[]>(() => {
-    const opts: CustomSelectOption[] = [
-      {
-        value: 'new',
-        label: '+ Create New Vehicle Listing',
-        description: 'Register a new charter, taxi, or fixed-route vehicle',
-      },
-    ];
-    for (const item of myListings) {
-      opts.push({
-        value: item.id,
-        label: item.title,
-        description: `${item.stand_locality} · ${item.total_seats} seats`,
-      });
+  const isAtVehicleQuotaCap =
+    maxVehicleListingsLimit >= 0 && myListings.length >= maxVehicleListingsLimit;
+
+  const vehicleFormDraftKey = useMemo(
+    () =>
+      JSON.stringify({
+        selectedListingId,
+        title,
+        description,
+        vehicleTypeId,
+        standLocality,
+        lat,
+        lng,
+        bookingMode,
+        totalSeats,
+        availableSeats,
+        vehicleRegNo,
+        operatorPhone,
+        operatorWhatsapp,
+        originHubName,
+        destHubNames,
+        pricingModel,
+        rateHourly,
+        rateDaily,
+        ratePerKm,
+        advancePercent,
+        withDriver,
+        isActiveListing,
+        features,
+        fixedRoutes,
+        thumbnailUrl,
+        imageUrls,
+        panoramaUrl,
+        extraPanoramaUrls,
+        vehicleCategory,
+        paymentPolicy,
+        fixedTokenInr,
+        seatLayout,
+        allowPndEnlistment,
+        linkedListingId,
+        selectedCategoryId,
+        selectedSubcategoryId,
+        stagedCoverName: stagedCoverFile?.name || '',
+        stagedGalleryCount: stagedGallery.items.length,
+        stagedPanoramaCount: stagedPanorama.items.length,
+      }),
+    [
+      selectedListingId,
+      title,
+      description,
+      vehicleTypeId,
+      standLocality,
+      lat,
+      lng,
+      bookingMode,
+      totalSeats,
+      availableSeats,
+      vehicleRegNo,
+      operatorPhone,
+      operatorWhatsapp,
+      originHubName,
+      destHubNames,
+      pricingModel,
+      rateHourly,
+      rateDaily,
+      ratePerKm,
+      advancePercent,
+      withDriver,
+      isActiveListing,
+      features,
+      fixedRoutes,
+      thumbnailUrl,
+      imageUrls,
+      panoramaUrl,
+      extraPanoramaUrls,
+      vehicleCategory,
+      paymentPolicy,
+      fixedTokenInr,
+      seatLayout,
+      allowPndEnlistment,
+      linkedListingId,
+      selectedCategoryId,
+      selectedSubcategoryId,
+      stagedCoverFile,
+      stagedGallery.items.length,
+      stagedPanorama.items.length,
+    ]
+  );
+
+  useEffect(() => {
+    if (!isVehicleModalOpen) {
+      if (vehicleFormSnapshot !== '') setVehicleFormSnapshot('');
+      return;
     }
-    return opts;
-  }, [myListings]);
+    if (vehicleFormSnapshot === '') {
+      setVehicleFormSnapshot(vehicleFormDraftKey);
+    }
+  }, [isVehicleModalOpen, vehicleFormSnapshot, vehicleFormDraftKey]);
+
+  const isVehicleFormDirty =
+    isVehicleModalOpen &&
+    vehicleFormSnapshot !== '' &&
+    vehicleFormDraftKey !== vehicleFormSnapshot;
+
+  const vehicleValidationErrors = useMemo(() => {
+    const errs: string[] = [];
+    if (title.trim().length < 3) {
+      errs.push('Listing title must be at least 3 characters.');
+    }
+    if (!standLocality.trim()) {
+      errs.push('Stand locality is required.');
+    }
+    if (!(vehicleTypeId || vehicleTypes[0]?.id)) {
+      errs.push('Select a vehicle category.');
+    }
+    return errs;
+  }, [title, standLocality, vehicleTypeId, vehicleTypes]);
+
+  const openCreateVehicleModal = () => {
+    setBanner(null);
+    if (isAtVehicleQuotaCap) {
+      setShowQuotaUpgradeHint(true);
+      setBanner({
+        type: 'info',
+        text: `Vehicle quota reached (${myListings.length} / ${maxVehicleListingsLimit}). Add Extra Vehicles or upgrade your plan to list more.`,
+      });
+      return;
+    }
+    setShowQuotaUpgradeHint(false);
+    setSelectedListingId('new');
+    populateFormFromListing(null);
+    if (vehicleTypes[0]?.id) setVehicleTypeId(vehicleTypes[0].id);
+    setVehicleFormSnapshot('');
+    setIsVehicleModalOpen(true);
+  };
+
+  const openEditVehicleModal = (row: VehicleListingRecord) => {
+    setBanner(null);
+    setShowQuotaUpgradeHint(false);
+    setSelectedListingId(row.id);
+    populateFormFromListing(row);
+    setVehicleFormSnapshot('');
+    setIsVehicleModalOpen(true);
+  };
+
+  const closeVehicleModal = () => {
+    setIsVehicleModalOpen(false);
+    setVehicleFormSnapshot('');
+  };
 
   const blockVehicleOptions = useMemo<CustomSelectOption[]>(
     () =>
@@ -792,15 +935,76 @@ export function VehicleFleetCalendarManager({
     [myListings]
   );
 
-  const handleSelectListing = (nextId: string) => {
-    setSelectedListingId(nextId);
+  const handleToggleVehicleActive = async (row: VehicleListingRecord) => {
+    const nextActive = row.is_active === false;
+    setBusyKey(`toggle-${row.id}`);
     setBanner(null);
-    if (nextId === 'new') {
-      populateFormFromListing(null);
-      if (vehicleTypes[0]?.id) setVehicleTypeId(vehicleTypes[0].id);
-    } else {
-      const found = myListings.find((l) => l.id === nextId) || null;
-      populateFormFromListing(found);
+    try {
+      const { error } = await guardWrite(
+        supabase
+          .from('vehicle_listings')
+          .update({ is_active: nextActive })
+          .eq('id', row.id)
+          .select('id'),
+        'Vehicle listings'
+      );
+      if (error) throw new Error(error.message);
+      setMyListings((prev) =>
+        prev.map((v) => (v.id === row.id ? { ...v, is_active: nextActive } : v))
+      );
+      const msg = nextActive
+        ? `Activated "${row.title}". It is now visible on Explore.`
+        : `Paused "${row.title}". Hidden from new bookings.`;
+      setBanner({ type: 'success', text: msg });
+      onNotice?.({ type: 'success', text: msg });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to update vehicle status.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteVehicle = async (row: VehicleListingRecord) => {
+    const ok = await confirm({
+      title: `Delete "${row.title}"?`,
+      description:
+        'Removes this vehicle listing permanently. Existing booking history remains preserved where linked.',
+      confirmLabel: 'Delete Vehicle',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    setBusyKey(`delete-${row.id}`);
+    setBanner(null);
+    try {
+      const { error } = await guardWrite(
+        supabase
+          .from('vehicle_listings')
+          .delete()
+          .eq('id', row.id)
+          .select('id'),
+        'Vehicle listings'
+      );
+      if (error) throw new Error(error.message);
+      setMyListings((prev) => {
+        const next = prev.filter((v) => v.id !== row.id);
+        if (selectedListingId === row.id) {
+          setSelectedListingId(next[0]?.id || 'new');
+        }
+        return next;
+      });
+      const msg = `Deleted vehicle "${row.title}".`;
+      setBanner({ type: 'success', text: msg });
+      onNotice?.({ type: 'success', text: msg });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to delete vehicle listing.',
+      });
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -877,8 +1081,7 @@ export function VehicleFleetCalendarManager({
     setRouteFullFare('');
   };
 
-  const handleSaveListing = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveListing = async () => {
     if (!authUser?.id) {
       setBanner({ type: 'error', text: 'Please sign in first.' });
       return;
@@ -888,6 +1091,7 @@ export function VehicleFleetCalendarManager({
       maxVehicleListingsLimit >= 0 &&
       myListings.length >= maxVehicleListingsLimit
     ) {
+      setShowQuotaUpgradeHint(true);
       setBanner({
         type: 'error',
         text: `Vehicle listing quota reached (${maxVehicleListingsLimit}). Upgrade your plan or contact admin.`,
@@ -909,17 +1113,6 @@ export function VehicleFleetCalendarManager({
       });
       return;
     }
-
-    const ok = await confirm({
-      title:
-        selectedListingId === 'new'
-          ? 'Publish Vehicle Listing?'
-          : 'Save Vehicle Listing Changes?',
-      description: `Save "${title.trim()}" (${standLocality.trim() || 'Central Lamka'}, ${totalSeats} seats) to the live vehicle booking hub?`,
-      confirmLabel:
-        selectedListingId === 'new' ? 'Publish Vehicle' : 'Save Changes',
-    });
-    if (!ok) return;
 
     setBusyKey('save-listing');
     setBanner(null);
@@ -1172,6 +1365,8 @@ export function VehicleFleetCalendarManager({
         setBanner({ type: 'success', text: msg });
         onNotice?.({ type: 'success', text: msg });
       }
+      setIsVehicleModalOpen(false);
+      setVehicleFormSnapshot('');
       setAppStatus('success', 'Vehicle listing saved');
     } catch (err) {
       if (uploadedPaths.length > 0) {
@@ -1430,102 +1625,77 @@ export function VehicleFleetCalendarManager({
         </div>
       )}
 
-      {/* Owner -> Pick N Drop Rider Cross-Link Card */}
+      {/* Owner -> Pick N Drop Rider Compact 1-Line Bar */}
       {viewMode === 'both' && pndDriverState.checked && (
         <>
           {pndDriverState.hasDriverHat ? (
             <div
               data-testid="owner-pnd-driver-switch-banner"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/8 px-4 py-3"
+              className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/8 px-3 py-1.5"
             >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
-                  <Truck className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
-                    <span>Pick N Drop Driver · Active</span>
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  </div>
-                  <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
-                    Your account holds both Owner and Pick N Drop Driver hats. Switch anytime to accept live parcel, taxi &amp; LPG jobs.
-                  </p>
-                </div>
+              <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[var(--ps-text)]">
+                <Truck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span className="truncate">Pick N Drop Driver · Active</span>
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
               </div>
               <Link
                 href="/workspace/driver"
                 data-testid="switch-to-driver-console-link"
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white shadow-xs"
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700"
               >
-                <span>Switch to Driver Console</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                <span>Driver Console</span>
+                <ArrowRight className="h-3 w-3" />
               </Link>
             </div>
           ) : pndDriverState.pendingAppCode ? (
             <div
               data-testid="owner-pnd-driver-pending-banner"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-sky-500/35 bg-sky-500/8 px-4 py-3"
+              className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/8 px-3 py-1.5"
             >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-700 dark:text-sky-300">
-                  <Clock className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-xs font-bold text-[var(--ps-text)]">
-                    Pick N Drop Driver Application ({pndDriverState.pendingAppCode}) ·{' '}
-                    {pndDriverState.pendingAppStatus === 'changes_requested'
-                      ? 'Changes Requested'
-                      : pndDriverState.pendingAppStatus === 'under_review'
-                        ? 'Under Review'
-                        : 'Pending Review'}
-                  </div>
-                  <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
-                    Once approved, Driver Console will stack alongside your Owner Workspace without affecting your vehicle listings.
-                  </p>
-                </div>
+              <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[var(--ps-text)]">
+                <Clock className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                <span className="truncate">
+                  PnD Driver App ({pndDriverState.pendingAppCode}) ·{' '}
+                  {pndDriverState.pendingAppStatus === 'changes_requested'
+                    ? 'Changes Requested'
+                    : pndDriverState.pendingAppStatus === 'under_review'
+                      ? 'Under Review'
+                      : 'Pending Review'}
+                </span>
               </div>
               <Link
                 href="/onboarding?track=driver"
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-[var(--ps-surface)] px-4 text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-[var(--ps-surface-alt)]"
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-sky-500/40 bg-[var(--ps-surface)] px-3 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-[var(--ps-surface-alt)]"
               >
-                <span>View Driver Application</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                <span>View</span>
+                <ArrowRight className="h-3 w-3" />
               </Link>
             </div>
           ) : !pndBannerDismissed ? (
             <div
               data-testid="owner-pnd-driver-apply-banner"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 px-4 py-3"
+              className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 px-3 py-1.5"
             >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]">
-                  <Truck className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-xs font-bold text-[var(--ps-text)]">
-                    Stack Pick N Drop Driver Access
-                  </div>
-                  <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
-                    Want on-demand local parcel, taxi &amp; LPG jobs too? Apply with an eligible vehicle to join the Pick N Drop Driver pool.
-                  </p>
-                </div>
+              <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[var(--ps-text)]">
+                <Truck className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+                <span className="truncate">Stack Pick N Drop Driver Access</span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <Link
                   href="/onboarding?track=driver"
                   data-testid="apply-pnd-driver-crosslink"
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-[11px] font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
                 >
-                  <span>Apply as PnD Driver</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <span>Apply</span>
+                  <ArrowRight className="h-3 w-3" />
                 </Link>
                 <button
                   type="button"
                   onClick={handleDismissPndBanner}
-                  aria-label="Dismiss Pick N Drop Driver info card"
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  aria-label="Dismiss Pick N Drop Driver bar"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
@@ -1533,59 +1703,326 @@ export function VehicleFleetCalendarManager({
         </>
       )}
 
-
       {/* ================================================================= */}
-      {/* VIEW 1: MY VEHICLE LISTING EDITOR                                 */}
+      {/* VIEW 1: COMPACT VEHICLE LIST + MODAL FORM DIALOG                  */}
       {/* ================================================================= */}
       {activeView === 'listing' && (
-        <form
-          onSubmit={handleSaveListing}
-          className="space-y-4 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-3">
-            <div>
-              <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                My Vehicle Listing
-              </h2>
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Publish your charter, taxi, or fixed-route vehicle to Explore
-                with conflict-free advance booking.
+        <div className="space-y-3">
+          {/* Compact Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-[var(--ps-text)]">
+                  My Vehicles ({myListings.length})
+                </h2>
+                <span
+                  data-testid="fleet-quota-badge"
+                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
+                    isAtVehicleQuotaCap
+                      ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  {myListings.length} /{' '}
+                  {maxVehicleListingsLimit < 0 ? '∞' : maxVehicleListingsLimit}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                Manage standalone vehicles, shared stands, fixed routes, and advance bookings.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-text-muted)]">
-                Quota: {myListings.length} /{' '}
-                {maxVehicleListingsLimit < 0 ? '∞' : maxVehicleListingsLimit}
-              </span>
-              {selectedListingId !== 'new' && (
-                <Link
-                  href={`/vehicles/${encodeURIComponent(selectedListingId)}`}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]"
-                >
-                  <span>View Public Page</span>
-                  <ExternalLink className="h-3 w-3" />
-                </Link>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={openCreateVehicleModal}
+              data-testid="fleet-add-vehicle-btn"
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold shadow-xs transition-opacity cursor-pointer ${
+                isAtVehicleQuotaCap
+                  ? 'border border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-200 hover:bg-amber-500/20'
+                  : 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] hover:opacity-95'
+              }`}
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Vehicle</span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <CustomSelectModal
-              label="Select Vehicle to Edit or Create New"
-              options={listingSelectOptions}
-              value={selectedListingId}
-              onChange={handleSelectListing}
-              testId="fleet-listing-selector"
-            />
-            <CustomSelectModal
-              label="Vehicle Category *"
-              options={vehicleTypeOptions}
-              value={vehicleTypeId}
-              onChange={setVehicleTypeId}
-              placeholder="Choose vehicle type"
-              testId="fleet-vehicle-type-select"
-            />
-          </div>
+          {/* Graceful Quota Upgrade Notice */}
+          {(isAtVehicleQuotaCap || showQuotaUpgradeHint) && (
+            <div
+              data-testid="fleet-quota-upgrade-card"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs"
+            >
+              <div className="min-w-0 text-amber-900 dark:text-amber-200">
+                <span className="font-bold">Vehicle limit reached</span> (
+                {myListings.length} / {maxVehicleListingsLimit}). Stack an Extra
+                Vehicles add-on or upgrade your plan to publish more.
+              </div>
+              <Link
+                href="/pricing?focus=addons#addons"
+                className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-3 text-[11px] font-bold text-white hover:bg-amber-700"
+              >
+                <span>Upgrade / Add Slots</span>
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
+          )}
+
+          {/* Empty State OR Compact Vehicle Card Grid */}
+          {myListings.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-3">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
+                <Car className="h-6 w-6" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[var(--ps-text)]">
+                  No vehicles listed yet
+                </h3>
+                <p className="mt-1 text-xs text-[var(--ps-text-muted)] max-w-md mx-auto">
+                  Publish your charter taxi, Bolero, Sumo, or intercity bus to receive seat bookings and manage shared stand departures.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openCreateVehicleModal}
+                data-testid="fleet-empty-add-vehicle-btn"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer hover:opacity-95"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add Your First Vehicle</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {myListings.map((veh) => {
+                const thumb = resolveRemoteMediaUrl(
+                  veh.thumbnail_url || veh.image_urls?.[0] || ''
+                );
+                const isActiveVeh = veh.is_active !== false;
+                const isVerifiedVeh = Boolean(
+                  (veh as VehicleListingRecord & { is_verified?: boolean }).is_verified
+                );
+                const serviceCatLabel =
+                  VEHICLE_SERVICE_CATEGORY_OPTIONS.find(
+                    (o) => o.value === veh.vehicle_category
+                  )?.label ||
+                  vehicleCategories.find(
+                    (c) => c.id === (veh as { category_id?: string | null }).category_id
+                  )?.display_name ||
+                  vehicleTypes.find((t) => t.id === veh.vehicle_type_id)?.name ||
+                  'Vehicle';
+                const hasRoutes =
+                  isIntercityCategory(veh.vehicle_category) ||
+                  veh.booking_mode === 'per_seat' ||
+                  (Array.isArray(veh.fixed_routes) && veh.fixed_routes.length > 0);
+                const rateParts: string[] = [];
+                if (veh.rate_hourly_inr && Number(veh.rate_hourly_inr) > 0) {
+                  rateParts.push(`₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/hr`);
+                }
+                if (veh.rate_daily_inr && Number(veh.rate_daily_inr) > 0) {
+                  rateParts.push(`₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/day`);
+                }
+                if (veh.rate_per_km_inr && Number(veh.rate_per_km_inr) > 0) {
+                  rateParts.push(`₹${Number(veh.rate_per_km_inr).toLocaleString('en-IN')}/km`);
+                }
+                const lowestRouteFare =
+                  Array.isArray(veh.fixed_routes) && veh.fixed_routes.length > 0
+                    ? Math.min(
+                        ...veh.fixed_routes
+                          .map((r) => Number(r.fare_inr || 0))
+                          .filter((n) => n > 0)
+                      )
+                    : 0;
+                const pricingSummary = hasRoutes
+                  ? Number.isFinite(lowestRouteFare) && lowestRouteFare > 0
+                    ? `Per-Seat Route · from ₹${lowestRouteFare.toLocaleString('en-IN')}`
+                    : 'Per-Seat Route'
+                  : rateParts.length > 0
+                    ? rateParts.slice(0, 2).join(' · ')
+                    : 'Custom Quote';
+
+                const menuItems: ActionMenuItem[] = [
+                  {
+                    id: 'edit',
+                    label: 'Edit Vehicle',
+                    icon: <Edit3 className="h-4 w-4" />,
+                    onClick: () => openEditVehicleModal(veh),
+                  },
+                  {
+                    id: 'routes',
+                    label: 'Routes & 2D Seats',
+                    icon: <Route className="h-4 w-4" />,
+                    onClick: () => {
+                      setSelectedListingId(veh.id);
+                      setInnerTab('routes');
+                    },
+                  },
+                  {
+                    id: 'public',
+                    label: 'View Public Page',
+                    icon: <Eye className="h-4 w-4" />,
+                    href: `/vehicles/${encodeURIComponent(veh.id)}`,
+                  },
+                  {
+                    id: 'toggle-active',
+                    label: isActiveVeh ? 'Pause Vehicle' : 'Activate Vehicle',
+                    icon: isActiveVeh ? (
+                      <PauseCircle className="h-4 w-4" />
+                    ) : (
+                      <PlayCircle className="h-4 w-4" />
+                    ),
+                    badge: busyKey === `toggle-${veh.id}` ? '…' : undefined,
+                    onClick: () => {
+                      if (busyKey === `toggle-${veh.id}`) return;
+                      void handleToggleVehicleActive(veh);
+                    },
+                  },
+                  {
+                    id: 'delete',
+                    label: 'Delete',
+                    icon: <Trash2 className="h-4 w-4" />,
+                    variant: 'danger',
+                    badge: busyKey === `delete-${veh.id}` ? '…' : undefined,
+                    onClick: () => {
+                      if (busyKey === `delete-${veh.id}`) return;
+                      void handleDeleteVehicle(veh);
+                    },
+                  },
+                ];
+
+                return (
+                  <article
+                    key={veh.id}
+                    data-testid={`fleet-vehicle-card-${veh.id}`}
+                    className="flex flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 min-w-0"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="relative h-16 w-20 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] flex items-center justify-center">
+                        {thumb ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={thumb}
+                            alt={veh.title}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <Car className="h-6 w-6 text-[var(--ps-text-muted)]" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="truncate text-sm font-bold text-[var(--ps-text)] max-w-full">
+                            {veh.title}
+                          </h3>
+                          <span
+                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              isActiveVeh
+                                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {isActiveVeh ? 'Active' : 'Paused'}
+                          </span>
+                          {isVerifiedVeh && (
+                            <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                              <ShieldCheck className="h-3 w-3" />
+                              Verified
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                          <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                            {serviceCatLabel}
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[var(--ps-text-muted)]">
+                            <MapPin className="h-3 w-3 shrink-0 text-[var(--ps-accent)]" />
+                            <span className="truncate max-w-[140px]">
+                              {veh.stand_locality || 'Unassigned Stand'}
+                            </span>
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                          {pricingSummary} · {veh.total_seats || 4} seats
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-[var(--ps-border)] pt-2.5">
+                      {hasRoutes ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedListingId(veh.id);
+                            setInnerTab('routes');
+                          }}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+                        >
+                          <Route className="h-3.5 w-3.5" />
+                          <span>Manage Routes</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openEditVehicleModal(veh)}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      <ActionMenuDropdown
+                        showDotsOnly
+                        align="right"
+                        triggerLabel={`Actions for ${veh.title}`}
+                        items={menuItems}
+                        testId={`fleet-vehicle-menu-${veh.id}`}
+                      />
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Create / Edit Vehicle FormModal Dialog */}
+          <FormModal
+            isOpen={isVehicleModalOpen}
+            title={
+              selectedListingId === 'new'
+                ? 'Add Vehicle Listing'
+                : 'Edit Vehicle Listing'
+            }
+            subtitle="Configure vehicle category, stand coordinates, fares, seats, features, and photos."
+            isDirty={isVehicleFormDirty}
+            isValid={vehicleValidationErrors.length === 0}
+            validationSummary={vehicleValidationErrors}
+            isSubmitting={busyKey === 'save-listing'}
+            submitLabel={
+              selectedListingId === 'new'
+                ? 'Publish Vehicle'
+                : 'Save Changes'
+            }
+            cancelLabel="Cancel"
+            confirmSubmitTitle={
+              selectedListingId === 'new'
+                ? 'Publish Vehicle Listing?'
+                : 'Save Vehicle Listing Changes?'
+            }
+            confirmSubmitDescription={`Save "${title.trim() || 'Vehicle'}" (${standLocality.trim() || 'Central Lamka'}, ${totalSeats} seats) to the live vehicle booking hub?`}
+            maxWidthClassName="max-w-3xl"
+            successToastMessage={false}
+            onSubmit={handleSaveListing}
+            onClose={closeVehicleModal}
+          >
+            <div className="space-y-4">
+              <CustomSelectModal
+                label="Vehicle Category *"
+                options={vehicleTypeOptions}
+                value={vehicleTypeId}
+                onChange={setVehicleTypeId}
+                placeholder="Choose vehicle type"
+                testId="fleet-vehicle-type-select"
+              />
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -2740,26 +3177,9 @@ export function VehicleFleetCalendarManager({
             );
           })()}
 
-          <div className="sticky bottom-[calc(var(--bottom-nav-height,0px)+8px)] z-[5] flex justify-end pt-1 sm:static">
-            <button
-              type="submit"
-              disabled={busyKey === 'save-listing'}
-              data-testid="fleet-save-listing-btn"
-              className="inline-flex min-h-[44px] w-full sm:w-auto justify-center shadow-lg sm:shadow-xs items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50"
-            >
-              {busyKey === 'save-listing' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {selectedListingId === 'new'
-                  ? 'Publish Vehicle Listing'
-                  : 'Save Listing Changes'}
-              </span>
-            </button>
-          </div>
-        </form>
+            </div>
+          </FormModal>
+        </div>
       )}
 
       {/* ================================================================= */}

@@ -1781,9 +1781,6 @@ export default function OwnerStaffWorkspace({
   const [planAutoVerifyEnabled, setPlanAutoVerifyEnabled] = useState(false);
   const [launchChecklistDismissed, setLaunchChecklistDismissed] =
     useState(false);
-  const [listingsSubView, setListingsSubView] = useState<
-    'businesses' | 'vehicles'
-  >('businesses');
   const [reviewsSubView, setReviewsSubView] = useState<'reviews' | 'enquiries'>(
     'reviews'
   );
@@ -1946,8 +1943,9 @@ export default function OwnerStaffWorkspace({
   );
 
   const handleNavigateFromOverview = useCallback((sectionKey: string) => {
-    if (sectionKey === 'listings_portfolio') setActiveTab('listings');
-    else if (sectionKey === 'real_estate_desk') setActiveTab('real_estate');
+    if (sectionKey === 'listings_portfolio' || sectionKey === 'businesses') setActiveTab('listings');
+    else if (sectionKey === 'vehicles' || sectionKey === 'vehicles_fleet' || sectionKey === 'fleet') setActiveTab('vehicles');
+    else if (sectionKey === 'real_estate_desk' || sectionKey === 'real_estate' || sectionKey === 'properties') setActiveTab('real_estate');
     else if (sectionKey === 'marketplace_catalogue') setActiveTab('shop_kitchen');
     else if (sectionKey === 'team_staff') setActiveTab('staff');
     else if (sectionKey === 'plans_bulletins') setActiveTab('bulletins');
@@ -2053,13 +2051,20 @@ export default function OwnerStaffWorkspace({
         items: [
           {
             id: 'listings',
-            label: 'My Businesses & Vehicles',
-            shortLabel: 'Businesses & Vehicles',
+            label: 'My Businesses',
+            shortLabel: 'My Businesses',
             icon: Building2,
             badge:
               actionRequiredListingsCount > 0
                 ? actionRequiredListingsCount
                 : undefined,
+          },
+          {
+            id: 'vehicles',
+            label: 'Vehicles & Fleet',
+            shortLabel: 'Vehicles',
+            icon: Car,
+            hidden: isStaffMode,
           },
           {
             id: 'real_estate',
@@ -2316,65 +2321,12 @@ export default function OwnerStaffWorkspace({
     </div>
   ) : undefined;
 
-  const ownerHeaderActionSlot = !isStaffMode ? (
-    <div className="flex flex-col sm:flex-row lg:flex-col gap-1.5 w-full">
-      <button
-        type="button"
-        onClick={handleCreateNewListingViaSupabase}
-        data-testid="create-new-listing-btn"
-        className="inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 cursor-pointer"
-      >
-        <Plus className="h-3.5 w-3.5 shrink-0" />
-        <span>Add Business / Place</span>
-      </button>
-      <button
-        type="button"
-        onClick={handlePostProperty}
-        data-testid="create-new-property-btn"
-        data-post-property-case={postPropertyCase}
-        className={`inline-flex w-full h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
-          postPropertyCase === 'pass_ready'
-            ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-200'
-            : postPropertyCase === 'verifying'
-              ? 'border-amber-500/50 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 dark:text-amber-200'
-              : postPropertyCase === 'pay_per'
-                ? 'border-violet-500/50 bg-violet-500/12 text-violet-800 hover:bg-violet-500/20 dark:text-violet-200'
-                : 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20'
-        }`}
-      >
-        {postPropertyCase === 'verifying' ? (
-          <Clock className="h-3.5 w-3.5 shrink-0" />
-        ) : postPropertyCase === 'pass_ready' || postPropertyCase === 'pay_per' ? (
-          <Ticket className="h-3.5 w-3.5 shrink-0" />
-        ) : (
-          <Home className="h-3.5 w-3.5 shrink-0" />
-        )}
-        <span>{postPropertyCase === 'verifying' ? 'Payment Verifying' : 'Post Property'}</span>
-        {postPropertyCase === 'plan' && propertySlotSummary && !propertySlotSummary.isUnlimited ? (
-          <span className="rounded-md bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
-            {propertySlotSummary.planUsed} / {propertySlotSummary.planMax ?? 0} Plan
-          </span>
-        ) : postPropertyCase === 'pass_ready' ? (
-          <span className="rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-            Pass Ready ({availablePayPerPasses.length})
-          </span>
-        ) : postPropertyCase === 'pay_per' ? (
-          <span className="rounded-md bg-violet-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-            Pay-Per
-          </span>
-        ) : null}
-      </button>
-    </div>
-  ) : undefined;
-
   const normalizedActiveNavId =
     activeTab === 'enquiries'
       ? 'reviews'
-      : activeTab === 'vehicles'
-        ? 'listings'
-        : activeTab === 'marketplace' || activeTab === 'catalogues'
-          ? 'shop_kitchen'
-          : activeTab;
+      : activeTab === 'marketplace' || activeTab === 'catalogues'
+        ? 'shop_kitchen'
+        : activeTab;
 
   return (
     <div className="w-full max-w-full overflow-x-clip px-3 sm:px-5 pt-3 sm:pt-4 pb-6">
@@ -2417,7 +2369,6 @@ export default function OwnerStaffWorkspace({
         onSelect={(nextId) => setActiveTab(nextId as OwnerTab)}
         navTitle={isStaffMode ? 'Staff Desk' : 'My Business'}
         contextSwitcherSlot={sidebarContextSlot}
-        headerSlot={ownerHeaderActionSlot}
         testIdPrefix={isStaffMode ? 'staff-workspace-nav' : 'owner-workspace-nav'}
       >
       {/* TAB 1: OVERVIEW & PLAN */}
@@ -2768,104 +2719,63 @@ export default function OwnerStaffWorkspace({
         </div>
       )}
 
-      {/* TAB 2: MY BUSINESSES & VEHICLES (WITH SUB-SWITCHER) */}
-      {(activeTab === 'listings' || activeTab === 'vehicles') && (
-        <div className="space-y-4">
-          {!isStaffMode && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setListingsSubView('businesses');
-                    setActiveTab('listings');
-                  }}
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
-                    listingsSubView === 'businesses' && activeTab !== 'vehicles'
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
-                  }`}
-                >
-                  <Building2 className="h-3.5 w-3.5" />
-                  <span>Businesses &amp; Storefronts</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setListingsSubView('vehicles');
-                    setActiveTab('listings');
-                  }}
-                  data-testid="owner-listings-subview-vehicles"
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
-                    listingsSubView === 'vehicles' || activeTab === 'vehicles'
-                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                      : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
-                  }`}
-                >
-                  <Car className="h-3.5 w-3.5" />
-                  <span>Vehicles &amp; Fleet Schedule</span>
-                </button>
-              </div>
-            </div>
-          )}
+      {/* TAB 2A: MY BUSINESSES (PERMANENT STOREFRONTS & PLACES ONLY) */}
+      {activeTab === 'listings' && (
+        <OwnerListingsPortfolioPanel
+          segment="businesses"
+          listings={accessibleListings}
+          isLoading={
+            isLoadingRemoteListings && accessibleListings.length === 0
+          }
+          isStaffMode={isStaffMode}
+          hasAutoVerifyPlan={hasAutoVerifyPlan}
+          canEditListing={(listingId) =>
+            !isStaffMode || hasStaffPermission(listingId, 'edit_details')
+          }
+          onCreateNew={() => handleStartNewListing('business')}
+          onOpenFeatureSwitchboard={(listing) =>
+            setSwitchboardListing(listing)
+          }
+          onEditListing={handleOpenEditListing}
+          onPreviewListing={(listing) => setPreviewListing(listing)}
+          onLocateOnMap={onOpenListingOnMap}
+          onDuplicateListing={
+            !isStaffMode
+              ? (listing) => {
+                  const copy = duplicateListing(listing.id);
+                  if (copy) {
+                    setStatusBanner({
+                      type: 'info',
+                      text: `Created draft duplicate "${copy.title}".`,
+                    });
+                  }
+                }
+              : undefined
+          }
+          onArchiveListing={handleArchiveListingViaSupabase}
+          onResubmitListing={handleResubmitListingViaSupabase}
+          onDeleteListing={handleDeleteListingViaSupabase}
+          onRefresh={loadRemoteListingsNow}
+          onNotice={setStatusBanner}
+        />
+      )}
 
-          {!isStaffMode &&
-          (listingsSubView === 'vehicles' || activeTab === 'vehicles') ? (
-            <VehicleFleetCalendarManager
-              viewMode="both"
-              onNotice={(n) =>
-                setStatusBanner({
-                  type:
-                    n.type === 'error'
-                      ? 'error'
-                      : n.type === 'info'
-                        ? 'info'
-                        : 'success',
-                  text: n.text,
-                })
-              }
-            />
-          ) : (
-            <OwnerListingsPortfolioPanel
-              listings={accessibleListings}
-              isLoading={
-                isLoadingRemoteListings && accessibleListings.length === 0
-              }
-              isStaffMode={isStaffMode}
-              hasAutoVerifyPlan={hasAutoVerifyPlan}
-              canEditListing={(listingId) =>
-                !isStaffMode || hasStaffPermission(listingId, 'edit_details')
-              }
-              onCreateNew={() => handleStartNewListing('business')}
-              onPostProperty={() => handleStartNewListing('real_estate')}
-              postPropertyBadge={postPropertyBadgeLabel}
-              onOpenFeatureSwitchboard={(listing) =>
-                setSwitchboardListing(listing)
-              }
-              onEditListing={handleOpenEditListing}
-              onPreviewListing={(listing) => setPreviewListing(listing)}
-              onLocateOnMap={onOpenListingOnMap}
-              onDuplicateListing={
-                !isStaffMode
-                  ? (listing) => {
-                      const copy = duplicateListing(listing.id);
-                      if (copy) {
-                        setStatusBanner({
-                          type: 'info',
-                          text: `Created draft duplicate "${copy.title}".`,
-                        });
-                      }
-                    }
-                  : undefined
-              }
-              onArchiveListing={handleArchiveListingViaSupabase}
-              onResubmitListing={handleResubmitListingViaSupabase}
-              onDeleteListing={handleDeleteListingViaSupabase}
-              onRefresh={loadRemoteListingsNow}
-              onNotice={setStatusBanner}
-            />
-          )}
-        </div>
+      {/* TAB 2B: VEHICLES & FLEET (ISOLATED STANDALONE VEHICLE LISTINGS, ROUTES & SCHEDULE) */}
+      {activeTab === 'vehicles' && !isStaffMode && (
+        <VehicleFleetCalendarManager
+          viewMode="both"
+          onNotice={(n) =>
+            setStatusBanner({
+              type:
+                n.type === 'error'
+                  ? 'error'
+                  : n.type === 'info'
+                    ? 'info'
+                    : 'success',
+              text: n.text,
+            })
+          }
+        />
       )}
 
       {/* TAB 3: BUSINESS PRODUCT CATALOGUES */}
@@ -3482,9 +3392,47 @@ export default function OwnerStaffWorkspace({
         </div>
       )}
 
-      {/* TAB: REAL ESTATE DESK (NEVER STRAND IN-FLIGHT ITEMS OR PAY-PER PROPERTIES) */}
+      {/* TAB: REAL ESTATE & VISITS (PROPERTIES PORTFOLIO + LAYOUTS + SITE VISITS) */}
       {activeTab === 'real_estate' && (
         <div className="space-y-4">
+          {!isStaffMode && (
+            <OwnerListingsPortfolioPanel
+              segment="properties"
+              listings={accessibleListings}
+              isLoading={
+                isLoadingRemoteListings && accessibleListings.length === 0
+              }
+              isStaffMode={isStaffMode}
+              hasAutoVerifyPlan={hasAutoVerifyPlan}
+              canEditListing={(listingId) =>
+                !isStaffMode || hasStaffPermission(listingId, 'edit_details')
+              }
+              onCreateNew={() => handleStartNewListing('real_estate')}
+              onPostProperty={handlePostProperty}
+              postPropertyCase={postPropertyCase}
+              postPropertyBadge={postPropertyBadgeLabel}
+              onOpenFeatureSwitchboard={(listing) =>
+                setSwitchboardListing(listing)
+              }
+              onEditListing={handleOpenEditListing}
+              onPreviewListing={(listing) => setPreviewListing(listing)}
+              onLocateOnMap={onOpenListingOnMap}
+              onDuplicateListing={(listing) => {
+                const copy = duplicateListing(listing.id);
+                if (copy) {
+                  setStatusBanner({
+                    type: 'info',
+                    text: `Created draft duplicate "${copy.title}".`,
+                  });
+                }
+              }}
+              onArchiveListing={handleArchiveListingViaSupabase}
+              onResubmitListing={handleResubmitListingViaSupabase}
+              onDeleteListing={handleDeleteListingViaSupabase}
+              onRefresh={loadRemoteListingsNow}
+              onNotice={setStatusBanner}
+            />
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <DeskScannerButton
               label="Scan site-visit QR"

@@ -59,6 +59,9 @@ function normalizeInitialOwnerTab(rawTab: string | null | undefined): OwnerTab |
   if (t === 'orders' || t === 'commerce' || t === 'shop_kitchen') return 'shop_kitchen';
   if (t === 'bookings' || t === 'bookings_stays') return 'bookings_stays';
   if (t === 'pos' || t === 'pos_counter') return 'pos_counter';
+  if (t === 'businesses' || t === 'my_businesses' || t === 'storefronts' || t === 'listings') return 'listings';
+  if (t === 'fleet' || t === 'vehicle_fleet' || t === 'vehicles_fleet' || t === 'vehicles') return 'vehicles';
+  if (t === 'properties' || t === 'property' || t === 'real_estate' || t === 'real-estate' || t === 'site_visits') return 'real_estate';
   if (VALID_OWNER_TABS.has(t as OwnerTab)) return t as OwnerTab;
   return undefined;
 }

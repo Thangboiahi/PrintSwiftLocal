@@ -1632,31 +1632,9 @@ export function ListingVerticalFieldsSection({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <CustomSelectModal
-            label="Price Tier"
-            value={g.priceRange}
-            onChange={(v) => setGen({ priceRange: v as '₹' | '₹₹' | '₹₹₹' })}
-            options={[
-              { value: '₹', label: '₹ Budget Friendly' },
-              { value: '₹₹', label: '₹₹ Standard' },
-              { value: '₹₹₹', label: '₹₹₹ Premium' },
-            ]}
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className={LABEL_CLASS}>Starting Rate (₹ Optional)</label>
-            <input
-              type="number"
-              min={0}
-              value={g.startingPriceInr}
-              onChange={(e) =>
-                setGen({ startingPriceInr: Number(e.target.value) || 0 })
-              }
-              className={INPUT_CLASS}
-            />
-          </div>
-          <div>
-            <label className={LABEL_CLASS}>Years Active</label>
+            <label className={LABEL_CLASS}>Years Active (Optional)</label>
             <input
               type="number"
               min={0}
@@ -1667,9 +1645,6 @@ export function ListingVerticalFieldsSection({
               className={INPUT_CLASS}
             />
           </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className={LABEL_CLASS}>Fulfillment / Delivery Note</label>
             <input
@@ -1680,7 +1655,9 @@ export function ListingVerticalFieldsSection({
               className={INPUT_CLASS}
             />
           </div>
+        </div>
 
+        <div className="grid grid-cols-1 gap-3">
           {/* v31a: Multi-Select 2-Level Nested LocalityTreeSelect for Service Areas */}
           <div className="space-y-2">
             <LocalityTreeSelect

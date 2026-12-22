@@ -73,6 +73,10 @@ export interface OwnerListingsPortfolioPanelProps {
   canEditListing?: (listingId: string) => boolean;
   onCreateNew: () => void;
   onPostProperty?: () => void;
+  /** Isolate panel to permanent businesses only or temporary properties only (default 'all' keeps legacy switcher). */
+  segment?: 'all' | 'businesses' | 'properties';
+  /** Optional status variant for the Post Property CTA when segment is 'properties' or 'all'. */
+  postPropertyCase?: 'plan' | 'pass_ready' | 'verifying' | 'pay_per';
   /** v40-N1: short status shown on Post Property (e.g. "1 / 3 Plan", "Pass Ready (1)", "Pay-Per"). */
   postPropertyBadge?: string | null;
   onOpenFeatureSwitchboard?: (listing: Listing) => void;
@@ -260,6 +264,8 @@ export function OwnerListingsPortfolioPanel({
   canEditListing,
   onCreateNew,
   onPostProperty,
+  segment = 'all',
+  postPropertyCase,
   postPropertyBadge = null,
   onOpenFeatureSwitchboard,
   onOpenImport,
@@ -298,9 +304,12 @@ export function OwnerListingsPortfolioPanel({
     });
   };
 
-  const [portfolioTab, setPortfolioTab] = useState<'businesses' | 'properties'>(
-    'businesses'
+  const [internalPortfolioTab, setInternalPortfolioTab] = useState<'businesses' | 'properties'>(
+    segment === 'properties' ? 'properties' : 'businesses'
   );
+  const portfolioTab: 'businesses' | 'properties' =
+    segment === 'all' ? internalPortfolioTab : segment;
+  const setPortfolioTab = setInternalPortfolioTab;
   const [propertyView, setPropertyView] = useState<'all' | 'layouts'>('all');
   const [layoutCount, setLayoutCount] = useState<number | null>(null);
   const [splitterOpen, setSplitterOpen] = useState(false);
@@ -926,14 +935,26 @@ export function OwnerListingsPortfolioPanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-base font-bold text-[var(--ps-text)]">
-              {isStaffMode
-                ? `Assigned Business Listings (${listings.length})`
-                : `My Businesses & Properties (${listings.length})`}
+              {segment === 'businesses'
+                ? isStaffMode
+                  ? `Assigned Business Listings (${permanentBusinessesCount})`
+                  : `My Businesses (${permanentBusinessesCount})`
+                : segment === 'properties'
+                  ? `My Properties (${propertiesCount})`
+                  : isStaffMode
+                    ? `Assigned Business Listings (${listings.length})`
+                    : `My Businesses & Properties (${listings.length})`}
             </h2>
             <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
-              {isStaffMode
-                ? 'Edit permitted operational details, hours, pricing, and media for your delegated listings. Deletion and billing remain owner-only.'
-                : 'Permanent businesses and temporary Real Estate properties are separated cleanly with dedicated quotas, hybrid feature switchboards, and 1-tap property availability controls.'}
+              {segment === 'businesses'
+                ? isStaffMode
+                  ? 'Edit permitted operational details, hours, pricing, and media for your delegated listings. Deletion and billing remain owner-only.'
+                  : 'Permanent storefronts, shops, cafés, print hubs, turfs, halls, hotels, and services with hybrid feature switchboards.'
+                : segment === 'properties'
+                  ? 'Plots, homes, flats, and colony layouts with Pay-Per or Agent slot quotas, 30-day freshness, and 1-tap availability controls.'
+                  : isStaffMode
+                    ? 'Edit permitted operational details, hours, pricing, and media for your delegated listings. Deletion and billing remain owner-only.'
+                    : 'Permanent businesses and temporary Real Estate properties are separated cleanly with dedicated quotas, hybrid feature switchboards, and 1-tap property availability controls.'}
             </p>
           </div>
 
@@ -943,94 +964,123 @@ export function OwnerListingsPortfolioPanel({
                 type="button"
                 onClick={() => void onRefresh()}
                 aria-label="Refresh listings"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
               >
                 <RefreshCw className="h-4 w-4" />
               </button>
             )}
-            {!isStaffMode && onOpenImport && (
+            {!isStaffMode && segment !== 'properties' && onOpenImport && (
               <button
                 type="button"
                 onClick={onOpenImport}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
                 <span>Import XLSX/CSV</span>
               </button>
             )}
-            {!isStaffMode && (
-              <>
-                <button
-                  type="button"
-                  onClick={onCreateNew}
-                  data-testid="portfolio-create-listing-btn"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add Business / Place</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onPostProperty) {
-                      onPostProperty();
-                    } else {
-                      onCreateNew();
-                    }
-                  }}
-                  data-testid="portfolio-post-property-btn"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
-                >
-                  <Home className="h-3.5 w-3.5" />
-                  <span>Post Property</span>
-                  {postPropertyBadge ? (
-                    <span className="rounded-md bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
-                      {postPropertyBadge}
-                    </span>
-                  ) : null}
-                </button>
-              </>
+            {!isStaffMode && segment !== 'properties' && (
+              <button
+                type="button"
+                onClick={onCreateNew}
+                data-testid="portfolio-create-listing-btn"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition-opacity hover:opacity-95 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{segment === 'businesses' ? 'Add Business' : 'Add Business / Place'}</span>
+              </button>
+            )}
+            {!isStaffMode && segment !== 'businesses' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onPostProperty) {
+                    onPostProperty();
+                  } else {
+                    onCreateNew();
+                  }
+                }}
+                data-testid="portfolio-post-property-btn"
+                data-post-property-case={postPropertyCase}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
+                  postPropertyCase === 'pass_ready'
+                    ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-200'
+                    : postPropertyCase === 'verifying'
+                      ? 'border-amber-500/50 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 dark:text-amber-200'
+                      : postPropertyCase === 'pay_per'
+                        ? 'border-violet-500/50 bg-violet-500/12 text-violet-800 hover:bg-violet-500/20 dark:text-violet-200'
+                        : segment === 'properties'
+                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] hover:opacity-95'
+                          : 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20'
+                }`}
+              >
+                {postPropertyCase === 'verifying' ? (
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                ) : postPropertyCase === 'pass_ready' || postPropertyCase === 'pay_per' ? (
+                  <Ticket className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{postPropertyCase === 'verifying' ? 'Payment Verifying' : 'Post Property'}</span>
+                {postPropertyBadge ? (
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                      postPropertyCase === 'pass_ready'
+                        ? 'bg-emerald-600 text-white'
+                        : postPropertyCase === 'pay_per'
+                          ? 'bg-violet-600 text-white'
+                          : segment === 'properties' && !postPropertyCase
+                            ? 'bg-black/15 text-[var(--ps-accent-fg)]'
+                            : 'bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {postPropertyBadge}
+                  </span>
+                ) : null}
+              </button>
             )}
           </div>
         </div>
 
-        {/* Sub-Tabs: My Businesses vs Properties */}
-        <div
-          role="tablist"
-          aria-label="Portfolio Segment"
-          className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={portfolioTab === 'businesses'}
-            data-testid="portfolio-tab-businesses"
-            onClick={() => setPortfolioTab('businesses')}
-            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
-              portfolioTab === 'businesses'
-                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
-                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-            }`}
+        {/* Sub-Tabs: My Businesses vs Properties (only shown when unsegmented) */}
+        {segment === 'all' && (
+          <div
+            role="tablist"
+            aria-label="Portfolio Segment"
+            className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
           >
-            <Building2 className="h-4 w-4 shrink-0" />
-            <span>My Businesses ({permanentBusinessesCount})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={portfolioTab === 'properties'}
-            data-testid="portfolio-tab-properties"
-            onClick={() => setPortfolioTab('properties')}
-            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
-              portfolioTab === 'properties'
-                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
-                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-            }`}
-          >
-            <Home className="h-4 w-4 shrink-0" />
-            <span>Properties ({propertiesCount})</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portfolioTab === 'businesses'}
+              data-testid="portfolio-tab-businesses"
+              onClick={() => setPortfolioTab('businesses')}
+              className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                portfolioTab === 'businesses'
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              <Building2 className="h-4 w-4 shrink-0" />
+              <span>My Businesses ({permanentBusinessesCount})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portfolioTab === 'properties'}
+              data-testid="portfolio-tab-properties"
+              onClick={() => setPortfolioTab('properties')}
+              className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                portfolioTab === 'properties'
+                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs'
+                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              <Home className="h-4 w-4 shrink-0" />
+              <span>Properties ({propertiesCount})</span>
+            </button>
+          </div>
+        )}
 
         {/* v40s: All Properties | Layouts / Colonies switcher + Split Plot Layout CTA */}
         {portfolioTab === 'properties' && !isStaffMode && (
@@ -1210,10 +1260,10 @@ export function OwnerListingsPortfolioPanel({
                 <button
                   type="button"
                   onClick={onCreateNew}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition-opacity hover:opacity-95 cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>Add Business / Place</span>
+                  <span>{segment === 'businesses' ? 'Add Business' : 'Add Business / Place'}</span>
                 </button>
               )}
             </div>
