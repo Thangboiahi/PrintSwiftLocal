@@ -182,6 +182,12 @@ export interface VehicleListingRecord {
   linked_listing_id?: string | null;
   blocked_dates?: string[] | null;
   vehicle_reg_no?: string | null;
+  /** v41d shared vehicle stand / booking counter links */
+  stand_mode?: 'independent' | 'public_stand' | 'booking_counter' | null;
+  transport_stand_id?: string | null;
+  counter_listing_id?: string | null;
+  counter_link_status?: 'not_required' | 'pending_counter_confirm' | 'confirmed_by_counter' | 'declined_by_counter' | null;
+  allow_counter_staff_ops?: boolean | null;
 }
 
 export interface VehicleAvailabilityBlockRecord {

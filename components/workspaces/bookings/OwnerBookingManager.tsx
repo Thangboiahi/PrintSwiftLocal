@@ -52,6 +52,8 @@ import {
   type ScrollableTabItem,
 } from '@/components/workspaces/superadmin/ScrollableTabRail';
 import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBusRoutesManager';
+import { HostedEventConsentCard } from '@/components/events/HostedEventConsentCard';
+import { PartnerVehiclesBoard } from '@/components/vehicles/PartnerVehiclesBoard';
 import {
   LockedBookingSubModulesNote,
   StudyDeskConfigSection,
@@ -2256,6 +2258,17 @@ export function OwnerBookingManager({
           />
         </div>
       </div>
+
+      {/* v41d: Hosted Event Venue Consent & Partner Vehicle Departures Board */}
+      {!isStaffMode && listings.length > 0 && (
+        <HostedEventConsentCard listingIds={listings.map((l) => l.id)} />
+      )}
+      {listings.length > 0 && (
+        <PartnerVehiclesBoard
+          counterListingIds={listings.map((l) => l.id)}
+          isStaffMode={isStaffMode}
+        />
+      )}
 
       {/* Skeletal Loading State (v18b) */}
       {isLoading && (

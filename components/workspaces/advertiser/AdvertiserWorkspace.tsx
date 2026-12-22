@@ -35,6 +35,7 @@ import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
 import { SharedBulletinManager } from '@/components/workspaces/shared/SharedBulletinManager';
+import { EventGateVolunteerManager } from '@/components/events/EventGateVolunteerManager';
 import { useAuth } from '@/lib/auth';
 import { planMatchesSubscribableRole } from '@/lib/auth/role-registry';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
@@ -1334,6 +1335,9 @@ export function AdvertiserWorkspace() {
                   </div>
                 )}
               </div>
+
+              {/* v41d: Event Gate Check-In & Volunteer Delegation (no storefront listing required) */}
+              <EventGateVolunteerManager mode="organizer" />
 
               {/* Optional Cross-Track Business Partner Card — strictly hidden if user already holds the Owner hat */}
               {!hasOwnerHat && (

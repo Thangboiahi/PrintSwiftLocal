@@ -105,6 +105,12 @@ export interface VehicleDetailOwnerMeta {
   vehicleTypeSlug: string | null;
   categoryName?: string | null;
   subcategoryName?: string | null;
+  standName?: string | null;
+  standAddress?: string | null;
+  standLat?: number | null;
+  standLng?: number | null;
+  counterListingId?: string | null;
+  counterListingTitle?: string | null;
 }
 
 interface VehicleReviewItem {
@@ -1638,8 +1644,29 @@ export function VehicleDetailClient({
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ps-text-muted)]">
                     <span className="inline-flex items-center gap-1 font-semibold text-[var(--ps-text)]">
                       <MapPin className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      <span>{vehicle.stand_locality}</span>
+                      <span>{meta.standName || vehicle.stand_locality}</span>
                     </span>
+                    {meta.counterListingId && meta.counterListingTitle && (
+                      <Link
+                        href={`/listing/${encodeURIComponent(meta.counterListingId)}`}
+                        data-testid="vehicle-counter-storefront-pill"
+                        className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/15"
+                      >
+                        <span>Counter: {meta.counterListingTitle}</span>
+                      </Link>
+                    )}
+                    {meta.standName && (
+                      <a
+                        href={`https://www.google.com/maps/dir/?api=1&destination=${meta.standLat ?? vehicle.lat},${meta.standLng ?? vehicle.lng}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="vehicle-stand-directions-pill"
+                        className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15"
+                      >
+                        <Navigation className="h-3 w-3" />
+                        <span>Directions to Stand</span>
+                      </a>
+                    )}
                     <span className="inline-flex items-center gap-1">
                       <Users className="h-3.5 w-3.5" />
                       <span>{vehicle.total_seats} Seats</span>

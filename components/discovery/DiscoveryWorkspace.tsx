@@ -213,6 +213,10 @@ import {
 import { FloatingMapToolbar } from './FloatingMapToolbar';
 import { DraggablePickNDropHandle } from './DraggablePickNDropHandle';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import {
+  VehicleStandDrawer,
+  type StandDrawerVehicle,
+} from '@/components/vehicles/VehicleStandDrawer';
 import { BrandStatusLogo } from '@/components/ui/BrandStatusLogo';
 import { ActiveDrawTool, DrawMeasureToolbox } from './DrawMeasureToolbox';
 import { MapActivityStatus } from '@/components/shared/GlobalStatusPill';
@@ -2377,6 +2381,28 @@ export function DiscoveryWorkspace({
   const [vehicleListings, setVehicleListings] = useState<ExploreVehicleRow[]>(
     []
   );
+  const [transportStandsById, setTransportStandsById] = useState<
+    Record<string, { id: string; name: string; address: string | null; lat: number; lng: number }>
+  >({});
+  const [activeStandDrawer, setActiveStandDrawer] = useState<{
+    standName: string;
+    standAddress?: string | null;
+    lat: number;
+    lng: number;
+    vehicles: StandDrawerVehicle[];
+  } | null>(null);
+  const standClustersByIdRef = useRef<
+    Map<
+      string,
+      {
+        standName: string;
+        standAddress?: string | null;
+        lat: number;
+        lng: number;
+        vehicles: StandDrawerVehicle[];
+      }
+    >
+  >(new Map());
   const [isVehiclesLoading, setIsVehiclesLoading] = useState<boolean>(false);
 
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<
@@ -2591,7 +2617,7 @@ export function DiscoveryWorkspace({
         let vehicleQuery = supabase
           .from('vehicle_listings')
           .select(
-            'id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, corridor_stops, advance_percent, with_driver, thumbnail_url, image_urls, is_active, is_verified, origin_hub_id, vehicle_reg_no, available_seats, owner_id'
+            'id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, corridor_stops, advance_percent, with_driver, thumbnail_url, image_urls, is_active, is_verified, origin_hub_id, vehicle_reg_no, available_seats, owner_id, stand_mode, transport_stand_id, counter_listing_id, counter_link_status'
           )
           .eq('is_active', true);
 
@@ -2599,13 +2625,24 @@ export function DiscoveryWorkspace({
           vehicleQuery = vehicleQuery.eq('origin_hub_id', activeHubId);
         }
 
-        const [hideSample, res] = await Promise.all([
+        const [hideSample, res, standsRes] = await Promise.all([
           fetchHideSampleDataFlag(),
           vehicleQuery
             .order('is_verified', { ascending: false })
             .order('title', { ascending: true })
             .limit(80),
+          supabase
+            .from('transport_stands')
+            .select('id, name, address, lat, lng')
+            .eq('is_active', true),
         ]);
+        if (active && !standsRes.error && Array.isArray(standsRes.data)) {
+          const map: Record<string, { id: string; name: string; address: string | null; lat: number; lng: number }> = {};
+          for (const st of standsRes.data as Array<{ id: string; name: string; address: string | null; lat: number; lng: number }>) {
+            map[st.id] = { id: st.id, name: st.name, address: st.address, lat: Number(st.lat), lng: Number(st.lng) };
+          }
+          setTransportStandsById(map);
+        }
         if (!active || res.error) return;
         const rows = ((res.data || []) as unknown as ExploreVehicleRow[]).filter(
           (v) =>
@@ -5503,12 +5540,18 @@ export function DiscoveryWorkspace({
   );
 
   const isVehicleId = useCallback(
-    (id: string | null | undefined) => Boolean(id && vehicleIdSet.has(id)),
+    (id: string | null | undefined) =>
+      Boolean(id && (vehicleIdSet.has(id) || id.startsWith('stand:'))),
     [vehicleIdSet]
   );
 
   const navigateToVehicleDetail = useCallback(
     (id: string) => {
+      const standCluster = standClustersByIdRef.current.get(id);
+      if (standCluster) {
+        setActiveStandDrawer(standCluster);
+        return;
+      }
       router.push(`/vehicles/${encodeURIComponent(id)}`);
     },
     [router]
@@ -5605,58 +5648,164 @@ export function DiscoveryWorkspace({
   ]);
 
   const normalizedVehicleDirectoryListings = useMemo<ExploreDirectoryListing[]>(
-    () =>
-      filteredVehicleListings
-        .filter((v) => hasValidVehicleCoords(v.lat, v.lng))
-        .map((v) => {
-          const thumbUrl = v.thumbnail_url
-            ? resolveRemoteMediaUrl(v.thumbnail_url) || undefined
-            : undefined;
-          const gallery = Array.isArray(v.image_urls)
-            ? v.image_urls
-                .map((u) => resolveRemoteMediaUrl(u))
-                .filter((u): u is string => Boolean(u))
-            : [];
-          const numericPrice = Number(
-            v.rate_daily_inr ||
+    () => {
+      const validVehicles = filteredVehicleListings.filter((v) =>
+        hasValidVehicleCoords(v.lat, v.lng)
+      );
+      const groups = new Map<string, ExploreVehicleRow[]>();
+      const standalone: ExploreVehicleRow[] = [];
+      for (const v of validVehicles) {
+        const key =
+          v.stand_mode === 'public_stand' && v.transport_stand_id
+            ? `pub:${v.transport_stand_id}`
+            : v.stand_mode === 'booking_counter' &&
+                v.counter_listing_id &&
+                v.counter_link_status === 'confirmed_by_counter'
+              ? `cnt:${v.counter_listing_id}`
+              : null;
+        if (key) {
+          const list = groups.get(key) || [];
+          list.push(v);
+          groups.set(key, list);
+        } else {
+          standalone.push(v);
+        }
+      }
+
+      const clustersMap = new Map<
+        string,
+        {
+          standName: string;
+          standAddress?: string | null;
+          lat: number;
+          lng: number;
+          vehicles: StandDrawerVehicle[];
+        }
+      >();
+      const output: ExploreDirectoryListing[] = [];
+
+      const mapSingleVehicle = (v: ExploreVehicleRow): ExploreDirectoryListing => {
+        const thumbUrl = v.thumbnail_url
+          ? resolveRemoteMediaUrl(v.thumbnail_url) || undefined
+          : undefined;
+        const gallery = Array.isArray(v.image_urls)
+          ? v.image_urls
+              .map((u) => resolveRemoteMediaUrl(u))
+              .filter((u): u is string => Boolean(u))
+          : [];
+        const numericPrice = Number(
+          v.rate_daily_inr ||
+            v.rate_hourly_inr ||
+            v.rate_per_km_inr ||
+            (Array.isArray(v.fixed_routes) && v.fixed_routes[0]?.fare_inr
+              ? v.fixed_routes[0].fare_inr
+              : 0)
+        );
+        return {
+          id: v.id,
+          hub_id: v.origin_hub_id || activeHubId || undefined,
+          ownerId: v.owner_id || '',
+          title: v.title || 'Vehicle',
+          category: 'Vehicles & Fleet' as unknown as ListingCategory,
+          subcategory:
+            v.booking_mode === 'per_seat'
+              ? 'Fixed Route'
+              : v.booking_mode === 'both'
+                ? 'Fixed Route & Charter'
+                : 'Charter / Hire',
+          listing_vertical:
+            'vehicle_fleet' as unknown as Listing['listing_vertical'],
+          locality: v.stand_locality || activeHubName,
+          address: v.stand_locality || activeHubName,
+          coordinates: { lat: Number(v.lat), lng: Number(v.lng) },
+          shortDescription: v.description || formatVehicleRateShort(v),
+          fullDescription: v.description || '',
+          coverImage: thumbUrl,
+          galleryImages: gallery,
+          status: 'published',
+          verificationStatus: v.is_verified ? 'verified_demo' : 'unverified',
+          rating: 0,
+          reviewCount: 0,
+          price: Number.isFinite(numericPrice) ? numericPrice : 0,
+          entityKind: 'vehicle',
+          detailHref: `/vehicles/${encodeURIComponent(v.id)}`,
+          vehicleData: v,
+        } as unknown as ExploreDirectoryListing;
+      };
+
+      for (const [key, group] of groups.entries()) {
+        if (group.length < 2) {
+          output.push(mapSingleVehicle(group[0]));
+          continue;
+        }
+        const first = group[0];
+        const pubStand =
+          key.startsWith('pub:') && first.transport_stand_id
+            ? transportStandsById[first.transport_stand_id]
+            : null;
+        const standName =
+          pubStand?.name || first.stand_locality || 'Shared Transport Stand';
+        const lat = pubStand?.lat ?? Number(first.lat);
+        const lng = pubStand?.lng ?? Number(first.lng);
+        const clusterId = `stand:${key}`;
+        const minFare = group.reduce((min, v) => {
+          const fare = Number(
+            (Array.isArray(v.fixed_routes) && v.fixed_routes[0]?.fare_inr) ||
               v.rate_hourly_inr ||
-              v.rate_per_km_inr ||
-              (Array.isArray(v.fixed_routes) && v.fixed_routes[0]?.fare_inr
-                ? v.fixed_routes[0].fare_inr
-                : 0)
+              v.rate_daily_inr ||
+              0
           );
-          return {
+          if (fare > 0 && (min === 0 || fare < min)) return fare;
+          return min;
+        }, 0);
+        clustersMap.set(clusterId, {
+          standName,
+          standAddress: pubStand?.address || first.stand_locality || null,
+          lat,
+          lng,
+          vehicles: group.map((v) => ({
             id: v.id,
-            hub_id: v.origin_hub_id || activeHubId || undefined,
-            ownerId: v.owner_id || '',
             title: v.title || 'Vehicle',
-            category: 'Vehicles & Fleet' as unknown as ListingCategory,
-            subcategory:
-              v.booking_mode === 'per_seat'
-                ? 'Fixed Route'
-                : v.booking_mode === 'both'
-                  ? 'Fixed Route & Charter'
-                  : 'Charter / Hire',
-            listing_vertical:
-              'vehicle_fleet' as unknown as Listing['listing_vertical'],
-            locality: v.stand_locality || activeHubName,
-            address: v.stand_locality || activeHubName,
-            coordinates: { lat: Number(v.lat), lng: Number(v.lng) },
-            shortDescription: v.description || formatVehicleRateShort(v),
-            fullDescription: v.description || '',
-            coverImage: thumbUrl,
-            galleryImages: gallery,
-            status: 'published',
-            verificationStatus: v.is_verified ? 'verified_demo' : 'unverified',
-            rating: 0,
-            reviewCount: 0,
-            price: Number.isFinite(numericPrice) ? numericPrice : 0,
-            entityKind: 'vehicle',
-            detailHref: `/vehicles/${encodeURIComponent(v.id)}`,
-            vehicleData: v,
-          } as unknown as ExploreDirectoryListing;
-        }),
-    [filteredVehicleListings, activeHubId, activeHubName]
+            category: String(v.vehicle_category || v.booking_mode || 'vehicle'),
+            priceLabel: formatVehicleRateShort(v),
+            seats: v.total_seats,
+          })),
+        });
+        output.push({
+          id: clusterId,
+          hub_id: first.origin_hub_id || activeHubId || undefined,
+          ownerId: first.owner_id || '',
+          title: `${standName} · ${group.length} Vehicles`,
+          category: 'Vehicles & Fleet' as unknown as ListingCategory,
+          subcategory: minFare > 0 ? `Shared Stand · From ₹${minFare}` : 'Shared Stand',
+          listing_vertical:
+            'vehicle_fleet' as unknown as Listing['listing_vertical'],
+          locality: standName,
+          address: pubStand?.address || first.stand_locality || activeHubName,
+          coordinates: { lat, lng },
+          shortDescription: `${group.length} vehicles departing from ${standName}. Tap to pick a vehicle.`,
+          fullDescription: '',
+          coverImage: first.thumbnail_url
+            ? resolveRemoteMediaUrl(first.thumbnail_url) || undefined
+            : undefined,
+          galleryImages: [],
+          status: 'published',
+          verificationStatus: 'verified_demo',
+          rating: 0,
+          reviewCount: 0,
+          price: minFare,
+          entityKind: 'vehicle',
+          vehicleData: first,
+        } as unknown as ExploreDirectoryListing);
+      }
+
+      for (const v of standalone) {
+        output.push(mapSingleVehicle(v));
+      }
+      standClustersByIdRef.current = clustersMap;
+      return output;
+    },
+    [filteredVehicleListings, activeHubId, activeHubName, transportStandsById]
   );
 
   // Search Suggestions (listings, categories, localities across published directory)
@@ -7345,6 +7494,12 @@ export function DiscoveryWorkspace({
   const handleSelectListing = useCallback(
     (listingId: string) => {
       if (suppressNextMapClickAfterLongPressRef.current) return;
+      // v41d: Clicking a clustered Shared Stand / Counter pin opens the Stand Drawer directly
+      const standCluster = standClustersByIdRef.current.get(listingId);
+      if (standCluster && !(isPickNDropOpen || (isPndPickerMode && pndPickerStep !== 'ready'))) {
+        setActiveStandDrawer(standCluster);
+        return;
+      }
       const target = combinedDirectoryLookupPool.find(
         (l) => l && l.id === listingId && hasValidListingCoordinates(l)
       );
@@ -8218,14 +8373,29 @@ export function DiscoveryWorkspace({
                   <Crosshair className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
-              <Link
-                href={detailHref}
-                onClick={(e) => e.stopPropagation()}
-                data-testid={`vehicle-card-view-link-${item.id}`}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity whitespace-nowrap"
-              >
-                <span>View Vehicle</span>
-              </Link>
+              {item.id.startsWith('stand:') ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const cluster = standClustersByIdRef.current.get(item.id);
+                    if (cluster) setActiveStandDrawer(cluster);
+                  }}
+                  data-testid={`vehicle-card-view-link-${item.id}`}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity whitespace-nowrap cursor-pointer"
+                >
+                  <span>View Vehicles</span>
+                </button>
+              ) : (
+                <Link
+                  href={detailHref}
+                  onClick={(e) => e.stopPropagation()}
+                  data-testid={`vehicle-card-view-link-${item.id}`}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity whitespace-nowrap"
+                >
+                  <span>View Vehicle</span>
+                </Link>
+              )}
             </div>
           </div>
         </div>
@@ -12668,6 +12838,16 @@ export function DiscoveryWorkspace({
       <Suspense fallback={null}>
         <ExploreUrlSearchSync onSearchChange={setUrlSearchStr} />
       </Suspense>
+      {/* v41d: Shared Vehicle Stand / Booking Counter Drawer */}
+      <VehicleStandDrawer
+        open={Boolean(activeStandDrawer)}
+        standName={activeStandDrawer?.standName || ''}
+        standAddress={activeStandDrawer?.standAddress}
+        lat={activeStandDrawer?.lat ?? 24.3335}
+        lng={activeStandDrawer?.lng ?? 93.6978}
+        vehicles={activeStandDrawer?.vehicles || []}
+        onClose={() => setActiveStandDrawer(null)}
+      />
     </div>
     </UniversalActionHostOverride>
   );

@@ -88,6 +88,7 @@ import {
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { DeskScannerButton } from '@/components/scanner/DeskScannerButton';
+import { StandCounterPicker } from '@/components/vehicles/StandCounterPicker';
 
 export interface VehicleFleetCalendarManagerProps {
   /** 'listing' | 'calendar' locks to one view (for DriverWorkspace tabs); 'both' renders internal tabs (for OwnerWorkspace) */
@@ -1664,6 +1665,28 @@ export function VehicleFleetCalendarManager({
               lng: p.lng,
             }))}
           />
+
+          {/* v41d: Shared Public Stand / Booking Counter assignment */}
+          {selectedListingId !== 'new' && (() => {
+            const activeVeh = myListings.find((v) => v.id === selectedListingId);
+            if (!activeVeh) return null;
+            return (
+              <StandCounterPicker
+                key={activeVeh.id}
+                vehicle={{
+                  id: activeVeh.id,
+                  title: activeVeh.title,
+                  origin_hub_id: activeVeh.origin_hub_id,
+                  stand_mode: activeVeh.stand_mode,
+                  transport_stand_id: activeVeh.transport_stand_id,
+                  counter_listing_id: activeVeh.counter_listing_id,
+                  counter_link_status: activeVeh.counter_link_status,
+                  allow_counter_staff_ops: activeVeh.allow_counter_staff_ops,
+                }}
+                onUpdated={() => void loadFleetData()}
+              />
+            );
+          })()}
 
           <div>
             <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">

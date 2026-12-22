@@ -388,6 +388,31 @@ export function BulletinComposerModal({
   const [venueCoords, setVenueCoords] = useState<LatLngPoint>(
     CHURACHANDPUR_FALLBACK_CENTER
   );
+  // v41d: Flexible decoupled Event composer state (only rendered when category === 'event')
+  const [eventVenueMode, setEventVenueMode] = useState<'listed' | 'custom'>('listed');
+  const [eventHostListingId, setEventHostListingId] = useState('');
+  const [hubVenuesList, setHubVenuesList] = useState<Array<{ id: string; title: string; locality: string | null }>>([]);
+  const [eventTicketingMode, setEventTicketingMode] = useState<'info_free_gate' | 'external_link' | 'native_ddoodle'>('info_free_gate');
+  const [eventExternalTicketUrl, setEventExternalTicketUrl] = useState('');
+  const [eventStartsAt, setEventStartsAt] = useState('');
+  const [eventTiers, setEventTiers] = useState<Array<{ name: string; price_inr: string; capacity: string }>>([
+    { name: 'Free RSVP', price_inr: '0', capacity: '50' },
+  ]);
+
+  useEffect(() => {
+    if (!isOpen || category !== 'event' || !isSupabaseConfigured() || hubVenuesList.length > 0) return;
+    void supabase
+      .from('listings')
+      .select('id, title, locality')
+      .eq('status', 'published')
+      .order('title')
+      .limit(80)
+      .then(({ data }) => {
+        if (Array.isArray(data)) {
+          setHubVenuesList(data as Array<{ id: string; title: string; locality: string | null }>);
+        }
+      });
+  }, [isOpen, category, hubVenuesList.length]);
 
   // Touched & submit state for strict touch/blur + submit validation
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -1206,6 +1231,32 @@ export function BulletinComposerModal({
         ? activeOfficialInstitution.id
         : linkedListingId || null;
 
+      const eventFlexFields: Record<string, unknown> =
+        category === 'event'
+          ? {
+              venue_link_mode:
+                eventVenueMode === 'listed' && eventHostListingId
+                  ? 'listed_venue_soft'
+                  : 'custom_location',
+              host_listing_id:
+                eventVenueMode === 'listed' && eventHostListingId
+                  ? eventHostListingId
+                  : null,
+              custom_venue_name:
+                eventVenueMode === 'custom' ? venueLabel.trim() || null : null,
+              custom_venue_lat: eventVenueMode === 'custom' && includeVenuePin ? venueCoords.lat : null,
+              custom_venue_lng: eventVenueMode === 'custom' && includeVenuePin ? venueCoords.lng : null,
+              ticketing_mode: eventTicketingMode,
+              external_ticket_url:
+                eventTicketingMode === 'external_link'
+                  ? eventExternalTicketUrl.trim() || null
+                  : null,
+              event_starts_at: eventStartsAt
+                ? new Date(`${eventStartsAt}:00+05:30`).toISOString()
+                : null,
+            }
+          : {};
+
       const basePayload: Record<string, unknown> = {
         title: title.trim(),
         category,
@@ -1216,6 +1267,7 @@ export function BulletinComposerModal({
         contact_channels: contactChannels,
         linked_listing_id: resolvedLinkedListingId,
         expires_at: expiresIso,
+        ...eventFlexFields,
       };
 
       const venueColumns: Record<string, unknown> = includeVenuePin
@@ -1332,6 +1384,21 @@ export function BulletinComposerModal({
       }
 
       await bindBulletinPhotos(String(insertRes.data.id));
+      // v41d: Persist ticket tiers when publishing a native DD oodle ticketed event
+      if (category === 'event' && eventTicketingMode === 'native_ddoodle') {
+        const cleanTiers = eventTiers
+          .filter((t) => t.name.trim())
+          .map((t, idx) => ({
+            event_id: String(insertRes.data!.id),
+            name: t.name.trim(),
+            price_inr: Math.max(0, Number(t.price_inr) || 0),
+            capacity: Math.max(1, Number(t.capacity) || 50),
+            sort_order: idx,
+          }));
+        if (cleanTiers.length > 0) {
+          await supabase.from('event_ticket_tiers').insert(cleanTiers);
+        }
+      }
       stagedFlyers.clearAll();
       if (requiresPayPerPublish) {
         setPayPerPostTarget({
@@ -1801,6 +1868,172 @@ export function BulletinComposerModal({
                 })}
               </div>
             </div>
+
+            {/* v41d: Progressive Event Venue & Ticketing Setup (strictly event-only) */}
+            {category === 'event' && (
+              <div
+                data-testid="event-flexible-setup-card"
+                className="rounded-2xl border border-violet-500/30 bg-violet-500/5 p-3.5 space-y-3"
+              >
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-extrabold text-[var(--ps-text)]">
+                    Where is this event?
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1">
+                    {(['listed', 'custom'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          setEventVenueMode(m);
+                          setIncludeVenuePin(m === 'custom');
+                        }}
+                        data-testid={`event-venue-mode-${m}`}
+                        className={`min-h-[40px] rounded-lg px-2 text-xs font-bold transition cursor-pointer ${
+                          eventVenueMode === m
+                            ? 'bg-violet-600 text-white'
+                            : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        {m === 'listed' ? 'Listed Venue' : 'Open / Custom Ground'}
+                      </button>
+                    ))}
+                  </div>
+                  {eventVenueMode === 'listed' && (
+                    <CustomSelectModal
+                      label="Pick a Hosted Venue (Publishes Immediately)"
+                      value={eventHostListingId}
+                      onChange={(val) => {
+                        setEventHostListingId(val);
+                        const match = hubVenuesList.find((v) => v.id === val);
+                        if (match) setVenueLabel(match.title);
+                      }}
+                      placeholder="Select hall, turf, or cafe…"
+                      options={hubVenuesList.map((v) => ({
+                        value: v.id,
+                        label: v.title,
+                        description: v.locality || undefined,
+                      }))}
+                      testId="event-host-venue-select"
+                    />
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-extrabold text-[var(--ps-text)]">
+                    Tickets &amp; Entry Mode
+                  </label>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1">
+                    {([
+                      { id: 'info_free_gate', label: 'Free Gate' },
+                      { id: 'external_link', label: 'Ext. Link' },
+                      { id: 'native_ddoodle', label: 'DD oodle' },
+                    ] as const).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setEventTicketingMode(t.id)}
+                        data-testid={`event-ticketing-mode-${t.id}`}
+                        className={`min-h-[40px] rounded-lg px-2 text-[11px] font-bold transition cursor-pointer ${
+                          eventTicketingMode === t.id
+                            ? 'bg-violet-600 text-white'
+                            : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {eventTicketingMode === 'external_link' && (
+                    <input
+                      type="url"
+                      value={eventExternalTicketUrl}
+                      onChange={(e) => setEventExternalTicketUrl(e.target.value)}
+                      placeholder="https://... or WhatsApp registration link"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+                    />
+                  )}
+
+                  {eventTicketingMode === 'native_ddoodle' && (
+                    <div className="space-y-2">
+                      {eventTiers.map((tier, idx) => (
+                        <div key={idx} className="grid grid-cols-12 gap-1.5">
+                          <input
+                            type="text"
+                            value={tier.name}
+                            onChange={(e) =>
+                              setEventTiers((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, name: e.target.value } : row))
+                              )
+                            }
+                            placeholder="Tier (e.g. VIP)"
+                            className="col-span-5 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs text-[var(--ps-text)]"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            value={tier.price_inr}
+                            onChange={(e) =>
+                              setEventTiers((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, price_inr: e.target.value } : row))
+                              )
+                            }
+                            placeholder="₹0"
+                            className="col-span-3 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs text-[var(--ps-text)]"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            value={tier.capacity}
+                            onChange={(e) =>
+                              setEventTiers((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, capacity: e.target.value } : row))
+                              )
+                            }
+                            placeholder="Cap"
+                            className="col-span-3 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs text-[var(--ps-text)]"
+                          />
+                          {eventTiers.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setEventTiers((prev) => prev.filter((_, i) => i !== idx))}
+                              className="col-span-1 flex min-h-[40px] items-center justify-center rounded-lg border border-[var(--ps-border)] text-rose-600 cursor-pointer"
+                              aria-label="Remove tier"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {eventTiers.length < 4 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEventTiers((prev) => [...prev, { name: 'VIP Pass', price_inr: '500', capacity: '50' }])
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-dashed border-violet-500/40 px-3 text-[11px] font-bold text-violet-700 dark:text-violet-300 cursor-pointer"
+                        >
+                          + Add Ticket Tier
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <CustomDateTimeInput
+                    id="event-starts-at-input"
+                    label="Event Start Date & Time (Optional)"
+                    mode="datetime"
+                    value={eventStartsAt}
+                    onChange={setEventStartsAt}
+                    placeholder="Pick start date & time"
+                    clearable
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Title */}
             <div className="space-y-1">

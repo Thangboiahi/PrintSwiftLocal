@@ -37,6 +37,22 @@ interface HydratedTurfBooking extends ResourceBooking {
   resource_vertical?: string;
 }
 
+interface EventTicketPassRow {
+  id: string;
+  ticket_code: string;
+  event_id: string;
+  qty: number;
+  unit_price_inr: number;
+  total_amount_inr: number;
+  status: string;
+  event_title?: string;
+  tier_name?: string;
+  host_listing_id?: string | null;
+  venue_label?: string | null;
+  event_starts_at?: string | null;
+  otp?: string | null;
+}
+
 function getTicketBadge(status: string): { label: string; cls: string } {
   switch (status) {
     case 'confirmed':
@@ -78,6 +94,7 @@ export function MyTicketsPassesTab() {
   const { user } = useAuth();
   const [busTickets, setBusTickets] = useState<BusTicketBookingRecord[]>([]);
   const [turfBookings, setTurfBookings] = useState<HydratedTurfBooking[]>([]);
+  const [eventTickets, setEventTickets] = useState<EventTicketPassRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -91,7 +108,7 @@ export function MyTicketsPassesTab() {
 
     setIsLoading(true);
     try {
-      const [busRes, turfRes] = await Promise.all([
+      const [busRes, turfRes, evtRes] = await Promise.all([
         supabase
           .from('bus_ticket_bookings')
           .select(
@@ -118,7 +135,60 @@ export function MyTicketsPassesTab() {
           .eq('customer_id', user.id)
           .order('created_at', { ascending: false })
           .limit(30),
+        supabase
+          .from('event_tickets')
+          .select(
+            `
+            id, ticket_code, event_id, qty, unit_price_inr, total_amount_inr, status,
+            bulletins:event_id ( title, host_listing_id, venue_label, custom_venue_name, event_starts_at ),
+            event_ticket_tiers:tier_id ( name )
+          `
+          )
+          .eq('buyer_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(30),
       ]);
+
+      if (!evtRes.error && Array.isArray(evtRes.data)) {
+        const mappedEvt: EventTicketPassRow[] = (
+          evtRes.data as Array<Record<string, unknown>>
+        ).map((row) => {
+          const b = row.bulletins as Record<string, unknown> | null;
+          const t = row.event_ticket_tiers as Record<string, unknown> | null;
+          return {
+            id: String(row.id),
+            ticket_code: String(row.ticket_code || ''),
+            event_id: String(row.event_id || ''),
+            qty: Number(row.qty || 1),
+            unit_price_inr: Number(row.unit_price_inr || 0),
+            total_amount_inr: Number(row.total_amount_inr || 0),
+            status: String(row.status || 'pending_payment'),
+            event_title: b?.title ? String(b.title) : 'Community Event',
+            tier_name: t?.name ? String(t.name) : 'Event Pass',
+            host_listing_id: b?.host_listing_id ? String(b.host_listing_id) : null,
+            venue_label: (b?.custom_venue_name || b?.venue_label)
+              ? String(b?.custom_venue_name || b?.venue_label)
+              : null,
+            event_starts_at: b?.event_starts_at ? String(b.event_starts_at) : null,
+            otp: null,
+          };
+        });
+        const evtIds = mappedEvt.map((x) => x.id);
+        if (evtIds.length > 0) {
+          const { data: otpRows } = await supabase
+            .from('event_ticket_otps')
+            .select('ticket_id, otp_display')
+            .in('ticket_id', evtIds);
+          const otpMap = new Map<string, string>();
+          for (const r of (otpRows || []) as Array<{ ticket_id?: string; otp_display?: string }>) {
+            if (r.ticket_id && r.otp_display) otpMap.set(r.ticket_id, r.otp_display);
+          }
+          for (const item of mappedEvt) item.otp = otpMap.get(item.id) || null;
+        }
+        setEventTickets(mappedEvt);
+      } else {
+        setEventTickets([]);
+      }
 
       if (!busRes.error && Array.isArray(busRes.data)) {
         const mappedBus: BusTicketBookingRecord[] = (
@@ -263,7 +333,7 @@ export function MyTicketsPassesTab() {
     return <BookingsGridSkeleton count={4} />;
   }
 
-  const totalCount = busTickets.length + turfBookings.length;
+  const totalCount = busTickets.length + turfBookings.length + eventTickets.length;
 
   return (
     <div data-testid="my-tickets-passes-tab" className="space-y-5">
@@ -425,6 +495,104 @@ export function MyTicketsPassesTab() {
             </section>
           )}
 
+          {/* v41d: DECOUPLED FLEXIBLE EVENT TICKETS & PASSES */}
+          {eventTickets.length > 0 && (
+            <section className="space-y-3" data-testid="my-flexible-event-tickets">
+              <div className="flex items-center gap-2">
+                <Ticket className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Community Event Passes ({eventTickets.length})
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {eventTickets.map((tk) => {
+                  const badge = getTicketBadge(tk.status);
+                  const qrValue = `/q/e/${encodeURIComponent(tk.ticket_code)}${tk.otp ? `?o=${encodeURIComponent(tk.otp)}` : ''}`;
+                  return (
+                    <article
+                      key={tk.id}
+                      data-testid={`my-event-ticket-${tk.ticket_code}`}
+                      className="rounded-2xl border border-violet-500/25 bg-[var(--ps-surface)] p-4 space-y-3 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-mono text-xs font-black text-violet-700 dark:text-violet-300">
+                            {tk.ticket_code}
+                          </span>
+                          <span className="ml-1.5 rounded bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-bold uppercase text-violet-700 dark:text-violet-300">
+                            {tk.tier_name} · ×{tk.qty}
+                          </span>
+                          <h4 className="mt-0.5 text-sm font-extrabold text-[var(--ps-text)] truncate">
+                            {tk.event_title}
+                          </h4>
+                          {tk.venue_label && (
+                            <p className="text-[11px] text-[var(--ps-text-muted)] truncate flex items-center gap-1">
+                              <MapPin className="h-3 w-3 shrink-0" />
+                              {tk.venue_label}
+                            </p>
+                          )}
+                        </div>
+                        <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0 ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                      </div>
+
+                      {tk.otp && tk.status !== 'cancelled' && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-500/8 px-3 py-2.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="rounded-lg bg-white p-1 border border-violet-500/20 shrink-0">
+                              <InlineQrCode
+                                value={qrValue}
+                                size={64}
+                                margin={1}
+                                label={`Event pass QR for ${tk.ticket_code}`}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="flex items-center gap-1 text-[10px] font-bold uppercase text-violet-800 dark:text-violet-300">
+                                <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                                <span>Gate Entry OTP</span>
+                              </p>
+                              <p className="font-mono text-lg font-black tracking-[0.2em] text-[var(--ps-text)]">
+                                {tk.otp}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyOtp(tk.id, tk.otp!)}
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-violet-500/35 bg-[var(--ps-surface)] px-3 text-[11px] font-bold text-violet-800 dark:text-violet-200 cursor-pointer"
+                          >
+                            {copiedId === tk.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                            <span>{copiedId === tk.id ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <Link
+                          href={`/bulletin?post=${encodeURIComponent(tk.event_id)}`}
+                          className="inline-flex min-h-[40px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-bold text-[var(--ps-text)] hover:border-violet-500"
+                        >
+                          Event Details
+                        </Link>
+                        {tk.host_listing_id && (
+                          <Link
+                            href={`/listing/${encodeURIComponent(tk.host_listing_id)}`}
+                            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-bold text-[var(--ps-text)] hover:border-emerald-500"
+                          >
+                            <MapPin className="h-3 w-3 text-emerald-600" />
+                            Venue &amp; Directions
+                          </Link>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* TURF & VENUE BOOKINGS */}
           {turfBookings.length > 0 && (
             <section className="space-y-3">
@@ -561,6 +729,22 @@ export function MyTicketsPassesTab() {
                           </button>
                         </div>
                       )}
+
+                      {/* v41d: 1-tap Host Public Event Here for confirmed venue/hall bookings */}
+                      {!isEventTicket &&
+                        bk.booking_status === 'confirmed' &&
+                        bk.listing_id && (
+                          <div className="pt-1">
+                            <Link
+                              href={`/workspace/advertiser?hostBookingId=${encodeURIComponent(bk.id)}&listingId=${encodeURIComponent(bk.listing_id)}`}
+                              data-testid={`host-public-event-btn-${bk.booking_code}`}
+                              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-violet-500/35 bg-violet-500/10 px-3 text-xs font-extrabold text-violet-800 dark:text-violet-300 hover:bg-violet-500/15"
+                            >
+                              <Ticket className="h-3.5 w-3.5" />
+                              <span>Host Public Event Here →</span>
+                            </Link>
+                          </div>
+                        )}
                     </article>
                   );
                 })}

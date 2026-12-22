@@ -62,6 +62,8 @@ import { RichTextDisplay } from '@/components/ui/RichTextEditor';
 import { DaywiseHoursSheet } from '@/components/shared/DaywiseHoursSheet';
 import { type PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { BookingServiceCard } from '@/components/verticals/bookings/BookingServiceCard';
+import { VenueHostedEventsStrip } from '@/components/events/VenueHostedEventsStrip';
+import { CounterDeparturesSection } from '@/components/vehicles/CounterDeparturesSection';
 import { HotelServiceCard } from '@/components/verticals/hotels/HotelServiceCard';
 import { RealEstateDetailClient } from '@/components/verticals/real-estate/RealEstateDetailClient';
 import { RestaurantMenuClient } from '@/components/verticals/restaurants/RestaurantMenuClient';
@@ -2386,6 +2388,10 @@ export default async function ListingDetailPage({
             </div>
           </section>
         )}
+
+        {/* v41d: Confirmed third-party hosted events & operating partner vehicles */}
+        <VenueHostedEventsStrip listingId={listing.id} />
+        <CounterDeparturesSection listingId={listing.id} />
 
         {/* v38d: sticky tabs directly below the header card — Primary · About & Hours · Reviews */}
         <ListingDetailTabs tabs={listingDetailTabs} initialTab={requestedTab} />
