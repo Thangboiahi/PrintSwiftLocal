@@ -30,9 +30,7 @@ export default function AboutPage() {
           .join(', ')
       : 'New Lamka, Tuibong, Rengkai, Zenhang Lamka, Hiangtam Lamka, and Pearsonmun';
 
-  const mapsHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    `${office.lat},${office.lng}`
-  )}`;
+  const mapsHref = `/explore?routeTo=${office.lat.toFixed(6)},${office.lng.toFixed(6)}&routeName=${encodeURIComponent(`${appName} District Office`)}`;
 
   return (
     <div className="w-full bg-[var(--ps-bg)] text-[var(--ps-text)] px-4 pt-2 pb-16 sm:px-6 lg:px-8">
@@ -78,25 +76,31 @@ export default function AboutPage() {
             {tagline}
           </h1>
           <p className="text-sm sm:text-base leading-relaxed text-[var(--ps-text-muted)]">
-            {appName} connects residents, visitors, property seekers, drivers,
-            and local enterprises across Lamka and Churachandpur District
-            through an interactive geospatial directory, marketplace, Pick N
-            Drop courier desk, vehicle bookings, and verified community
-            bulletin.
+            {appName} brings together all 7 essentials of Lamka and Churachandpur
+            District in one fast, mobile-first platform: local shops, menus &amp;
+            Counter POS, multi-court turfs &amp; multi-floor study halls, halls
+            &amp; stays, standalone vehicles with ordered waypoints &amp; shared
+            stands, Print &amp; Digital with a 48-hour private PDF vault, Real
+            Estate with 360° tours &amp; colony layouts, flexible community
+            events, Pick N Drop courier dispatch, and a zero-ad Civic &amp;
+            Emergency Directory — all with in-app map directions and QR-embedded
+            WhatsApp share cards.
           </p>
         </section>
 
-        {/* Mission & District Focus */}
+        {/* All 7 Ecosystem Pillars */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 space-y-2">
             <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
               <MapPin className="h-4 w-4" />
             </div>
             <h2 className="text-sm font-bold text-[var(--ps-text)]">
-              Hyper-Local Precision
+              In-App Map &amp; Shared Stands
             </h2>
             <p className="text-xs leading-relaxed text-[var(--ps-text-muted)]">
-              Tailored for Churachandpur localities including {localityPreview}.
+              Explore {localityPreview} with live in-app directions, clustered
+              public vehicle stands (Tuibong, Lamka Bazar, New Lamka), and
+              intercity waypoint fares.
             </p>
           </div>
 
@@ -105,12 +109,12 @@ export default function AboutPage() {
               <Globe className="h-4 w-4" />
             </div>
             <h2 className="text-sm font-bold text-[var(--ps-text)]">
-              Mandatory 360° Property Media
+              360° Tours, Turfs &amp; Study Halls
             </h2>
             <p className="text-xs leading-relaxed text-[var(--ps-text-muted)]">
-              Every published real-estate listing enforces verified 2:1
-              equirectangular 360° panoramas and canonical square-metre (m²)
-              area reporting.
+              Preview land plots and colony layouts in 360°, book multi-court
+              turfs with recurring weekly slots, or pick exact desks on 2D
+              multi-floor study hall maps.
             </p>
           </div>
 
@@ -119,11 +123,12 @@ export default function AboutPage() {
               <ShieldCheck className="h-4 w-4" />
             </div>
             <h2 className="text-sm font-bold text-[var(--ps-text)]">
-              Multi-Role Governance
+              Protected UPI &amp; Zero-Ad Civic Help
             </h2>
             <p className="text-xs leading-relaxed text-[var(--ps-text-muted)]">
-              Dedicated workspaces for Listing Owners, Drivers, Delegated Staff,
-              and a 7-role Administrative Verification &amp; Moderation Centre.
+              Online orders and tickets use Protected UPI alongside direct
+              offline cash/UPI logs, a 48-hour auto-purged private print vault,
+              and a permanently ad-free offline Civic Directory.
             </p>
           </div>
         </section>
@@ -140,15 +145,13 @@ export default function AboutPage() {
                 District Office &amp; Support Desk
               </h2>
             </div>
-            <a
+            <Link
               href={mapsHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="h-8 px-3 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-accent)] inline-flex items-center gap-1.5 hover:bg-[var(--ps-surface-alt)] transition-colors"
+              className="min-h-[44px] px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-xs font-semibold text-[var(--ps-accent)] inline-flex items-center gap-1.5 hover:bg-[var(--ps-surface-alt)] transition-colors"
             >
-              <span>Open in Google Maps</span>
+              <span>In-App Directions</span>
               <ExternalLink className="w-3.5 h-3.5" />
-            </a>
+            </Link>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs text-[var(--ps-text-muted)]">

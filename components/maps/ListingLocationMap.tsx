@@ -580,9 +580,7 @@ export function ListingLocationMap({
   const mapsApiKey = getPublicGoogleMapsApiKey();
   const hasMapsKey = mapsApiKey.length > 5;
 
-  const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-    `${center.lat},${center.lng}`
-  )}`;
+  const directionsUrl = `/explore?routeTo=${center.lat.toFixed(6)},${center.lng.toFixed(6)}&routeName=${encodeURIComponent(title || 'Location')}&listing=${encodeURIComponent(listingId)}`;
 
   const exploreHref =
     exploreHrefOverride !== undefined
@@ -809,14 +807,11 @@ export function ListingLocationMap({
           {(showExactPin || hasPolygon) && (
             <a
               href={directionsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
               data-testid="map-get-directions-btn"
               className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 text-xs font-bold text-[var(--btn-primary-fg)] hover:opacity-95 transition-opacity"
             >
               <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Directions</span>
-              <ExternalLink className="h-3 w-3 opacity-80" aria-hidden="true" />
             </a>
           )}
         </div>

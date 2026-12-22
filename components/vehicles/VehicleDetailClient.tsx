@@ -51,6 +51,7 @@ import {
   normalizePhoneToE164,
 } from '@/components/ui/PhoneInput';
 import { useShare } from '@/components/ui/ShareSheetModal';
+import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
@@ -1656,16 +1657,19 @@ export function VehicleDetailClient({
                       </Link>
                     )}
                     {meta.standName && (
-                      <a
-                        href={`https://www.google.com/maps/dir/?api=1&destination=${meta.standLat ?? vehicle.lat},${meta.standLng ?? vehicle.lng}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <Link
+                        href={buildInAppDirectionsUrl({
+                          lat: meta.standLat ?? vehicle.lat,
+                          lng: meta.standLng ?? vehicle.lng,
+                          label: meta.standName,
+                          vehicleId: vehicle.id,
+                        })}
                         data-testid="vehicle-stand-directions-pill"
                         className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15"
                       >
                         <Navigation className="h-3 w-3" />
                         <span>Directions to Stand</span>
-                      </a>
+                      </Link>
                     )}
                     <span className="inline-flex items-center gap-1">
                       <Users className="h-3.5 w-3.5" />

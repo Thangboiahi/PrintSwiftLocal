@@ -26,6 +26,21 @@ export const metadata: Metadata = {
       'Compare unified DD oodle plans with transparent monthly, quarterly, and yearly billing.',
     type: 'website',
     url: '/pricing',
+    images: [
+      {
+        url: '/api/og/share?title=Partner%20Plans%20%26%20Pricing&subtitle=Shops%2C%20Food%2C%20Turfs%2C%20Vehicles%2C%20Real%20Estate%20%26%20Organizers&badge=DD%20oodle%20Pricing&url=/pricing',
+        width: 1200,
+        height: 630,
+        alt: 'DD oodle Partner Plans & Pricing',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Pricing & Subscription Plans | DD oodle',
+    images: [
+      '/api/og/share?title=Partner%20Plans%20%26%20Pricing&subtitle=Shops%2C%20Food%2C%20Turfs%2C%20Vehicles%2C%20Real%20Estate%20%26%20Organizers&badge=DD%20oodle%20Pricing&url=/pricing',
+    ],
   },
 };
 

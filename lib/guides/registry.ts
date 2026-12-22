@@ -578,6 +578,24 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     ],
     faqs: [
       {
+        id: 'cust-faq-directions-qr',
+        question: 'How do in-app map directions and QR WhatsApp share cards work?',
+        answer:
+          'Every Directions button opens the route directly inside Explore with your origin, destination pin, and route line—plus a switch to Pick N Drop or Open in Google Maps. Every Share button shows a branded DD oodle QR card you can send on WhatsApp or download as PNG.',
+        keywords: ['directions', 'map', 'route', 'google maps', 'share', 'whatsapp', 'qr', 'qr card'],
+        deepLinkUrl: '/explore',
+        deepLinkLabel: 'Open Explore Map',
+      },
+      {
+        id: 'cust-faq-study-hall',
+        question: 'How do multi-floor study hall 2D desk bookings work?',
+        answer:
+          'Open any study hall on Bookings to pick a floor or room, view amenities (AC, Wi-Fi, power), and choose your exact desk on the interactive 2D map. Day, weekly, and monthly passes automatically block duplicate bookings for that desk.',
+        keywords: ['study hall', 'desk', '2d', 'seat map', 'reading room', 'monthly pass'],
+        deepLinkUrl: '/bookings',
+        deepLinkLabel: 'Browse Study Halls',
+      },
+      {
         id: 'cust-faq-otp',
         question: 'Where do I find my pickup, dropoff, print, venue check-in, or 4-digit bus boarding OTP?',
         answer:
@@ -1650,10 +1668,19 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
     ],
     faqs: [
       {
-        id: 'host-faq-escrow-otp',
-        question: 'When does venue or hotel booking escrow unlock, and what happens if Check-In OTP attempts fail?',
+        id: 'host-faq-paid-offline',
+        question: 'How do I confirm a booking paid offline and use the Two-Bucket Ledger?',
         answer:
-          'Venue and hotel booking escrow moves from Locked → Eligible automatically as soon as you or your staff verify the customer’s Check-In OTP (marking the booking Checked In). If you mark any remaining balance collected at the venue, payment updates to direct-paid confirmed. Up to 5 OTP attempts are allowed before a 15-minute security lockout, and operators cannot reset or overwrite the customer’s OTP.',
+          'Use Walk-In / Phone Block to lock single or recurring slots in 2 taps (Cash, Direct UPI, External/Paper are optional). Only the Business Owner—never delegated staff—can click Paid Offline on a pending online booking, cancelling stale online proofs and keeping Direct & Offline totals separate from Protected UPI settlements.',
+        keywords: ['paid offline', 'offline', 'walk-in', 'two bucket', 'ledger', 'cash', 'direct upi', 'recurring'],
+        deepLinkUrl: '/guides',
+        deepLinkLabel: 'Read Host Guide',
+      },
+      {
+        id: 'host-faq-escrow-otp',
+        question: 'When does venue or hotel Protected UPI payout unlock, and what happens if Check-In OTP attempts fail?',
+        answer:
+          'Venue and hotel Protected UPI payout moves from Locked → Eligible automatically as soon as you or your staff verify the customer’s Check-In OTP (marking the booking Checked In). If you mark any remaining balance collected at the venue, payment updates to direct-paid confirmed. Up to 5 OTP attempts are allowed before a 15-minute security lockout, and operators cannot reset or overwrite the customer’s OTP.',
         keywords: ['escrow', 'locked', 'eligible', 'check-in', 'otp', '5 attempts', '15-minute', 'lockout', 'direct-paid confirmed'],
         deepLinkUrl: '/workspace/owner',
         deepLinkLabel: 'Open Bookings Desk',
@@ -1873,6 +1900,15 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
     ],
     faqs: [
+      {
+        id: 'bus-faq-shared-stand',
+        question: 'How do shared vehicle stands, booking counters, and bulk schedules work?',
+        answer:
+          'Choose Independent Pin, Public Stand (e.g. Tuibong Stand, Lamka Bazar Stand), or an opt-in Booking Counter. Explore clusters 2+ vehicles at the same stand into one clean pin. Use Bulk Generate on any route to schedule 7/14/30 days of departures—and linked return legs—in one tap.',
+        keywords: ['shared stand', 'stand', 'tuibong', 'booking counter', 'bulk', 'schedule', 'waypoints', 'return leg'],
+        deepLinkUrl: '/explore?vertical=vehicle_fleet',
+        deepLinkLabel: 'Explore Vehicle Stands',
+      },
       {
         id: 'bus-faq-boarding-otp',
         question: 'Can a bus owner or staff create a boarding OTP or board an unpaid ticket?',
@@ -2247,6 +2283,15 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
       },
     ],
     faqs: [
+      {
+        id: 'bul-faq-flexible-events',
+        question: 'How do Advertisers & Organizers run flexible ticketed events without owning a venue?',
+        answer:
+          'Create an event from your Advertiser & Organizer Desk using a booked hall, a soft-linked listed venue (with 1-tap Venue Owner confirmation), or an open ground. Pick Free at Gate, External Ticket Link, or Native DD oodle Tickets—log offline paper/counter sales and invite temporary gate scanner volunteers with zero billing access.',
+        keywords: ['organizer', 'event', 'flexible', 'ticket', 'volunteer', 'gate scanner', 'venue', 'advertiser', 'offline sale'],
+        deepLinkUrl: '/bookings?tab=events',
+        deepLinkLabel: 'Browse Community Events',
+      },
       {
         id: 'bul-faq-images',
         question: 'How many flyers or photos can I attach to a Bulletin post?',

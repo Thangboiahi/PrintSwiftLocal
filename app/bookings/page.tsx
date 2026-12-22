@@ -19,9 +19,9 @@ export const metadata: Metadata = {
     siteName: 'DD oodle',
     images: [
       {
-        url: '/icons/icon-512x512.png',
-        width: 512,
-        height: 512,
+        url: '/api/og/share?title=Scheduled%20Bookings%20Hub&subtitle=Buses%2C%20Turfs%2C%20Study%20Halls%2C%20Events%2C%20Stays%20%26%20Tables&badge=DD%20oodle%20Bookings&url=/bookings',
+        width: 1200,
+        height: 630,
         alt: 'DD oodle Scheduled Bookings Hub',
       },
     ],
@@ -31,7 +31,9 @@ export const metadata: Metadata = {
     title: 'Scheduled Bookings Hub — DD oodle',
     description:
       'Book inter-hub buses, Bolero/Sumo seats, turfs, stays, upcoming events, and tables with live hourly, week, and month schedules.',
-    images: ['/icons/icon-512x512.png'],
+    images: [
+      '/api/og/share?title=Scheduled%20Bookings%20Hub&subtitle=Buses%2C%20Turfs%2C%20Study%20Halls%2C%20Events%2C%20Stays%20%26%20Tables&badge=DD%20oodle%20Bookings&url=/bookings',
+    ],
   },
 };
 

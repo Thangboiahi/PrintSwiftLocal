@@ -440,7 +440,7 @@ function RoleGuidesHubInner() {
       : 'DD oodle Help Hub • All 8 Roles';
 
   return (
-    <main className="min-h-screen bg-[var(--ps-bg)] text-[var(--ps-text)] pb-24">
+    <main className="min-h-screen w-full max-w-full min-w-0 overflow-x-clip bg-[var(--ps-bg)] text-[var(--ps-text)] pb-24">
       {/* Top Hero & Search Header */}
       <section className="border-b border-[var(--ps-border)] bg-[var(--ps-surface)]">
         <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8 space-y-4">
@@ -532,7 +532,7 @@ function RoleGuidesHubInner() {
               role="tablist"
               aria-label="Select Role Guide"
               data-testid="guides-role-switcher"
-              className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1 pb-1"
+              className="flex w-full max-w-full min-w-0 items-center gap-2 overflow-x-auto no-scrollbar pt-1 pb-1"
             >
               {visibleGuides.map((role) => {
                 const Icon = ROLE_ICON_MAP[role.id];

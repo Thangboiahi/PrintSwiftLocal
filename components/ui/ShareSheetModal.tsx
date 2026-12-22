@@ -16,6 +16,7 @@ import {
   BadgeCheck,
   Check,
   Copy,
+  Download,
   ExternalLink,
   MapPin,
   Megaphone,
@@ -64,7 +65,8 @@ export function ShareSheetModal({
   const mounted = useHydrated();
   const { setStatus } = useAppStatus();
   const [copied, setCopied] = useState(false);
-  const [showQr, setShowQr] = useState(false);
+  const [showQr, setShowQr] = useState(true);
+  const [downloadingPng, setDownloadingPng] = useState(false);
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
 
   const handleClose = useCallback(() => {
@@ -138,16 +140,96 @@ export function ShareSheetModal({
     }
   }, [payload, handleClose, handleCopyLink]);
 
-  if (!mounted) return null;
-
-  const whatsappHref = payload
-    ? buildWhatsAppUrl('', payload.whatsappMessage)
-    : 'https://wa.me/';
   const smsBody = payload
     ? [payload.title, payload.text, payload.url].filter(Boolean).join(' — ')
     : '';
   const smsHref = `sms:?body=${encodeURIComponent(smsBody)}`;
   const qrValue = payload?.url || payload?.text || payload?.title || '';
+  const ogShareCardUrl = useMemo(() => {
+    if (!payload) return '';
+    const sp = new URLSearchParams();
+    sp.set('title', payload.title || 'DD oodle');
+    if (payload.locality || payload.priceLabel || payload.subtitle) {
+      sp.set('subtitle', [payload.locality, payload.priceLabel || payload.subtitle].filter(Boolean).join(' · '));
+    }
+    sp.set('badge', payload.verticalBadge || payload.categoryLabel || 'DD oodle');
+    if (payload.url) {
+      try {
+        const parsed = new URL(payload.url, typeof window !== 'undefined' ? window.location.origin : 'https://ddoodle.in');
+        sp.set('url', `${parsed.pathname}${parsed.search}`);
+      } catch {
+        sp.set('url', '/');
+      }
+    }
+    return `/api/og/share?${sp.toString()}`;
+  }, [payload]);
+
+  const handleDownloadQrCard = useCallback(async () => {
+    if (!ogShareCardUrl || !payload) return;
+    setDownloadingPng(true);
+    try {
+      const res = await fetch(ogShareCardUrl);
+      if (!res.ok) throw new Error('Could not generate share card.');
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = `ddoodle-${(payload.title || 'share').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32)}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(objUrl);
+      setStatus('success', 'QR Share Card PNG downloaded');
+    } catch {
+      setStatus('error', 'Could not download QR card');
+    } finally {
+      setDownloadingPng(false);
+    }
+  }, [ogShareCardUrl, payload, setStatus]);
+
+  const handleWhatsAppShareWithCard = useCallback(async () => {
+    if (!payload) return;
+    trackAppEvent({
+      event_type: 'whatsapp_click',
+      feature_area: 'share',
+      target_id: payload.title?.slice(0, 80) || 'whatsapp_share',
+    });
+    // Try Web Share Level 2 file sharing on capable mobile devices
+    if (typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && ogShareCardUrl) {
+      try {
+        const res = await fetch(ogShareCardUrl);
+        if (res.ok) {
+          const blob = await res.blob();
+          const file = new File([blob], 'ddoodle-share-card.png', { type: 'image/png' });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: payload.title,
+              text: payload.whatsappMessage,
+              url: payload.url,
+            });
+            handleClose();
+            return;
+          }
+        }
+      } catch {
+        // User cancelled or file-share unsupported — fall back to wa.me anchor cleanly
+      }
+    }
+    if (typeof document !== 'undefined') {
+      const a = document.createElement('a');
+      a.href = buildWhatsAppUrl('', payload.whatsappMessage);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    handleClose();
+  }, [payload, ogShareCardUrl, handleClose]);
+
+  if (!mounted) return null;
+
   const supportsNative = canUseNativeShare();
   const badgeText =
     payload?.verticalBadge || payload?.categoryLabel || 'DD oodle';
@@ -324,25 +406,17 @@ export function ShareSheetModal({
               </div>
             </div>
 
-            {/* Primary 1-Tap Action Row: WhatsApp & Copy Link */}
+            {/* Primary 1-Tap Action Row: WhatsApp (QR Card) & Copy Link */}
             <div className="grid grid-cols-2 gap-2.5 px-5 pt-4">
-              <a
-                href={whatsappHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => {
-                  trackAppEvent({
-                    event_type: 'whatsapp_click',
-                    feature_area: 'share',
-                    target_id: payload.title?.slice(0, 80) || 'whatsapp_share',
-                  });
-                  handleClose();
-                }}
-                className="flex min-h-[44px] h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700"
+              <button
+                type="button"
+                onClick={() => void handleWhatsAppShareWithCard()}
+                data-testid="share-whatsapp-qr-btn"
+                className="flex min-h-[44px] h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700 cursor-pointer"
               >
                 <MessageCircle className="h-4 w-4 shrink-0" />
                 <span>WhatsApp Share</span>
-              </a>
+              </button>
 
               <button
                 type="button"
@@ -362,6 +436,20 @@ export function ShareSheetModal({
                     <span>Copy Link</span>
                   </>
                 )}
+              </button>
+            </div>
+
+            {/* v42a: 1-tap Download QR Share Card (PNG) for WhatsApp Status / Stories */}
+            <div className="px-5 pt-2.5">
+              <button
+                type="button"
+                disabled={downloadingPng}
+                onClick={() => void handleDownloadQrCard()}
+                data-testid="share-download-qr-png-btn"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Download className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                <span>{downloadingPng ? 'Generating PNG…' : 'Download QR Share Card (PNG)'}</span>
               </button>
             </div>
 

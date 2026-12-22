@@ -40,6 +40,7 @@ import {
 import { useUniversalAction } from '@/components/actions/UniversalActionProvider';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
+import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 import { useShare } from '@/components/ui/ShareSheetModal';
 import {
   ListingMediaGallery,
@@ -342,7 +343,12 @@ export function ListingSummarySheetShell({
     Number.isFinite(listing.coordinates?.lng) &&
     !(listing.coordinates.lat === 0 && listing.coordinates.lng === 0);
   const directionsUrl = hasCoords
-    ? `https://www.google.com/maps/dir/?api=1&destination=${listing.coordinates.lat},${listing.coordinates.lng}`
+    ? buildInAppDirectionsUrl({
+        lat: listing.coordinates.lat,
+        lng: listing.coordinates.lng,
+        label: listing.locality ? `${cleanTitle} (${listing.locality})` : cleanTitle,
+        listingId: listing.id,
+      })
     : null;
   const pickNDropHref = `/explore?mode=pick_n_drop&pickupListingId=${encodeURIComponent(
     listing.id
@@ -531,8 +537,6 @@ export function ListingSummarySheetShell({
           ) : directionsUrl && (
             <a
               href={directionsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
               aria-label={`Directions to ${cleanTitle}`}
               title="Directions"
               data-testid="summary-sheet-directions-btn"

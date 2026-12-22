@@ -16,9 +16,9 @@ export const metadata: Metadata = {
     siteName: 'DD oodle',
     images: [
       {
-        url: '/icons/icon-512x512.png',
-        width: 512,
-        height: 512,
+        url: '/api/og/share?title=Explore%20Lamka%20Map&subtitle=Shops%2C%20Food%2C%20Stays%2C%20Vehicles%2C%20Civic%20%26%20Directions&badge=Interactive%20Map&url=/explore',
+        width: 1200,
+        height: 630,
         alt: 'Explore DD oodle Map & Directory',
       },
     ],
@@ -28,7 +28,9 @@ export const metadata: Metadata = {
     title: 'Explore Local Map & Directory | DD oodle',
     description:
       'Discover verified local shops, restaurants, print hubs, stays, emergency services, and transport stands on the interactive DD oodle map.',
-    images: ['/icons/icon-512x512.png'],
+    images: [
+      '/api/og/share?title=Explore%20Lamka%20Map&subtitle=Shops%2C%20Food%2C%20Stays%2C%20Vehicles%2C%20Civic%20%26%20Directions&badge=Interactive%20Map&url=/explore',
+    ],
   },
 };
 

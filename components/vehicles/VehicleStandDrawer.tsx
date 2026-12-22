@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Bus, ExternalLink, MapPin, Navigation, X } from 'lucide-react';
 import { useModalLock } from '@/hooks/useModalLock';
+import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 
 export interface StandDrawerVehicle {
   id: string;
@@ -123,15 +124,15 @@ export function VehicleStandDrawer({
             </div>
 
             <div className="border-t border-[var(--ps-border)] p-3 flex items-center gap-2">
-              <a
-                href={`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`}
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                href={buildInAppDirectionsUrl({ lat, lng, label: standName })}
+                onClick={onClose}
+                data-testid="stand-drawer-directions-link"
                 className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-4 text-xs font-extrabold text-[var(--btn-primary-fg,var(--ps-accent-fg))]"
               >
                 <Navigation className="h-4 w-4" />
                 <span>Directions to Stand</span>
-              </a>
+              </Link>
             </div>
           </motion.div>
         </div>

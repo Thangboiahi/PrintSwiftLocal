@@ -34,6 +34,8 @@ import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import type { PublicPanorama360Scene } from '@/components/verticals/Panorama360Viewer';
 import { useShare } from '@/components/ui/ShareSheetModal';
+import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
+import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 import { UnifiedBookingModal } from '@/components/bookings/UnifiedBookingModal';
 import { requestListingDetailTab } from '@/components/listing/ListingDetailTabs';
 import type { ListingPrimaryCtaKind } from '@/lib/verticals/listing-vertical-config';
@@ -364,9 +366,12 @@ export function ListingDetailHeroClient({
     !(coordinates.lat === 0 && coordinates.lng === 0);
 
   const directionsUrl = hasCoords
-    ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-        `${coordinates.lat},${coordinates.lng}`
-      )}`
+    ? buildInAppDirectionsUrl({
+        lat: coordinates.lat,
+        lng: coordinates.lng,
+        label: cleanLocality ? `${title} (${cleanLocality})` : title,
+        listingId,
+      })
     : null;
 
   // v26a/v27a: Pick N Drop from a listing pre-fills Point A = this listing and focuses an empty B
@@ -732,8 +737,6 @@ export function ListingDetailHeroClient({
         {directionsUrl && (
           <a
             href={directionsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
             data-testid="listing-detail-directions-btn"
             className={`${ACTION_BTN} flex-1 sm:flex-none`}
           >
@@ -821,6 +824,32 @@ export function ListingDetailHeroClient({
             <span>Pick N Drop</span>
           </Link>
         )}
+        <ActionMenuDropdown
+          triggerLabel="More"
+          align="left"
+          testId="listing-hero-more-menu"
+          items={[
+            ...(directionsUrl
+              ? [{
+                  id: 'in-app-dir',
+                  label: 'In-App Directions',
+                  description: 'Open route dock inside Explore',
+                  href: directionsUrl,
+                  icon: <Navigation className="h-4 w-4 text-[var(--ps-accent)]" />,
+                }]
+              : []),
+            ...(hasCoords
+              ? [{
+                  id: 'gmaps-dir',
+                  label: 'Open in Google Maps',
+                  description: 'Hands-free road navigation',
+                  href: `https://www.google.com/maps/dir/?api=1&destination=${coordinates!.lat},${coordinates!.lng}`,
+                  external: true,
+                  icon: <MapPin className="h-4 w-4 text-emerald-600" />,
+                }]
+              : []),
+          ]}
+        />
 
         <button
           type="button"

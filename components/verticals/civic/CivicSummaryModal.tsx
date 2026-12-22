@@ -310,9 +310,7 @@ export function CivicSummaryModal({
     [profile]
   );
 
-  const googleMapsDirUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-    `${listing.coordinates.lat},${listing.coordinates.lng}`
-  )}`;
+  const googleMapsDirUrl = `/explore?routeTo=${listing.coordinates.lat.toFixed(6)},${listing.coordinates.lng.toFixed(6)}&routeName=${encodeURIComponent(listing.title)}&civic=${encodeURIComponent(listing.id)}`;
 
   const primaryHelpline = helplines[0] || null;
 

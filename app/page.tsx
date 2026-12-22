@@ -83,9 +83,9 @@ export const metadata: Metadata = {
     siteName: 'DD oodle',
     images: [
       {
-        url: '/icons/icon-512x512.png',
-        width: 512,
-        height: 512,
+        url: '/api/og/share?title=DD%20oodle&subtitle=Local%20Discovery%2C%20Bookings%2C%20Rides%2C%20Print%20%26%20Civic%20Help&badge=Lamka%20Super-App&url=/',
+        width: 1200,
+        height: 630,
         alt: 'DD oodle Local Super-App',
       },
     ],
@@ -95,7 +95,9 @@ export const metadata: Metadata = {
     title: 'DD oodle | Churachandpur Local Super-App',
     description:
       'Explore interactive map places, marketplace products, scheduled rides, Pick N Drop courier, and community notices.',
-    images: ['/icons/icon-512x512.png'],
+    images: [
+      '/api/og/share?title=DD%20oodle&subtitle=Local%20Discovery%2C%20Bookings%2C%20Rides%2C%20Print%20%26%20Civic%20Help&badge=Lamka%20Super-App&url=/',
+    ],
   },
 };
 

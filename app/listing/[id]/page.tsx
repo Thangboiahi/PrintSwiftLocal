@@ -253,8 +253,13 @@ export async function generateMetadata({
   ).replace(/\/+$/, '');
   const canonicalUrl = `${baseUrl}/listing/${encodeURIComponent(listing.id)}`;
 
-  const resolvedOgImageUrl =
-    primaryImageUrl || `${baseUrl}/icons/icon-512x512.png`;
+  const ogParams = new URLSearchParams({
+    title: listing.title,
+    subtitle: [listing.locality, summary].filter(Boolean).join(' · ').slice(0, 100),
+    badge: categoryName,
+    url: `/listing/${encodeURIComponent(listing.id)}`,
+  });
+  const resolvedOgImageUrl = `${baseUrl}/api/og/share?${ogParams.toString()}`;
 
   return {
     title: `${listing.title} — ${categoryName} | DD oodle`,
@@ -272,8 +277,8 @@ export async function generateMetadata({
       images: [
         {
           url: resolvedOgImageUrl,
-          width: primaryImageUrl ? 1200 : 512,
-          height: primaryImageUrl ? 630 : 512,
+          width: 1200,
+          height: 630,
           alt: primaryImageAlt,
         },
       ],

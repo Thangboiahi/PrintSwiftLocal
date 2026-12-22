@@ -199,6 +199,7 @@ import {
 } from '@/lib/types';
 import { ListingThumbnail, SelectedListingCard } from './SelectedListingCard';
 import { ListingSummarySheetActionsContext } from './ListingSummarySheetShell';
+import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 import { ListingFeed } from '@/components/listings/ListingFeed';
 import { InteractiveVectorMap } from '@/components/shared/InteractiveVectorMap';
 import {
@@ -3981,6 +3982,13 @@ export function DiscoveryWorkspace({
     };
 
     const focusCoord = parseCoord(focusLatRaw, focusLngRaw);
+    const routeToRaw = params.get('routeTo') || '';
+    const routeNameParam = (params.get('routeName') || '').trim();
+    const routeToParts = routeToRaw ? routeToRaw.split(',') : [];
+    const routeToCoord =
+      routeToParts.length === 2
+        ? parseCoord(routeToParts[0].trim(), routeToParts[1].trim())
+        : null;
     const pickupCoord = parseCoord(pickupLatRaw, pickupLngRaw);
     const dropoffCoord = parseCoord(dropoffLatRaw, dropoffLngRaw);
 
@@ -4127,6 +4135,30 @@ export function DiscoveryWorkspace({
       }
       if (focusListingParam) {
         setPendingFocusListingId(focusListingParam);
+      }
+      // v42a: ?routeTo=lat,lng&routeName=... opens the in-app Explore Route Dock automatically
+      if (routeToCoord) {
+        const destTitle = routeNameParam || 'Selected Destination';
+        setDiscoveryMode('map');
+        setIsSettingManualOrigin(false);
+        setJourneyTab('directions');
+        setActiveRouteTarget({
+          id: focusListingParam || civicParam || `route-${routeToCoord.lat}-${routeToCoord.lng}`,
+          title: destTitle,
+          locality: routeNameParam || activeHubName || 'Lamka',
+          address: routeNameParam || activeHubName || 'Lamka',
+          category: 'public_place' as ListingCategory,
+          subcategory: 'Directions Destination',
+          coordinates: routeToCoord,
+          shortDescription: '',
+          fullDescription: '',
+          status: 'published',
+          verificationStatus: 'verified_demo',
+          rating: 0,
+          reviewCount: 0,
+          price: 0,
+          ownerId: '',
+        } as unknown as Listing);
       }
       if (hasOpenNowParam) {
         setOpenNowOnly(true);

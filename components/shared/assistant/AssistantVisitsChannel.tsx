@@ -448,7 +448,7 @@ export function AssistantVisitsChannel({
                 : null;
             const directionsUrl =
               visit.listing_lat !== null && visit.listing_lng !== null
-                ? `https://www.google.com/maps/dir/?api=1&destination=${visit.listing_lat},${visit.listing_lng}`
+                ? `/explore?routeTo=${Number(visit.listing_lat).toFixed(6)},${Number(visit.listing_lng).toFixed(6)}&routeName=${encodeURIComponent(visit.listing_title || 'Site Visit')}&listing=${encodeURIComponent(visit.listing_id)}`
                 : null;
 
             return (

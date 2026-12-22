@@ -122,6 +122,13 @@ export async function generateMetadata({
     rawImages.find((img) => Boolean(img?.trim()))?.trim() ||
     fallbackImage;
   const canonicalUrl = `${baseUrl}/vehicles/${encodeURIComponent(vehicle.id)}`;
+  const vehOgParams = new URLSearchParams({
+    title: vehicle.title,
+    subtitle: [vehicle.stand_locality, priceSummary].filter(Boolean).join(' · ').slice(0, 100),
+    badge: 'Intercity Bus & Fleet',
+    url: `/vehicles/${encodeURIComponent(vehicle.id)}`,
+  });
+  const vehOgImageUrl = `${baseUrl}/api/og/share?${vehOgParams.toString()}`;
 
   return {
     title: `${vehicle.title} — ${priceSummary} | DD oodle Fleet`,
@@ -138,9 +145,9 @@ export async function generateMetadata({
       type: 'website',
       images: [
         {
-          url: primaryImage,
-          width: primaryImage === fallbackImage ? 512 : 1200,
-          height: primaryImage === fallbackImage ? 512 : 630,
+          url: vehOgImageUrl,
+          width: 1200,
+          height: 630,
           alt: `${vehicle.title} on DD oodle`,
         },
       ],
@@ -149,7 +156,7 @@ export async function generateMetadata({
       card: 'summary_large_image',
       title: `${vehicle.title} (${priceSummary}) | DD oodle`,
       description: summary,
-      images: [primaryImage],
+      images: [vehOgImageUrl || primaryImage],
     },
   };
 }
