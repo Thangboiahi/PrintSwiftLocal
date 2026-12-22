@@ -89,6 +89,7 @@ import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { DeskScannerButton } from '@/components/scanner/DeskScannerButton';
 import { StandCounterPicker } from '@/components/vehicles/StandCounterPicker';
+import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
 
 export interface VehicleFleetCalendarManagerProps {
   /** 'listing' | 'calendar' locks to one view (for DriverWorkspace tabs); 'both' renders internal tabs (for OwnerWorkspace) */
@@ -3093,6 +3094,15 @@ export function VehicleFleetCalendarManager({
                             {bk.customer_name}
                           </strong>
                         </span>
+                        {(bk.status === 'soft_hold' || bk.status === 'pending_payment_confirm') && (
+                          <PaidOfflineButton
+                            domain="vehicle_booking"
+                            recordId={bk.id}
+                            recordCode={bk.booking_code}
+                            totalAmountInr={Number(bk.total_fare_inr || 0)}
+                            onConfirmed={() => void loadFleetData()}
+                          />
+                        )}
                         {bk.status === 'pending_payment_confirm' && !bk.payment_intent_id && (
                           <span className="flex w-full gap-2 sm:w-auto">
                             <button

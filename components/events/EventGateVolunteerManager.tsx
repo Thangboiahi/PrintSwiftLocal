@@ -1,7 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, QrCode, ShieldCheck, Trash2, UserPlus, Users, XCircle } from 'lucide-react';
+import { CheckCircle2, Loader2, Plus, QrCode, ShieldCheck, Trash2, UserPlus, Users, XCircle } from 'lucide-react';
+import {
+  OfflinePaymentStrip,
+  type OfflinePaymentValue,
+} from '@/components/payments/OfflinePaymentStrip';
 import { toast } from '@/components/ui/ToastProvider';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -12,6 +16,14 @@ interface EventRow {
   total_sold: number;
   total_checked_in: number;
   total_capacity: number;
+}
+
+interface EventTierRow {
+  id: string;
+  name: string;
+  price_inr: number;
+  capacity: number;
+  sold_count: number;
 }
 
 interface VolunteerRow {
@@ -35,6 +47,20 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
   const [gateOtp, setGateOtp] = useState('');
   const [checkingIn, setCheckingIn] = useState(false);
   const [gateResult, setGateResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  // v41e: Offline / Counter event ticket logger
+  const [tiers, setTiers] = useState<EventTierRow[]>([]);
+  const [showOfflineLogger, setShowOfflineLogger] = useState(false);
+  const [offlineTierId, setOfflineTierId] = useState('');
+  const [offlineQty, setOfflineQty] = useState('1');
+  const [offlineGuest, setOfflineGuest] = useState('');
+  const [offlinePay, setOfflinePay] = useState<OfflinePaymentValue>({
+    method: 'cash',
+    amountPaid: '',
+    externalRef: '',
+    notes: '',
+  });
+  const [loggingOffline, setLoggingOffline] = useState(false);
+  const [offlinePassMsg, setOfflinePassMsg] = useState<string | null>(null);
 
   const userId = user?.id;
 
@@ -90,7 +116,7 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
       .select('id, staff_id, staff_name, staff_email, status')
       .eq('event_id', evId)
       .in('status', ['pending', 'pending_acceptance', 'active'])
-      .order('created_at', { ascending: false });
+      .order('granted_at', { ascending: false });
     setVolunteers((data || []) as VolunteerRow[]);
   }, [mode]);
 
@@ -101,6 +127,60 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
   useEffect(() => {
     if (selectedEventId) void loadVolunteers(selectedEventId);
   }, [selectedEventId, loadVolunteers]);
+
+  const loadTiers = useCallback(async (evId: string) => {
+    if (!evId) return;
+    const { data } = await supabase
+      .from('event_ticket_tiers')
+      .select('id, name, price_inr, capacity, sold_count')
+      .eq('event_id', evId)
+      .eq('is_active', true)
+      .order('sort_order');
+    const rows = (data || []) as EventTierRow[];
+    setTiers(rows);
+    setOfflineTierId((prev) => (rows.some((r) => r.id === prev) ? prev : rows[0]?.id || ''));
+  }, []);
+
+  useEffect(() => {
+    if (selectedEventId) void loadTiers(selectedEventId);
+  }, [selectedEventId, loadTiers]);
+
+  const handleLogOfflineTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEventId || !offlineTierId) return;
+    setLoggingOffline(true);
+    setOfflinePassMsg(null);
+    try {
+      const qty = Math.max(1, Math.min(20, Number(offlineQty) || 1));
+      const { data, error } = await supabase.rpc('log_offline_event_tickets', {
+        p_event_id: selectedEventId,
+        p_tier_id: offlineTierId,
+        p_qty: qty,
+        p_method: offlinePay.method,
+        p_amount_paid_inr:
+          offlinePay.method === 'just_block' || offlinePay.method === 'unpaid_due' || offlinePay.method === 'comp_free'
+            ? 0
+            : Math.max(0, Number(offlinePay.amountPaid) || 0),
+        p_external_ref: offlinePay.externalRef.trim() || null,
+        p_attendee_name: offlineGuest.trim() || 'Counter Guest',
+        p_attendee_phone: null,
+        p_notes: offlinePay.notes.trim() || null,
+      });
+      if (error) {
+        toast.error(error.message || 'Could not log offline tickets.');
+        return;
+      }
+      const res = (data || {}) as { ticket_code?: string; otp_display?: string; remaining_capacity?: number };
+      const msg = `Logged ${qty}× · Code ${res.ticket_code} · OTP ${res.otp_display} (${res.remaining_capacity ?? '?'} left)`;
+      setOfflinePassMsg(msg);
+      toast.success(msg);
+      setOfflineGuest('');
+      setOfflineQty('1');
+      await Promise.all([loadEvents(), loadTiers(selectedEventId)]);
+    } finally {
+      setLoggingOffline(false);
+    }
+  };
 
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -272,9 +352,117 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
         </div>
       )}
 
-      {/* Organizer-only Volunteer Invites */}
+      {/* Organizer-only Volunteer Invites & Offline / Counter Ticket Logger */}
       {mode === 'organizer' && (
         <div className="border-t border-[var(--ps-border)] pt-3 space-y-2.5">
+          {tiers.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOfflineLogger((v) => !v)}
+                  data-testid="toggle-offline-event-ticket-logger"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-bold text-amber-800 dark:text-amber-300 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{showOfflineLogger ? 'Hide Offline Sale Logger' : 'Log Offline / Counter Sale'}</span>
+                </button>
+                <div className="flex flex-wrap gap-1.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                  {tiers.map((t) => (
+                    <span
+                      key={t.id}
+                      data-testid={`event-tier-cap-${t.id}`}
+                      className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1"
+                    >
+                      {t.name}: {Math.max(0, t.capacity - t.sold_count)}/{t.capacity} left
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {showOfflineLogger && (
+                <form
+                  onSubmit={(e) => void handleLogOfflineTicket(e)}
+                  data-testid="offline-event-ticket-form"
+                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/60 p-3 space-y-2.5"
+                >
+                  <div className="flex flex-wrap gap-1.5">
+                    {tiers.map((t) => {
+                      const active = t.id === offlineTierId;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setOfflineTierId(t.id);
+                            setOfflinePay((prev) => ({
+                              ...prev,
+                              amountPaid: String(Math.round(Number(t.price_inr || 0) * (Math.max(1, Number(offlineQty) || 1)))),
+                            }));
+                          }}
+                          className={`min-h-[36px] rounded-full border px-3 text-[11px] font-bold cursor-pointer ${
+                            active
+                              ? 'border-violet-600 bg-violet-600 text-white'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                          }`}
+                        >
+                          {t.name} (₹{Number(t.price_inr || 0)})
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={offlineQty}
+                      onChange={(e) => setOfflineQty(e.target.value)}
+                      placeholder="Qty"
+                      className="min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-mono text-[var(--ps-text)]"
+                    />
+                    <input
+                      type="text"
+                      value={offlineGuest}
+                      onChange={(e) => setOfflineGuest(e.target.value)}
+                      placeholder="Guest / Paper ref name"
+                      className="col-span-2 min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                    />
+                  </div>
+                  <OfflinePaymentStrip
+                    value={offlinePay}
+                    onChange={setOfflinePay}
+                    defaultAmount={Math.round(
+                      Number(tiers.find((t) => t.id === offlineTierId)?.price_inr || 0) *
+                        Math.max(1, Number(offlineQty) || 1)
+                    )}
+                    compact
+                    testIdPrefix="evt-offline"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {offlinePassMsg && (
+                      <span
+                        data-testid="evt-offline-result"
+                        className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
+                      >
+                        {offlinePassMsg}
+                      </span>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={loggingOffline || !offlineTierId}
+                      data-testid="evt-offline-submit-btn"
+                      className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      {loggingOffline && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>Log Counter Sale</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
           <form onSubmit={(e) => void handleInvite(e)} className="flex flex-col sm:flex-row gap-2">
             <input
               type="email"

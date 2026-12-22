@@ -624,13 +624,12 @@ export function DriverWorkspace() {
         if (driverRow?.hub_id) {
           const { data: hubRow } = await supabase
             .from('service_hubs')
-            .select('name, support_phone')
+            .select('name')
             .eq('id', driverRow.hub_id)
             .maybeSingle();
           if (hubRow && typeof hubRow === 'object') {
-            const h = hubRow as { name?: string | null; support_phone?: string | null };
+            const h = hubRow as { name?: string | null };
             if (h.name) setDriverHubName(h.name);
-            if (h.support_phone) setHubSupportPhone(h.support_phone);
           }
         } else if (activeHubName) {
           setDriverHubName(activeHubName);

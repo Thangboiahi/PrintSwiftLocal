@@ -25,7 +25,8 @@ export type MediatorDomainFilter =
   | 'resource_booking'
   | 'shop_order'
   | 'restaurant_order'
-  | 'print_order';
+  | 'print_order'
+  | 'event_ticket';
 
 export type FleetClassSlug =
   | 'cycle_rickshaw'
@@ -201,7 +202,8 @@ export interface MediatorPaymentQueueItem {
     | 'resource_booking'
     | 'shop_order'
     | 'restaurant_order'
-    | 'print_order';
+    | 'print_order'
+    | 'event_ticket';
   code: string;
   status: string;
   paymentIntentId: string | null;

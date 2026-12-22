@@ -37,6 +37,12 @@ import { FormModal } from '@/components/ui/FormModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
 import { toast } from '@/components/ui/ToastProvider';
+import { BulkScheduleGeneratorModal } from '@/components/vehicles/BulkScheduleGeneratorModal';
+import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
+import {
+  OfflinePaymentStrip,
+  type OfflinePaymentValue,
+} from '@/components/payments/OfflinePaymentStrip';
 import { getTodayIstYmd } from '@/lib/bookings/client-helpers';
 import {
   BUS_SEAT_LAYOUT_DEFAULT_COUNTS,
@@ -176,6 +182,13 @@ export function OwnerBusRoutesManager({
   const [tickets, setTickets] = useState<BusTicketBookingRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [migrationMissing, setMigrationMissing] = useState(false);
+  const [bulkRouteTarget, setBulkRouteTarget] = useState<BusRouteRecord | null>(null);
+  const [counterPay, setCounterPay] = useState<OfflinePaymentValue>({
+    method: 'cash',
+    amountPaid: '',
+    externalRef: '',
+    notes: '',
+  });
 
   const effectiveFleetEnabled = Boolean(fleetRoutesEnabled);
   const effectiveSeatBuilderEnabled = Boolean(
@@ -1031,6 +1044,26 @@ export function OwnerBusRoutesManager({
       });
       if (error) throw error;
       const res = (data || {}) as { booking?: BusTicketBookingRecord };
+      if (res.booking?.id) {
+        const fareTotal = Number(res.booking.total_fare_inr || 0);
+        const amtPaid =
+          counterPay.method === 'just_block' || counterPay.method === 'unpaid_due' || counterPay.method === 'comp_free'
+            ? 0
+            : counterPay.amountPaid !== ''
+              ? Math.max(0, Number(counterPay.amountPaid) || 0)
+              : fareTotal;
+        await supabase
+          .from('bus_ticket_bookings')
+          .update({
+            offline_payment_method: counterPay.method,
+            offline_amount_paid_inr: amtPaid,
+            external_payment_ref: counterPay.externalRef.trim() || null,
+            payment_notes: counterPay.notes.trim() || null,
+            payment_recorded_at: new Date().toISOString(),
+          })
+          .eq('id', res.booking.id);
+      }
+      setCounterPay({ method: 'cash', amountPaid: '', externalRef: '', notes: '' });
       const issuedLabels = Array.isArray(res.booking?.seat_numbers)
         ? res.booking!.seat_numbers.join(', ')
         : walkInSelectedSeats.join(', ') || `${seatCount} seat(s)`;
@@ -1394,6 +1427,15 @@ export function OwnerBusRoutesManager({
                     <Plus className="h-3.5 w-3.5" />
                     <span>Publish Departure</span>
                   </button>
+                  <button
+                    type="button"
+                    data-testid={`bulk-generate-btn-${rt.id}`}
+                    onClick={() => setBulkRouteTarget(rt)}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/18 cursor-pointer"
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" />
+                    <span>Bulk Generate</span>
+                  </button>
                   {!isStaffMode && (
                     <button
                       type="button"
@@ -1588,6 +1630,15 @@ export function OwnerBusRoutesManager({
                         <span>Board</span>
                       </button>
                     </div>
+                  ) : t.status === 'pending_payment' && !isStaffMode ? (
+                    <PaidOfflineButton
+                      domain="bus_ticket"
+                      recordId={t.id}
+                      recordCode={t.booking_code}
+                      totalAmountInr={Number(t.total_fare_inr || 0)}
+                      isStaffMode={isStaffMode}
+                      onConfirmed={() => void loadBusOperations()}
+                    />
                   ) : (
                     <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
                       {t.status === 'boarded' && t.boarded_at
@@ -2548,6 +2599,17 @@ export function OwnerBusRoutesManager({
                         onChange={setWalkInBoardingPoint}
                         options={counterBoardingOptions}
                       />
+                      <OfflinePaymentStrip
+                        value={counterPay}
+                        onChange={setCounterPay}
+                        defaultAmount={computeSelectedSeatsFare(
+                          walkInSelectedSeats,
+                          counterModalSchedule.seat_matrix_snapshot || [],
+                          counterModalSchedule.fare_inr
+                        )}
+                        compact
+                        testIdPrefix="bus-counter-pay"
+                      />
                     </form>
                   )}
                 </div>
@@ -2612,6 +2674,15 @@ export function OwnerBusRoutesManager({
         )}
 
       {confirmDialog}
+      <BulkScheduleGeneratorModal
+        open={Boolean(bulkRouteTarget)}
+        routeId={bulkRouteTarget?.id || ''}
+        routeName={bulkRouteTarget?.route_name || ''}
+        hasReturnRoute={Boolean(bulkRouteTarget?.return_route_id)}
+        defaultFareInr={bulkRouteTarget?.base_fare_inr ?? null}
+        onClose={() => setBulkRouteTarget(null)}
+        onGenerated={() => void loadBusOperations()}
+      />
     </div>
   );
 }

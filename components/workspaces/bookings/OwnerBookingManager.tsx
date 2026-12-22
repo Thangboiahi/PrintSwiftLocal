@@ -55,6 +55,12 @@ import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBus
 import { HostedEventConsentCard } from '@/components/events/HostedEventConsentCard';
 import { PartnerVehiclesBoard } from '@/components/vehicles/PartnerVehiclesBoard';
 import {
+  OfflinePaymentStrip,
+  type OfflinePaymentValue,
+} from '@/components/payments/OfflinePaymentStrip';
+import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
+import { TwoBucketLedgerStrip } from '@/components/payments/TwoBucketLedgerStrip';
+import {
   LockedBookingSubModulesNote,
   StudyDeskConfigSection,
   countResourcesByBookingModule,
@@ -480,6 +486,14 @@ export function OwnerBookingManager({
   const [walkInGuestName, setWalkInGuestName] = useState('');
   const [walkInGuestPhone, setWalkInGuestPhone] = useState('');
   const [walkInNotes, setWalkInNotes] = useState('');
+  const [walkInPay, setWalkInPay] = useState<OfflinePaymentValue>({
+    method: 'just_block',
+    amountPaid: '0',
+    externalRef: '',
+    notes: '',
+  });
+  const [walkInRepeat, setWalkInRepeat] = useState<'once' | 'daily' | 'weekly' | 'monthly'>('once');
+  const [walkInRepeatCount, setWalkInRepeatCount] = useState('4');
   const [isSavingWalkIn, setIsSavingWalkIn] = useState(false);
 
   // Sub-Tab 2: Resource CRUD + Modal (z-[90])
@@ -1206,41 +1220,87 @@ export function OwnerBookingManager({
       const token = session?.access_token;
       if (!token) throw new Error('Please sign in again.');
 
-      const res = await fetch('/api/bookings/walk-in-block', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          listingId: selectedListing.id,
-          resourceId: walkInResourceId,
-          startAt: walkInStart.includes('+')
-            ? walkInStart
-            : `${walkInStart}:00+05:30`,
-          endAt: walkInEnd.includes('+') ? walkInEnd : `${walkInEnd}:00+05:30`,
-          unitsBooked: Math.max(1, Number(walkInUnits || 1)),
-          guestName: walkInGuestName.trim() || 'Walk-In Guest',
-          guestPhone: walkInGuestPhone.trim() || undefined,
-          notes: walkInNotes.trim() || undefined,
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        error?: string;
-      };
-      if (!res.ok || !json.ok) {
-        throw new Error(json.error || 'Could not create walk-in block.');
-      }
+      // v41e: Recurring walk-in offline series OR single walk-in block with optional offline payment
+      if (walkInRepeat !== 'once') {
+        const startDateStr = walkInStart.slice(0, 10);
+        const startHr = Math.max(0, Math.min(23, Number(walkInStart.slice(11, 13)) || 10));
+        const endHrRaw = Number(walkInEnd.slice(11, 13));
+        const endHr = Number.isFinite(endHrRaw) && endHrRaw > startHr ? Math.min(24, endHrRaw) : Math.min(24, startHr + 1);
+        const hours: number[] = [];
+        for (let h = startHr; h < endHr; h += 1) hours.push(h);
+        const count = Math.max(2, Math.min(30, Number(walkInRepeatCount) || 4));
+        const dates: string[] = [];
+        for (let i = 0; i < count; i += 1) {
+          const dt = new Date(`${startDateStr}T00:00:00Z`);
+          if (walkInRepeat === 'daily') dt.setUTCDate(dt.getUTCDate() + i);
+          else if (walkInRepeat === 'weekly') dt.setUTCDate(dt.getUTCDate() + i * 7);
+          else dt.setUTCMonth(dt.getUTCMonth() + i);
+          dates.push(dt.toISOString().slice(0, 10));
+        }
+        const { data: recData, error: recErr } = await supabase.rpc('create_recurring_resource_booking', {
+          p_resource_id: walkInResourceId,
+          p_dates: dates,
+          p_slot_hours: hours.length > 0 ? hours : [startHr],
+          p_recurrence_rule: { frequency: walkInRepeat },
+          p_seat_label: null,
+          p_customer_name: walkInGuestName.trim() || 'Walk-In Block',
+          p_customer_phone: walkInGuestPhone.trim() || null,
+          p_notes: walkInNotes.trim() || walkInPay.notes.trim() || null,
+          p_promo_code: null,
+          p_skip_conflicts: true,
+          p_is_walkin_offline: true,
+          p_offline_payment_method: walkInPay.method,
+          p_offline_amount_paid_inr:
+            walkInPay.method === 'just_block' || walkInPay.method === 'unpaid_due'
+              ? 0
+              : Math.max(0, Number(walkInPay.amountPaid) || 0),
+          p_external_ref: walkInPay.externalRef.trim() || null,
+        });
+        if (recErr) throw new Error(recErr.message);
+        const sum = (recData as { pricing_summary?: { booked_dates_count?: number; skipped_dates_count?: number } } | null)?.pricing_summary;
+        emitNotice(
+          'success',
+          `Locked ${sum?.booked_dates_count ?? dates.length} recurring block(s)${sum?.skipped_dates_count ? ` · ${sum.skipped_dates_count} skipped` : ''}.`
+        );
+      } else {
+        const res = await fetch('/api/bookings/walk-in-block', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            listingId: selectedListing.id,
+            resourceId: walkInResourceId,
+            startAt: walkInStart.includes('+')
+              ? walkInStart
+              : `${walkInStart}:00+05:30`,
+            endAt: walkInEnd.includes('+') ? walkInEnd : `${walkInEnd}:00+05:30`,
+            unitsBooked: Math.max(1, Number(walkInUnits || 1)),
+            guestName: walkInGuestName.trim() || 'Walk-In Guest',
+            guestPhone: walkInGuestPhone.trim() || undefined,
+            notes: [walkInNotes.trim(), walkInPay.notes.trim(), walkInPay.externalRef ? `Ref: ${walkInPay.externalRef.trim()}` : ''].filter(Boolean).join(' · ') || undefined,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+        };
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Could not create walk-in block.');
+        }
 
-      emitNotice(
-        'success',
-        'Walk-in / phone block created — synced with live availability.'
-      );
+        emitNotice(
+          'success',
+          'Walk-in / phone block created — synced with live availability.'
+        );
+      }
       setIsWalkInOpen(false);
       setWalkInGuestName('');
       setWalkInGuestPhone('');
       setWalkInNotes('');
+      setWalkInRepeat('once');
+      setWalkInPay({ method: 'just_block', amountPaid: '0', externalRef: '', notes: '' });
       await loadWorkspaceData();
     } catch (err) {
       emitNotice(
@@ -2270,6 +2330,34 @@ export function OwnerBookingManager({
         />
       )}
 
+      {/* v41e: Two-Bucket Revenue Strip (Protected UPI vs Direct & Offline) */}
+      {!isLoading && listings.length > 0 && (() => {
+        let protectedUpi = 0;
+        let offCash = 0;
+        let offUpi = 0;
+        let offOther = 0;
+        for (const row of bookings) {
+          if (row.booking_status === 'cancelled') continue;
+          const raw = row as unknown as { offline_payment_method?: string | null; offline_amount_paid_inr?: number | null };
+          if (row.payment_status === 'advance_escrow_held' || row.payment_status === 'fully_prepaid_escrow') {
+            protectedUpi += Number(row.advance_amount_inr || row.deposit_paid_inr || row.total_amount_inr || 0);
+          } else if (raw.offline_payment_method && Number(raw.offline_amount_paid_inr || 0) > 0) {
+            const amt = Number(raw.offline_amount_paid_inr || 0);
+            if (raw.offline_payment_method === 'cash') offCash += amt;
+            else if (raw.offline_payment_method === 'direct_upi') offUpi += amt;
+            else offOther += amt;
+          }
+        }
+        return (
+          <TwoBucketLedgerStrip
+            protectedUpiTotalInr={protectedUpi}
+            offlineCashInr={offCash}
+            offlineUpiInr={offUpi}
+            offlineOtherInr={offOther}
+          />
+        );
+      })()}
+
       {/* Skeletal Loading State (v18b) */}
       {isLoading && (
         <div className="space-y-3" aria-busy="true" aria-label="Loading bookings desk">
@@ -2479,6 +2567,18 @@ export function OwnerBookingManager({
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-right">
+                          {b.booking_status === 'pending_payment' && !isStaffMode && (
+                            <div className="inline-flex justify-end mb-1.5">
+                              <PaidOfflineButton
+                                domain="resource_booking"
+                                recordId={b.id}
+                                recordCode={b.booking_code}
+                                totalAmountInr={Number(b.total_amount_inr || 0)}
+                                isStaffMode={isStaffMode}
+                                onConfirmed={() => void loadWorkspaceData()}
+                              />
+                            </div>
+                          )}
                           {b.booking_status === 'confirmed' && !isWalkIn && (() => {
                             const balanceDue = Math.max(
                               Number(b.balance_due_inr ?? 0),
@@ -3502,6 +3602,51 @@ export function OwnerBookingManager({
                     className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
                   />
                 </label>
+
+                {/* v41e: Optional Repeat Toggle & 2-Tap Offline Payment Strip */}
+                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold text-[var(--ps-text)]">Repeat Block</span>
+                    <div className="flex flex-wrap gap-1">
+                      {(['once', 'daily', 'weekly', 'monthly'] as const).map((freq) => (
+                        <button
+                          key={freq}
+                          type="button"
+                          onClick={() => setWalkInRepeat(freq)}
+                          data-testid={`walkin-repeat-${freq}`}
+                          className={`min-h-[32px] rounded-full border px-2.5 text-[10px] font-bold capitalize cursor-pointer ${
+                            walkInRepeat === freq
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          {freq}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {walkInRepeat !== 'once' && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-[var(--ps-text-muted)]">Occurrences (2–30):</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={30}
+                        value={walkInRepeatCount}
+                        onChange={(e) => setWalkInRepeatCount(e.target.value)}
+                        className="h-10 w-20 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs font-mono text-[var(--ps-text)]"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <OfflinePaymentStrip
+                  value={walkInPay}
+                  onChange={setWalkInPay}
+                  defaultAmount={Math.round(Number(selectedWalkInResource?.base_rate_inr || 0))}
+                  compact
+                  testIdPrefix="walkin-offline-pay"
+                />
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-[var(--ps-border)]">

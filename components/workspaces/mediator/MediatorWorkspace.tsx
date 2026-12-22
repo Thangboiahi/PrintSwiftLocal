@@ -64,16 +64,16 @@ interface RawDeliveryOrderRow {
   recipient_phone: string | null;
   quoted_fare_inr: number;
   status: string;
-  payment_utr_ref: string | null;
-  payment_proof_path: string | null;
-  payment_submitted_at: string | null;
+  payment_utr_ref?: string | null;
+  payment_proof_path?: string | null;
+  payment_submitted_at?: string | null;
   payment_verified_at: string | null;
   pod_storage_path: string | null;
   pod_uploaded_at: string | null;
   pod_purge_at: string | null;
   payout_released_at: string | null;
   dispute_reason: string | null;
-  cancellation_reason: string | null;
+  cancellation_reason?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -81,12 +81,16 @@ interface RawDeliveryOrderRow {
 interface RawDeliveryTransactionRow {
   id: string;
   order_id: string;
+  tx_type?: string | null;
   amount_inr: number;
-  driver_payout_inr: number;
-  utr_ref: string | null;
-  proof_path: string | null;
+  driver_payout_inr?: number;
+  upi_utr_ref?: string | null;
+  payment_proof_path?: string | null;
+  utr_ref?: string | null;
+  proof_path?: string | null;
   status: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 interface RawVehicleBookingRow {
@@ -102,14 +106,14 @@ interface RawVehicleBookingRow {
   advance_amount_inr: number;
   status: string;
   escrow_status: string;
-  payment_utr_ref: string | null;
-  payment_proof_path: string | null;
+  payment_utr_ref?: string | null;
+  payment_proof_path?: string | null;
   pod_storage_path: string | null;
   pod_uploaded_at: string | null;
   pod_purge_at: string | null;
   payout_released_at: string | null;
   dispute_reason: string | null;
-  cancellation_reason: string | null;
+  cancellation_reason?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -124,6 +128,7 @@ interface RawPaymentIntentRow {
   shop_order_id?: string | null;
   restaurant_order_id?: string | null;
   print_order_id?: string | null;
+  event_ticket_id?: string | null;
   amount_inr: number;
   convenience_fee_inr?: number | null;
   upi_utr_ref: string | null;
@@ -142,7 +147,8 @@ interface RawProfileRow {
 interface RawVehicleListingRow {
   id: string;
   title: string;
-  vehicle_type: string;
+  vehicle_category?: string | null;
+  vehicle_type?: string | null;
 }
 
 interface RawHubRow {
@@ -217,28 +223,28 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
         supabase
           .from('delivery_orders')
           .select(
-            'id, order_code, customer_id, vehicle_type_id, driver_id, service_mode, trip_type, pickup_address, dropoff_address, recipient_name, recipient_phone, quoted_fare_inr, status, payment_utr_ref, payment_proof_path, payment_submitted_at, payment_verified_at, pod_storage_path, pod_uploaded_at, pod_purge_at, payout_released_at, dispute_reason, cancellation_reason, created_at, updated_at'
+            'id, order_code, customer_id, vehicle_type_id, driver_id, service_mode, trip_type, pickup_address, dropoff_address, recipient_name, recipient_phone, quoted_fare_inr, status, payment_verified_at, pod_storage_path, pod_uploaded_at, pod_purge_at, payout_released_at, dispute_reason, created_at, updated_at'
           )
           .order('created_at', { ascending: false })
           .limit(120),
         supabase
           .from('delivery_transactions')
           .select(
-            'id, order_id, amount_inr, driver_payout_inr, utr_ref, proof_path, status, updated_at'
+            'id, order_id, tx_type, amount_inr, upi_utr_ref, payment_proof_path, status, created_at'
           )
-          .order('updated_at', { ascending: false })
+          .order('created_at', { ascending: false })
           .limit(120),
         supabase
           .from('vehicle_bookings')
           .select(
-            'id, booking_code, vehicle_listing_id, customer_id, assigned_driver_id, booking_mode, pickup_location, dropoff_location, total_fare_inr, advance_amount_inr, status, escrow_status, payment_utr_ref, payment_proof_path, pod_storage_path, pod_uploaded_at, pod_purge_at, payout_released_at, dispute_reason, cancellation_reason, created_at, updated_at'
+            'id, booking_code, vehicle_listing_id, customer_id, assigned_driver_id, booking_mode, pickup_location, dropoff_location, total_fare_inr, advance_amount_inr, status, escrow_status, pod_storage_path, pod_uploaded_at, pod_purge_at, payout_released_at, dispute_reason, created_at, updated_at'
           )
           .order('created_at', { ascending: false })
           .limit(120),
         supabase
           .from('payment_intents')
           .select(
-            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, resource_booking_id, shop_order_id, restaurant_order_id, print_order_id, amount_inr, convenience_fee_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
+            'id, intent_code, purpose, reference_id, bus_ticket_booking_id, resource_booking_id, shop_order_id, restaurant_order_id, print_order_id, event_ticket_id, amount_inr, convenience_fee_inr, upi_utr_ref, payment_proof_path, status, updated_at, created_at'
           )
           .in('purpose', [
             'pick_n_drop',
@@ -251,6 +257,7 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
             'restaurant_order_with_delivery',
             'print_order',
             'print_order_with_delivery',
+            'event_ticket',
           ])
           .order('created_at', { ascending: false })
           .limit(150),
@@ -267,7 +274,7 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
           .order('base_fare_inr', { ascending: true }),
         supabase
           .from('vehicle_listings')
-          .select('id, title, vehicle_type')
+          .select('id, title, vehicle_category')
           .limit(120),
         supabase.from('service_hubs').select('id, name'),
         supabase
@@ -804,6 +811,64 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
             vehicleClassName: 'Print & Digital Order',
             submittedAt: pi.updated_at || pi.created_at,
             createdAt: po?.created_at || pi.created_at,
+            cancellationRequest: null,
+          });
+        }
+      }
+
+      // v41e: Include pending manual UPI Event Tickets
+      const pendingEventIntents = (rawIntents || []).filter(
+        (pi) => pi.purpose === 'event_ticket' && pi.status === 'pending_manual'
+      );
+      if (pendingEventIntents.length > 0) {
+        const evtIds = Array.from(
+          new Set(
+            pendingEventIntents
+              .map((pi) => pi.event_ticket_id || pi.reference_id)
+              .filter((v): v is string => Boolean(v))
+          )
+        );
+        const evtMetaById = new Map<string, { ticket_code: string; event_title: string; tier_name: string; qty: number; attendee_name: string; total_amount_inr: number; status: string; created_at: string }>();
+        if (evtIds.length > 0) {
+          const { data: eRows } = await supabase
+            .from('event_tickets')
+            .select('id, ticket_code, qty, attendee_name, total_amount_inr, status, created_at, bulletins:event_id(title), event_ticket_tiers:tier_id(name)')
+            .in('id', evtIds);
+          for (const et of (eRows || []) as Array<Record<string, unknown>>) {
+            const b = et.bulletins as Record<string, unknown> | null;
+            const t = et.event_ticket_tiers as Record<string, unknown> | null;
+            evtMetaById.set(String(et.id), {
+              ticket_code: String(et.ticket_code || ''),
+              event_title: String(b?.title || 'Community Event'),
+              tier_name: String(t?.name || 'Event Pass'),
+              qty: Number(et.qty || 1),
+              attendee_name: String(et.attendee_name || 'Guest'),
+              total_amount_inr: Number(et.total_amount_inr || 0),
+              status: String(et.status || 'pending_payment'),
+              created_at: String(et.created_at || ''),
+            });
+          }
+        }
+        for (const pi of pendingEventIntents) {
+          const refId = pi.event_ticket_id || pi.reference_id;
+          const et = refId ? evtMetaById.get(refId) : undefined;
+          nextUpiQueue.push({
+            id: refId || pi.id,
+            domain: 'event_ticket',
+            code: et?.ticket_code || pi.intent_code || pi.id.slice(0, 8),
+            status: et?.status || 'pending_payment',
+            paymentIntentId: pi.id,
+            utrRef: pi.upi_utr_ref || null,
+            proofPath: pi.payment_proof_path || null,
+            expectedAmountInr: Number(pi.amount_inr || et?.total_amount_inr || 0),
+            submittedAmountInr: Number(pi.amount_inr || 0),
+            customerName: et?.attendee_name || 'Event Attendee',
+            customerPhone: '',
+            routeSummary: `${et?.event_title || 'Event Ticket'} · ${et?.qty || 1} × ${et?.tier_name || 'Pass'}`,
+            vehicleClassSlug: 'event',
+            vehicleClassName: 'Event Ticket Pass',
+            submittedAt: pi.updated_at || pi.created_at,
+            createdAt: et?.created_at || pi.created_at,
             cancellationRequest: null,
           });
         }
