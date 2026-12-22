@@ -40,6 +40,8 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { FormModal } from '@/components/ui/FormModal';
+import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
+import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 import {
   compressPodImageToWebp,
   type CompressedPodResult,
@@ -1354,41 +1356,77 @@ export function DriverWorkspace() {
                             </div>
                           </div>
 
-                          {/* Direct <a href> Navigate in Google Maps + Call Customer Links */}
+                          {/* Navigate Dropdown (In-App Map Route + Google Maps) + Call + Release */}
                           <div className="flex flex-wrap items-center gap-2">
-                            <a
-                              href={mapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)] hover:text-[var(--ps-accent-fg)] transition-colors"
-                            >
-                              <Navigation className="h-3.5 w-3.5" />
-                              <span>Navigate in Google Maps</span>
-                            </a>
+                            <ActionMenuDropdown
+                              triggerLabel="Navigate"
+                              testId={`driver-navigate-menu-${order.order_code}`}
+                              items={[
+                                ...(order.pickup_lat && order.pickup_lng
+                                  ? [
+                                      {
+                                        id: 'in-app-pickup',
+                                        label: 'In-App Route to Pickup',
+                                        description: order.pickup_address || undefined,
+                                        icon: <Navigation className="h-3.5 w-3.5" />,
+                                        href: buildInAppDirectionsUrl({
+                                          lat: Number(order.pickup_lat),
+                                          lng: Number(order.pickup_lng),
+                                          label: order.pickup_address || `Pickup (${order.order_code})`,
+                                        }),
+                                      },
+                                    ]
+                                  : []),
+                                ...(order.dropoff_lat && order.dropoff_lng
+                                  ? [
+                                      {
+                                        id: 'in-app-dropoff',
+                                        label: 'In-App Route to Dropoff',
+                                        description: order.dropoff_address || undefined,
+                                        icon: <MapPin className="h-3.5 w-3.5" />,
+                                        href: buildInAppDirectionsUrl({
+                                          lat: Number(order.dropoff_lat),
+                                          lng: Number(order.dropoff_lng),
+                                          label: order.dropoff_address || `Dropoff (${order.order_code})`,
+                                        }),
+                                      },
+                                    ]
+                                  : []),
+                                {
+                                  id: 'google-maps',
+                                  label: 'Open in Google Maps ↗',
+                                  description: 'Hands-free turn-by-turn navigation',
+                                  icon: <Compass className="h-3.5 w-3.5" />,
+                                  href: mapsUrl,
+                                  external: true,
+                                },
+                                ...(order.status === 'driver_assigned'
+                                  ? [
+                                      {
+                                        id: 'release-trip',
+                                        label: 'Release Trip',
+                                        description: 'Return order to dispatch queue',
+                                        icon: <Undo2 className="h-3.5 w-3.5" />,
+                                        variant: 'danger' as const,
+                                        onClick: () => {
+                                          setReleaseOrderTarget(order);
+                                          setReleaseReason('');
+                                          setReleaseTouched(false);
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                              ]}
+                            />
 
                             {contactPhone && (
                               <a
                                 href={`tel:${contactPhone}`}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors"
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors"
                               >
                                 <Phone className="h-3.5 w-3.5 text-emerald-500" />
-                                <span>Call Sender / Recipient</span>
+                                <span>Call</span>
                               </a>
-                            )}
-
-                            {order.status === 'driver_assigned' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReleaseOrderTarget(order);
-                                  setReleaseReason('');
-                                  setReleaseTouched(false);
-                                }}
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                              >
-                                <Undo2 className="h-3.5 w-3.5" />
-                                <span>Release Trip</span>
-                              </button>
                             )}
                           </div>
                         </div>

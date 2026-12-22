@@ -215,9 +215,9 @@ export function MediatorVerificationQueue({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Domain Pill Filter */}
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          {/* Domain Pill Filter (horizontal scrollable rail, zero wrapping clutter) */}
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-x-contain pb-0.5 max-w-full">
             {DOMAIN_FILTERS.map((f) => {
               const active = domainFilter === f.id;
               return (
@@ -225,7 +225,7 @@ export function MediatorVerificationQueue({
                   key={f.id}
                   type="button"
                   onClick={() => setDomainFilter(f.id)}
-                  className={`inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex min-h-[38px] shrink-0 items-center rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -239,7 +239,7 @@ export function MediatorVerificationQueue({
             <button
               type="button"
               onClick={() => setOnlyOverdue((v) => !v)}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 onlyOverdue
                   ? 'border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-300'
                   : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'

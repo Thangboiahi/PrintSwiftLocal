@@ -6,6 +6,8 @@ import {
   OfflinePaymentStrip,
   type OfflinePaymentValue,
 } from '@/components/payments/OfflinePaymentStrip';
+import { FormModal } from '@/components/ui/FormModal';
+import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
 import { toast } from '@/components/ui/ToastProvider';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -50,6 +52,7 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
   // v41e: Offline / Counter event ticket logger
   const [tiers, setTiers] = useState<EventTierRow[]>([]);
   const [showOfflineLogger, setShowOfflineLogger] = useState(false);
+  const [showInviteModal, setShowInviteModal] = useState(false);
   const [offlineTierId, setOfflineTierId] = useState('');
   const [offlineQty, setOfflineQty] = useState('1');
   const [offlineGuest, setOfflineGuest] = useState('');
@@ -145,8 +148,8 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
     if (selectedEventId) void loadTiers(selectedEventId);
   }, [selectedEventId, loadTiers]);
 
-  const handleLogOfflineTicket = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleLogOfflineTicket = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!selectedEventId || !offlineTierId) return;
     setLoggingOffline(true);
     setOfflinePassMsg(null);
@@ -176,14 +179,15 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
       toast.success(msg);
       setOfflineGuest('');
       setOfflineQty('1');
+      setShowOfflineLogger(false);
       await Promise.all([loadEvents(), loadTiers(selectedEventId)]);
     } finally {
       setLoggingOffline(false);
     }
   };
 
-  const handleInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleInvite = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!selectedEventId || !inviteEmail.trim() || !user?.id) return;
     setInviting(true);
     try {
@@ -214,6 +218,7 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
       }
       toast.success('Gate volunteer invite sent!');
       setInviteEmail('');
+      setShowInviteModal(false);
       await loadVolunteers(selectedEventId);
     } finally {
       setInviting(false);
@@ -352,136 +357,68 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
         </div>
       )}
 
-      {/* Organizer-only Volunteer Invites & Offline / Counter Ticket Logger */}
+      {/* Organizer-only Volunteer Invites & Offline / Counter Ticket Logger (Modal-first) */}
       {mode === 'organizer' && (
         <div className="border-t border-[var(--ps-border)] pt-3 space-y-2.5">
-          {tiers.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowOfflineLogger((v) => !v)}
-                  data-testid="toggle-offline-event-ticket-logger"
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-bold text-amber-800 dark:text-amber-300 cursor-pointer"
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+              {tiers.map((t) => (
+                <span
+                  key={t.id}
+                  data-testid={`event-tier-cap-${t.id}`}
+                  className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{showOfflineLogger ? 'Hide Offline Sale Logger' : 'Log Offline / Counter Sale'}</span>
-                </button>
-                <div className="flex flex-wrap gap-1.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
-                  {tiers.map((t) => (
-                    <span
-                      key={t.id}
-                      data-testid={`event-tier-cap-${t.id}`}
-                      className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1"
-                    >
-                      {t.name}: {Math.max(0, t.capacity - t.sold_count)}/{t.capacity} left
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {showOfflineLogger && (
-                <form
-                  onSubmit={(e) => void handleLogOfflineTicket(e)}
-                  data-testid="offline-event-ticket-form"
-                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/60 p-3 space-y-2.5"
+                  {t.name}: {Math.max(0, t.capacity - t.sold_count)}/{t.capacity} left
+                </span>
+              ))}
+              {offlinePassMsg && (
+                <span
+                  data-testid="evt-offline-result"
+                  className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
                 >
-                  <div className="flex flex-wrap gap-1.5">
-                    {tiers.map((t) => {
-                      const active = t.id === offlineTierId;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => {
-                            setOfflineTierId(t.id);
-                            setOfflinePay((prev) => ({
-                              ...prev,
-                              amountPaid: String(Math.round(Number(t.price_inr || 0) * (Math.max(1, Number(offlineQty) || 1)))),
-                            }));
-                          }}
-                          className={`min-h-[36px] rounded-full border px-3 text-[11px] font-bold cursor-pointer ${
-                            active
-                              ? 'border-violet-600 bg-violet-600 text-white'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
-                          }`}
-                        >
-                          {t.name} (₹{Number(t.price_inr || 0)})
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={offlineQty}
-                      onChange={(e) => setOfflineQty(e.target.value)}
-                      placeholder="Qty"
-                      className="min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-mono text-[var(--ps-text)]"
-                    />
-                    <input
-                      type="text"
-                      value={offlineGuest}
-                      onChange={(e) => setOfflineGuest(e.target.value)}
-                      placeholder="Guest / Paper ref name"
-                      className="col-span-2 min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
-                    />
-                  </div>
-                  <OfflinePaymentStrip
-                    value={offlinePay}
-                    onChange={setOfflinePay}
-                    defaultAmount={Math.round(
-                      Number(tiers.find((t) => t.id === offlineTierId)?.price_inr || 0) *
-                        Math.max(1, Number(offlineQty) || 1)
-                    )}
-                    compact
-                    testIdPrefix="evt-offline"
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    {offlinePassMsg && (
-                      <span
-                        data-testid="evt-offline-result"
-                        className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
-                      >
-                        {offlinePassMsg}
-                      </span>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={loggingOffline || !offlineTierId}
-                      data-testid="evt-offline-submit-btn"
-                      className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                    >
-                      {loggingOffline && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      <span>Log Counter Sale</span>
-                    </button>
-                  </div>
-                </form>
+                  {offlinePassMsg}
+                </span>
               )}
             </div>
-          )}
 
-          <form onSubmit={(e) => void handleInvite(e)} className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="email"
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              placeholder="Invite gate volunteer by email (no billing access)"
-              data-testid="event-volunteer-email-input"
-              className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
-            />
-            <button
-              type="submit"
-              disabled={inviting || !inviteEmail.trim()}
-              data-testid="event-volunteer-invite-btn"
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-4 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] disabled:opacity-60 cursor-pointer"
-            >
-              {inviting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
-              <span>Invite Volunteer</span>
-            </button>
-          </form>
+            <div className="flex items-center gap-2 shrink-0">
+              {tiers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowOfflineLogger(true)}
+                  data-testid="toggle-offline-event-ticket-logger"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-3.5 text-xs font-bold text-[var(--btn-primary-fg,var(--ps-accent-fg))] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Log Counter Sale</span>
+                </button>
+              )}
+              <ActionMenuDropdown
+                triggerLabel="More"
+                testId="event-gate-more-menu"
+                items={[
+                  {
+                    id: 'invite-volunteer',
+                    label: 'Invite Gate Volunteer',
+                    description: 'Check-in only (zero billing access)',
+                    icon: <UserPlus className="h-3.5 w-3.5" />,
+                    onClick: () => setShowInviteModal(true),
+                  },
+                  ...(tiers.length > 0
+                    ? [
+                        {
+                          id: 'log-offline',
+                          label: 'Log Offline / Paper Ticket',
+                          description: 'Syncs capacity immediately',
+                          icon: <Plus className="h-3.5 w-3.5" />,
+                          onClick: () => setShowOfflineLogger(true),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
+          </div>
 
           {volunteers.length > 0 && (
             <div className="flex flex-wrap gap-2">
@@ -506,6 +443,110 @@ export function EventGateVolunteerManager({ mode = 'organizer' }: { mode?: 'orga
               ))}
             </div>
           )}
+
+          {/* Modal: Log Offline / Counter Sale */}
+          <FormModal
+            isOpen={showOfflineLogger}
+            title="Log Offline / Counter Sale"
+            subtitle={activeEvent ? `${activeEvent.title} · Decrements live tier capacity immediately.` : undefined}
+            isDirty={Boolean(offlineGuest.trim() || offlineQty !== '1' || offlinePay.externalRef.trim())}
+            isValid={Boolean(offlineTierId)}
+            isSubmitting={loggingOffline}
+            submitLabel="Log Counter Sale"
+            onSubmit={handleLogOfflineTicket}
+            onClose={() => setShowOfflineLogger(false)}
+            maxWidthClassName="max-w-lg"
+          >
+            <div data-testid="offline-event-ticket-form" className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {tiers.map((t) => {
+                  const active = t.id === offlineTierId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setOfflineTierId(t.id);
+                        setOfflinePay((prev) => ({
+                          ...prev,
+                          amountPaid: String(Math.round(Number(t.price_inr || 0) * (Math.max(1, Number(offlineQty) || 1)))),
+                        }));
+                      }}
+                      className={`min-h-[40px] rounded-full border px-3 text-xs font-bold cursor-pointer ${
+                        active
+                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                          : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {t.name} (₹{Number(t.price_inr || 0)})
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={offlineQty}
+                  onChange={(e) => setOfflineQty(e.target.value)}
+                  placeholder="Qty"
+                  aria-label="Ticket quantity"
+                  className="min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-mono text-[var(--ps-text)]"
+                />
+                <input
+                  type="text"
+                  value={offlineGuest}
+                  onChange={(e) => setOfflineGuest(e.target.value)}
+                  placeholder="Guest / Paper ref name"
+                  aria-label="Guest or paper reference name"
+                  className="col-span-2 min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+                />
+              </div>
+              <OfflinePaymentStrip
+                value={offlinePay}
+                onChange={setOfflinePay}
+                defaultAmount={Math.round(
+                  Number(tiers.find((t) => t.id === offlineTierId)?.price_inr || 0) *
+                    Math.max(1, Number(offlineQty) || 1)
+                )}
+                compact
+                testIdPrefix="evt-offline"
+              />
+            </div>
+          </FormModal>
+
+          {/* Modal: Invite Gate Volunteer */}
+          <FormModal
+            isOpen={showInviteModal}
+            title="Invite Gate Volunteer"
+            subtitle="Volunteers get strictly check-in scanner access — zero billing, pricing, or delete rights."
+            isDirty={Boolean(inviteEmail.trim())}
+            isValid={inviteEmail.trim().includes('@')}
+            isSubmitting={inviting}
+            submitLabel="Send Invite"
+            onSubmit={handleInvite}
+            onClose={() => setShowInviteModal(false)}
+            maxWidthClassName="max-w-md"
+          >
+            <div className="space-y-2">
+              <label
+                htmlFor="event-volunteer-email-modal-input"
+                className="block text-xs font-bold text-[var(--ps-text)]"
+              >
+                Volunteer DD oodle Email
+              </label>
+              <input
+                id="event-volunteer-email-modal-input"
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="volunteer@example.com"
+                data-testid="event-volunteer-email-input"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] focus:outline-none focus:ring-2 focus:ring-[var(--ps-ring)]"
+              />
+            </div>
+          </FormModal>
         </div>
       )}
     </section>

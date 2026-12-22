@@ -121,28 +121,28 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
         targetSelector: '[data-tour="bookings-tabs"]',
         title: 'All Scheduled Bookings in One Hub',
         description:
-          'Swipe seamlessly across Inter-Hub Bus & Vehicles, Turfs & Halls, Hotels & Stays, Upcoming Events, and Table Reservations.',
+          'Swipe seamlessly across Inter-Hub Bus & Shared Stands, Multi-Court Turfs, Multi-Floor Study Halls, Halls & Stays, Flexible Community Events, and Table Reservations.',
       },
       {
         id: 'bookings-filters',
         targetSelector: '[data-tour="bookings-filters"]',
         title: 'Quick Date, Locality & Price Filters',
         description:
-          'Filter by Today, Tomorrow, This Weekend, or route & locality to pinpoint available departures and open slots fast.',
+          'Filter by Today, Tomorrow, This Weekend, or route & locality to pinpoint available departures, seats, and open slots fast.',
       },
       {
         id: 'bookings-cards',
         targetSelector: '[data-tour="bookings-cards"]',
-        title: 'Instant Booking, Map Pin & Dropoff Sync',
+        title: 'Instant Booking, In-App Route & QR Share',
         description:
-          'Reserve seats or slots directly, locate any venue on the map, or drop its coordinates straight into Pick N Drop.',
+          'Reserve seats or slots directly, tap Directions for an in-app Explore route (with Google Maps option), or share a QR-embedded WhatsApp card.',
       },
       {
         id: 'bookings-otp-escrow',
         targetSelector: '[data-tour="bookings-cards"]',
         title: 'Boarding & Check-In OTP Protection',
         description:
-          'Bus tickets stay Pending Payment until approved (then flip to Confirmed; unpaid tickets are refused). Confirmed seats board with your platform-generated 4-digit Boarding OTP. Venue & hotel Check-In OTPs (5 attempts before a 15-minute lockout) unlock escrow to Eligible automatically—operators cannot overwrite your OTP.',
+          'Online seats and slots stay Pending Payment until verified (or confirmed offline by the owner). Confirmed bookings unlock your 4-digit Boarding or Check-In OTP (5 attempts before a 15-minute lockout), protecting both customer and operator under Protected UPI.',
       },
     ],
   },
@@ -229,9 +229,9 @@ export const TUTORIAL_TOURS: TutorialTourDefinition[] = [
       {
         id: 'ws-nav-shell',
         targetSelector: '[data-testid="workspace-hat-role-guide-btn"]',
-        title: 'Contextual Role Guide (?) & Checklist',
+        title: 'Contextual Role Guide (?) & More Menu',
         description:
-          'Tap "Role Guide" anytime for checklists and rules: POS Counter Sales (Cash, UPI, Card, Split; instant stock deduction; no OTP/escrow), Bus Boarding OTPs, and Venue Check-In OTPs (5 attempts / 15-minute lockout, Locked → Eligible escrow).',
+          'Tap "Role Guide" anytime for checklists covering Shared Stands, Bulk Departures, Multi-Court Turfs, 2D Study Desks, Flexible Events, Paid Offline & Two-Bucket Ledger, and In-App Directions. Secondary card actions live neatly inside each More ▾ menu.',
       },
       {
         id: 'ws-business',

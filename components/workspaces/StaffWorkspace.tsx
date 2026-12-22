@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, useAuth } from '@/lib/store';
 import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { isUuid } from '@/lib/payments/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
@@ -1155,27 +1156,28 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenListingOnMap(activeAssignment.listingId)
-                      }
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                    >
-                      <MapPin className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                      <span>Locate on Map</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isLeaving}
-                      onClick={() => void handleLeaveCurrentBusiness()}
-                      data-testid="staff-leave-business-btn"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      <span>Leave This Business</span>
-                    </button>
+                    <ActionMenuDropdown
+                      triggerLabel="More"
+                      testId="staff-assignment-more-menu"
+                      items={[
+                        {
+                          id: 'locate',
+                          label: 'Locate on Map',
+                          icon: <MapPin className="h-3.5 w-3.5" />,
+                          onClick: () => onOpenListingOnMap(activeAssignment.listingId),
+                        },
+                        {
+                          id: 'leave',
+                          label: 'Leave This Business',
+                          description: 'Remove your access to this assignment',
+                          icon: <LogOut className="h-3.5 w-3.5" />,
+                          variant: 'danger',
+                          onClick: () => {
+                            if (!isLeaving) void handleLeaveCurrentBusiness();
+                          },
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
 

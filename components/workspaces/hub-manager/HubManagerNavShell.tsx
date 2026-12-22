@@ -25,6 +25,7 @@ export type HubManagerSectionId =
   | 'pnd_fleet'
   | 'verticals'
   | 'localities'
+  | 'transport_stands'
   | 'payments';
 
 export interface HubManagerNavItem {

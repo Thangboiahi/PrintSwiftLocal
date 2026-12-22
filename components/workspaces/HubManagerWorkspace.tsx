@@ -6,6 +6,7 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import {
   Building2,
+  Bus,
   CreditCard,
   ExternalLink,
   Eye,
@@ -62,6 +63,14 @@ const CivicDirectoryManager = dynamic(
   () =>
     import('@/components/workspaces/civic/CivicDirectoryManager').then(
       (m) => m.CivicDirectoryManager
+    ),
+  { ssr: false }
+);
+
+const TransportStandsManager = dynamic(
+  () =>
+    import('@/components/vehicles/TransportStandsManager').then(
+      (m) => m.TransportStandsManager
     ),
   { ssr: false }
 );
@@ -911,6 +920,12 @@ export default function HubManagerWorkspace({
               pendingLocalitiesCount > 0 ? pendingLocalitiesCount : undefined,
           },
           {
+            id: 'transport_stands',
+            label: 'Transport Stands',
+            shortLabel: 'Stands',
+            icon: Bus,
+          },
+          {
             id: 'payments',
             label: 'Hub Payments',
             shortLabel: 'Hub Payments',
@@ -940,6 +955,7 @@ export default function HubManagerWorkspace({
 
   const headerActionsSlot = (
     <div className="flex items-center gap-1.5">
+      <DeskScannerButton label="Scan pass" testId="hub-scan-btn" className="!min-h-[44px] lg:!min-h-[32px] lg:!h-8" />
       <button
         type="button"
         onClick={() => void loadHubWorkspaceData()}
@@ -979,45 +995,6 @@ export default function HubManagerWorkspace({
         isPreviewMode={isPreviewMode}
         headerActionsSlot={headerActionsSlot}
       >
-        {/* Top Context Strip (Desktop lg+) */}
-        <div
-          data-testid="hub-manager-sticky-header"
-          className="hidden lg:flex items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-2.5 shadow-2xs"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-theme-primary text-theme-primary-foreground">
-              <Building2 className="h-4 w-4" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h1 className="text-sm font-bold tracking-tight text-[var(--ps-text)] truncate">
-                  {selectedHub?.name || 'Churachandpur'} Hub Manager Console
-                </h1>
-                <span className="inline-flex items-center gap-1 rounded-md bg-theme-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-theme-primary">
-                  <MapPin className="h-2.5 w-2.5" />
-                  {selectedHub?.state || 'Manipur'}
-                </span>
-                <DeskScannerButton label="Scan pass" testId="hub-scan-btn" className="!min-h-[44px]" />
-                {isPreviewMode && (
-                  <span
-                    data-testid="hub-manager-preview-badge"
-                    className="inline-flex items-center gap-1 rounded-md bg-purple-600/15 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300"
-                  >
-                    <Eye className="h-2.5 w-2.5" />
-                    Super-Admin Preview
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                Strictly scoped to {selectedHub?.name} · Regional moderation,
-                local service switches, fleet dispatch &amp; locality pool.
-              </p>
-            </div>
-          </div>
-
-          {headerActionsSlot}
-        </div>
-
         {/* SECTION 1: HUB OVERVIEW & LOCAL SWITCHES */}
         {activeSection === 'overview' && selectedHub && (
           <HubOverviewPanel
@@ -1113,6 +1090,14 @@ export default function HubManagerWorkspace({
             currentUserId={authUser?.id || null}
             onPendingLocalitiesCountChange={setPendingLocalitiesCount}
             onDataChanged={() => void loadHubWorkspaceData()}
+          />
+        )}
+
+        {/* SECTION 7B: SHARED TRANSPORT STANDS */}
+        {activeSection === 'transport_stands' && selectedHub && (
+          <TransportStandsManager
+            hubId={selectedHub.id}
+            hubs={[selectedHub]}
           />
         )}
 

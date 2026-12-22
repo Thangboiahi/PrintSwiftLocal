@@ -51,7 +51,8 @@ import {
   normalizePhoneToE164,
 } from '@/components/ui/PhoneInput';
 import { useShare } from '@/components/ui/ShareSheetModal';
-import { buildInAppDirectionsUrl } from '@/lib/map/directions';
+import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
+import { buildGoogleMapsDirectionsUrl, buildInAppDirectionsUrl } from '@/lib/map/directions';
 import { DynamicListingLocationMap } from '@/components/maps/ListingLocationMapDynamic';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import { useSavedInterests } from '@/lib/hooks/useSavedInterests';
@@ -1266,103 +1267,120 @@ export function VehicleDetailClient({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => void toggleSave('vehicle', vehicle.id)}
-              data-testid="vehicle-save-btn"
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
-                saved
-                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
-                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]'
-              }`}
-            >
-              <Bookmark className={`h-3.5 w-3.5 ${saved ? 'fill-current' : ''}`} />
-              <span>{saved ? 'Saved' : 'Save'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const origin =
-                  typeof window !== 'undefined' ? window.location.origin : '';
-                const vehiclePrice = vehicle.rate_daily_inr
-                  ? `₹${vehicle.rate_daily_inr.toLocaleString('en-IN')}/day`
-                  : vehicle.rate_hourly_inr
-                    ? `₹${vehicle.rate_hourly_inr.toLocaleString('en-IN')}/hr`
-                    : Array.isArray(vehicle.fixed_routes) &&
-                        vehicle.fixed_routes[0]?.fare_inr
-                      ? `From ₹${vehicle.fixed_routes[0].fare_inr}/seat`
-                      : null;
-                openShareSheet({
-                  title: displayTitle,
-                  subtitle:
-                    interHubRouteLabel ||
-                    `${meta.vehicleTypeName} · ${vehicle.stand_locality}`,
-                  text: `Book ${displayTitle} (${vehicle.stand_locality}) on DD oodle.`,
-                  url: origin
-                    ? `${origin}/vehicles/${encodeURIComponent(vehicle.id)}`
-                    : `/vehicles/${encodeURIComponent(vehicle.id)}`,
-                  imageUrl: galleryImages[0] || null,
-                  categoryLabel: meta.vehicleTypeName,
-                  verticalBadge: 'Inter-Hub Ride',
-                  locality: vehicle.stand_locality,
-                  priceLabel: vehiclePrice,
-                  isVerified: Boolean(vehicle.is_verified),
-                  bulletinEntity: {
-                    entityType: 'vehicle',
-                    entityId: vehicle.id,
-                    title: displayTitle,
-                    subtitle:
-                      interHubRouteLabel ||
-                      `${meta.vehicleTypeName} · ${vehicle.stand_locality}`,
-                    priceLabel: vehiclePrice,
-                    imageUrl: galleryImages[0] || null,
-                    url: `/vehicles/${encodeURIComponent(vehicle.id)}`,
-                    localityName: vehicle.stand_locality || null,
-                    hubId: vehicle.origin_hub_id || null,
+            <ActionMenuDropdown
+              triggerLabel="More"
+              align="right"
+              testId="vehicle-more-menu"
+              items={[
+                {
+                  id: 'save',
+                  label: saved ? 'Saved in Bookmarks' : 'Save Vehicle',
+                  icon: <Bookmark className={`h-3.5 w-3.5 ${saved ? 'fill-current' : ''}`} />,
+                  onClick: () => void toggleSave('vehicle', vehicle.id),
+                },
+                {
+                  id: 'share',
+                  label: 'Share QR Card',
+                  description: 'WhatsApp / Status PNG with QR code',
+                  icon: <Share2 className="h-3.5 w-3.5" />,
+                  onClick: () => {
+                    const origin =
+                      typeof window !== 'undefined' ? window.location.origin : '';
+                    const vehiclePrice = vehicle.rate_daily_inr
+                      ? `₹${vehicle.rate_daily_inr.toLocaleString('en-IN')}/day`
+                      : vehicle.rate_hourly_inr
+                        ? `₹${vehicle.rate_hourly_inr.toLocaleString('en-IN')}/hr`
+                        : Array.isArray(vehicle.fixed_routes) &&
+                            vehicle.fixed_routes[0]?.fare_inr
+                          ? `From ₹${vehicle.fixed_routes[0].fare_inr}/seat`
+                          : null;
+                    openShareSheet({
+                      title: displayTitle,
+                      subtitle:
+                        interHubRouteLabel ||
+                        `${meta.vehicleTypeName} · ${vehicle.stand_locality}`,
+                      text: `Book ${displayTitle} (${vehicle.stand_locality}) on DD oodle.`,
+                      url: origin
+                        ? `${origin}/vehicles/${encodeURIComponent(vehicle.id)}`
+                        : `/vehicles/${encodeURIComponent(vehicle.id)}`,
+                      imageUrl: galleryImages[0] || null,
+                      categoryLabel: meta.vehicleTypeName,
+                      verticalBadge: 'Inter-Hub Ride',
+                      locality: vehicle.stand_locality,
+                      priceLabel: vehiclePrice,
+                      isVerified: Boolean(vehicle.is_verified),
+                      bulletinEntity: {
+                        entityType: 'vehicle',
+                        entityId: vehicle.id,
+                        title: displayTitle,
+                        subtitle:
+                          interHubRouteLabel ||
+                          `${meta.vehicleTypeName} · ${vehicle.stand_locality}`,
+                        priceLabel: vehiclePrice,
+                        imageUrl: galleryImages[0] || null,
+                        url: `/vehicles/${encodeURIComponent(vehicle.id)}`,
+                        localityName: vehicle.stand_locality || null,
+                        hubId: vehicle.origin_hub_id || null,
+                      },
+                    });
                   },
-                });
-              }}
-              data-testid="vehicle-share-btn"
-              aria-label={`Share ${displayTitle}`}
-              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors cursor-pointer"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-              <span>Share</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const vehiclePrice = vehicle.rate_daily_inr
-                  ? `₹${vehicle.rate_daily_inr.toLocaleString('en-IN')}/day`
-                  : vehicle.rate_hourly_inr
-                    ? `₹${vehicle.rate_hourly_inr.toLocaleString('en-IN')}/hr`
-                    : Array.isArray(vehicle.fixed_routes) &&
-                        vehicle.fixed_routes[0]?.fare_inr
-                      ? `From ₹${vehicle.fixed_routes[0].fare_inr}/seat`
-                      : null;
-                openShareToBulletin({
-                  entityType: 'vehicle',
-                  entityId: vehicle.id,
-                  title: displayTitle,
-                  subtitle:
-                    interHubRouteLabel ||
-                    `${meta.vehicleTypeName} · ${vehicle.stand_locality}`,
-                  priceLabel: vehiclePrice,
-                  imageUrl: galleryImages[0] || null,
-                  url: `/vehicles/${encodeURIComponent(vehicle.id)}`,
-                  localityName: vehicle.stand_locality || null,
-                  hubId: vehicle.origin_hub_id || null,
-                });
-              }}
-              data-testid="vehicle-post-bulletin-btn"
-              aria-label={`Post ${displayTitle} to Community Bulletin`}
-              className="inline-flex min-h-[44px] h-11 items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-bold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 transition-colors cursor-pointer"
-            >
-              <Megaphone className="h-3.5 w-3.5" />
-              <span>Post to Bulletin</span>
-            </button>
+                },
+                {
+                  id: 'bulletin',
+                  label: 'Post to Bulletin',
+                  icon: <Megaphone className="h-3.5 w-3.5" />,
+                  onClick: () => {
+                    const vehiclePrice = vehicle.rate_daily_inr
+                      ? `₹${vehicle.rate_daily_inr.toLocaleString('en-IN')}/day`
+                      : vehicle.rate_hourly_inr
+                        ? `₹${vehicle.rate_hourly_inr.toLocaleString('en-IN')}/hr`
+                        : Array.isArray(vehicle.fixed_routes) &&
+                            vehicle.fixed_routes[0]?.fare_inr
+                          ? `From ₹${vehicle.fixed_routes[0].fare_inr}/seat`
+                          : null;
+                    openShareToBulletin({
+                      entityType: 'vehicle',
+                      entityId: vehicle.id,
+                      title: displayTitle,
+                      subtitle:
+                        interHubRouteLabel ||
+                        `${meta.vehicleTypeName} · ${vehicle.stand_locality}`,
+                      priceLabel: vehiclePrice,
+                      imageUrl: galleryImages[0] || null,
+                      url: `/vehicles/${encodeURIComponent(vehicle.id)}`,
+                      localityName: vehicle.stand_locality || null,
+                      hubId: vehicle.origin_hub_id || null,
+                    });
+                  },
+                },
+                ...(vehicle.lat && vehicle.lng
+                  ? [
+                      {
+                        id: 'directions-inapp',
+                        label: 'Directions on Explore Map',
+                        icon: <Route className="h-3.5 w-3.5" />,
+                        href: buildInAppDirectionsUrl({
+                          lat: Number(vehicle.lat),
+                          lng: Number(vehicle.lng),
+                          label: vehicle.stand_locality || displayTitle,
+                          vehicleId: vehicle.id,
+                        }),
+                      },
+                      {
+                        id: 'directions-gmaps',
+                        label: 'Open in Google Maps ↗',
+                        icon: <Route className="h-3.5 w-3.5" />,
+                        href: buildGoogleMapsDirectionsUrl({
+                          lat: Number(vehicle.lat),
+                          lng: Number(vehicle.lng),
+                          label: vehicle.stand_locality || displayTitle,
+                        }),
+                        external: true,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
 
             {allowedSeat && (
               <button
