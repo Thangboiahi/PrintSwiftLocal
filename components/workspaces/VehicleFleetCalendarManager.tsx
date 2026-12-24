@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Calendar,
   CalendarOff,
@@ -25,6 +26,7 @@ import {
   QrCode,
   RefreshCw,
   Route,
+  Share2,
   ShieldCheck,
   Trash2,
   Truck,
@@ -32,12 +34,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { VehicleSeatMatrix } from '@/components/vehicles/VehicleSeatMatrix';
 import { LiveTripBroadcastButton } from '@/components/workspaces/shared/LiveTripBroadcastButton';
 import {
   buildSeatPreset,
   countSeats,
+  matrixCellsToSeatLayout,
   parseSeatLayout,
+  seatLayoutToMatrixCells,
   suggestSeatPreset,
   type SeatLayout,
 } from '@/lib/vehicles/seat-matrix';
@@ -51,8 +54,23 @@ import {
   type VehiclePaymentPolicy,
   type VehicleServiceCategory,
 } from '@/lib/vehicles/vehicle-options';
+import {
+  VEHICLE_MODAL_STEPS,
+  validateVehicleForm,
+  type VehicleModalStepId,
+} from '@/lib/vehicles/validate-vehicle-form';
+import {
+  SeatMatrixBuilder,
+  findDuplicateSeatLabels,
+} from '@/components/workspaces/bookings/SeatMatrixBuilder';
+import {
+  Vehicle360PreviewPanel,
+  type VehiclePanoramaSceneItem,
+} from '@/components/workspaces/vehicles/Vehicle360PreviewPanel';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { FormModal } from '@/components/ui/FormModal';
+import { ShareSheetModal } from '@/components/ui/ShareSheetModal';
+import { normalizeSharePayload } from '@/lib/utils/share';
 import {
   ActionMenuDropdown,
   type ActionMenuItem,
@@ -97,8 +115,13 @@ import {
 import { guardWrite } from '@/lib/supabase/write-guard';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { DeskScannerButton } from '@/components/scanner/DeskScannerButton';
-import { StandCounterPicker } from '@/components/vehicles/StandCounterPicker';
+import {
+  StandCounterPicker,
+  type StandLocationOptionMeta,
+  type StandMode,
+} from '@/components/vehicles/StandCounterPicker';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
+import { toast } from '@/components/ui/ToastProvider';
 
 export interface VehicleFleetCalendarManagerProps {
   /** 'listing' | 'calendar' locks to one view (for DriverWorkspace tabs); 'both' renders internal tabs (for OwnerWorkspace) */
@@ -115,55 +138,6 @@ interface HydratedBookingRow extends VehicleBookingRecord {
   customer_name: string;
   customer_phone: string;
 }
-
-const LAMKA_STAND_PRESETS = [
-  { label: 'Tuibong Bus Stand', lat: 24.3422, lng: 93.7048 },
-  { label: 'Central Lamka / Police Station', lat: 24.3335, lng: 93.6978 },
-  { label: 'New Lamka Traffic Point', lat: 24.3248, lng: 93.6921 },
-  { label: 'Rengkai Road Stand', lat: 24.3374, lng: 93.7115 },
-  { label: 'Zenhang Lamka Stand', lat: 24.3212, lng: 93.6869 },
-] as const;
-
-const BOOKING_MODE_OPTIONS: CustomSelectOption[] = [
-  {
-    value: 'full_vehicle',
-    label: 'Full Vehicle Charter Only',
-    description: 'Customers reserve the entire vehicle exclusively',
-  },
-  {
-    value: 'per_seat',
-    label: 'Per-Seat Shared Service Only',
-    description: 'Customers book individual seats on scheduled trips',
-  },
-  {
-    value: 'both',
-    label: 'Both Full Vehicle & Per-Seat',
-    description: 'Allow either full charter or individual seat reservations',
-  },
-];
-
-const PRICING_MODEL_OPTIONS: CustomSelectOption[] = [
-  {
-    value: 'daily',
-    label: 'Daily Charter',
-    description: 'Ideal for outstation, hills, and full-day bookings',
-  },
-  {
-    value: 'hourly',
-    label: 'Hourly Local Hire',
-    description: 'Local town trips and short hourly charters',
-  },
-  {
-    value: 'fixed_route',
-    label: 'Fixed Route (e.g. Lamka ↔ Imphal)',
-    description: 'Predefined origin-destination fares per seat or charter',
-  },
-  {
-    value: 'per_km',
-    label: 'Per-Kilometre Rate',
-    description: 'Distance-based charter rate per km',
-  },
-];
 
 const BLOCK_REASON_OPTIONS: CustomSelectOption[] = [
   {
@@ -242,6 +216,35 @@ export function VehicleFleetCalendarManager({
       (entitlements?.features as Record<string, unknown> | undefined)
         ?.seat_builder
   );
+  const { maxGalleryPhotos, max360Views } = useMemo(() => {
+    const entAny = (entitlements ?? null) as {
+      is_super_admin_bypass?: boolean;
+      max_gallery_photos?: number | null;
+      max_360_views?: number | null;
+      limits?: {
+        max_gallery_photos?: number | null;
+        max_media_per_listing?: number | null;
+        max_360_views?: number | null;
+        max_360_panoramas?: number | null;
+      } | null;
+    } | null;
+    if (entAny?.is_super_admin_bypass) {
+      return { maxGalleryPhotos: 15, max360Views: 4 };
+    }
+    const gRaw =
+      entAny?.limits?.max_gallery_photos ??
+      entAny?.limits?.max_media_per_listing ??
+      entAny?.max_gallery_photos;
+    const pRaw =
+      entAny?.limits?.max_360_views ??
+      entAny?.limits?.max_360_panoramas ??
+      entAny?.max_360_views;
+    const gallery =
+      typeof gRaw === 'number' && gRaw > 0 ? Math.min(20, gRaw) : gRaw === -1 ? 20 : 8;
+    const pano =
+      typeof pRaw === 'number' && pRaw >= 0 ? Math.min(6, pRaw) : pRaw === -1 ? 6 : 2;
+    return { maxGalleryPhotos: gallery, max360Views: pano };
+  }, [entitlements]);
   const [innerTab, setInnerTab] = useState<'listing' | 'routes' | 'calendar'>('listing');
   const activeView = viewMode === 'both' ? innerTab : viewMode;
 
@@ -267,7 +270,18 @@ export function VehicleFleetCalendarManager({
   const [myListings, setMyListings] = useState<VehicleListingRecord[]>([]);
   const [selectedListingId, setSelectedListingId] = useState<string>('new');
   const [isVehicleModalOpen, setIsVehicleModalOpen] = useState(false);
+  const [modalStep, setModalStep] = useState<VehicleModalStepId>('basics');
+  const [attemptedSteps, setAttemptedSteps] = useState<Record<VehicleModalStepId, boolean>>({
+    basics: false,
+    stand: false,
+    fares: false,
+    media: false,
+  });
+  const [submitAllAttempted, setSubmitAllAttempted] = useState(false);
+  const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
   const [vehicleFormSnapshot, setVehicleFormSnapshot] = useState('');
+  const [shareSheetVehicleOpen, setShareSheetVehicleOpen] = useState(false);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
   const [showQuotaUpgradeHint, setShowQuotaUpgradeHint] = useState(false);
   const [bookings, setBookings] = useState<HydratedBookingRow[]>([]);
   const [blocks, setBlocks] = useState<VehicleAvailabilityBlockRecord[]>([]);
@@ -290,16 +304,25 @@ export function VehicleFleetCalendarManager({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [vehicleTypeId, setVehicleTypeId] = useState('');
-  const [standLocality, setStandLocality] = useState('Tuibong Bus Stand');
+  const [standLocality, setStandLocality] = useState('');
   const [lat, setLat] = useState('24.3422');
   const [lng, setLng] = useState('93.7048');
+  const [standMode, setStandMode] = useState<StandMode>('independent');
+  const [transportStandId, setTransportStandId] = useState('');
+  const [counterListingId, setCounterListingId] = useState('');
+  const [counterLinkStatus, setCounterLinkStatus] = useState<string>('not_required');
+  const [allowCounterStaffOps, setAllowCounterStaffOps] = useState(false);
+  const [resolvedStandMeta, setResolvedStandMeta] = useState<StandLocationOptionMeta | null>(null);
   const [bookingMode, setBookingMode] =
     useState<VehicleBookingMode>('full_vehicle');
+  const [unifiedMode, setUnifiedMode] = useState<
+    'intercity_scheduled' | 'local_charter' | 'both'
+  >('local_charter');
   const [totalSeats, setTotalSeats] = useState('7');
-  const [availableSeats, setAvailableSeats] = useState('7');
   const [vehicleRegNo, setVehicleRegNo] = useState('');
   const [operatorPhone, setOperatorPhone] = useState('');
   const [operatorWhatsapp, setOperatorWhatsapp] = useState('');
+  const [sameAsPhone, setSameAsPhone] = useState(true);
   const [originHubName, setOriginHubName] = useState('Lamka (Churachandpur)');
   const [destHubNames, setDestHubNames] = useState<string[]>(['Imphal']);
   const [pricingModel, setPricingModel] =
@@ -313,16 +336,16 @@ export function VehicleFleetCalendarManager({
   const [features, setFeatures] = useState<string[]>(['AC', 'Hill Driver']);
   const [customFeature, setCustomFeature] = useState('');
   const [fixedRoutes, setFixedRoutes] = useState<VehicleFixedRoute[]>([]);
-  const [routeOrigin, setRouteOrigin] = useState('Lamka');
-  const [routeDest, setRouteDest] = useState('Imphal');
-  const [routeDepartureTime, setRouteDepartureTime] = useState('06:30 AM');
-  const [routeFare, setRouteFare] = useState('350');
-  const [routeFullFare, setRouteFullFare] = useState('3200');
+  const [routeOrigin, setRouteOrigin] = useState('');
+  const [routeDest, setRouteDest] = useState('');
+  const [routeDepartureTime, setRouteDepartureTime] = useState('');
+  const [routeFare, setRouteFare] = useState('');
+  const [routeFullFare, setRouteFullFare] = useState('');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [panoramaUrl, setPanoramaUrl] = useState('');
-  // v40-U1: storefront parity fields
   const [extraPanoramaUrls, setExtraPanoramaUrls] = useState<string[]>([]);
+  const [panoramaSceneTitles, setPanoramaSceneTitles] = useState<Record<string, string>>({});
   const [vehicleCategory, setVehicleCategory] =
     useState<VehicleServiceCategory>('local_charter');
   const [paymentPolicy, setPaymentPolicy] =
@@ -331,7 +354,7 @@ export function VehicleFleetCalendarManager({
   const [seatLayout, setSeatLayout] = useState<SeatLayout | null>(null);
   const [allowPndEnlistment, setAllowPndEnlistment] = useState(false);
   const [linkedListingId, setLinkedListingId] = useState('');
-  const [ownerStorefronts, setOwnerStorefronts] = useState<
+  const [, setOwnerStorefronts] = useState<
     Array<{ id: string; title: string }>
   >([]);
 
@@ -352,30 +375,53 @@ export function VehicleFleetCalendarManager({
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [stagedCoverFile, setStagedCoverFile] = useState<File | null>(null);
-  const stagedGallery = useStagedMedia({ preset: 'gallery', maxFiles: 8 });
-  const stagedPanorama = useStagedMedia({ preset: 'panorama', maxFiles: 2 });
+  const stagedGallery = useStagedMedia({ preset: 'gallery', maxFiles: 20 });
+  const stagedPanorama = useStagedMedia({ preset: 'panorama', maxFiles: 6 });
   const isUploadingMedia = stagedGallery.isUploading || stagedPanorama.isUploading;
   const setBanner = useToastNotice();
 
   const clearStagedGallery = stagedGallery.clearAll;
   const clearStagedPanorama = stagedPanorama.clearAll;
 
+  const markTouched = useCallback((field: string) => {
+    setTouchedFields((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+  }, []);
+
   const populateFormFromListing = useCallback((row: VehicleListingRecord | null) => {
     setStagedCoverFile(null);
     clearStagedGallery();
     clearStagedPanorama();
+    setModalStep('basics');
+    setAttemptedSteps({ basics: false, stand: false, fares: false, media: false });
+    setSubmitAllAttempted(false);
+    setTouchedFields({});
+    setResolvedStandMeta(null);
     if (!row) {
+      const defaultOrigin = activeHub?.name || hubs[0]?.name || 'Lamka (Churachandpur)';
       setTitle('');
       setDescription('');
-      setStandLocality('Tuibong Bus Stand');
-      setLat('24.3422');
-      setLng('93.7048');
+      setStandLocality('');
+      setLat(String(activeHub?.center_lat || 24.3422));
+      setLng(String(activeHub?.center_lng || 93.7048));
+      setStandMode('independent');
+      setTransportStandId('');
+      setCounterListingId('');
+      setCounterLinkStatus('not_required');
+      setAllowCounterStaffOps(false);
       setBookingMode('full_vehicle');
+      setUnifiedMode('local_charter');
       setTotalSeats('7');
-      setAvailableSeats('7');
       setVehicleRegNo('');
       setOperatorPhone('');
       setOperatorWhatsapp('');
+      setSameAsPhone(true);
+      setOriginHubName(defaultOrigin);
+      setDestHubNames(
+        hubs
+          .filter((h) => h.name !== defaultOrigin)
+          .slice(0, 1)
+          .map((h) => h.name)
+      );
       setPricingModel('daily');
       setRateHourly('');
       setRateDaily('3500');
@@ -385,10 +431,16 @@ export function VehicleFleetCalendarManager({
       setIsActiveListing(true);
       setFeatures(['AC', 'Hill Driver']);
       setFixedRoutes([]);
+      setRouteOrigin('');
+      setRouteDest('');
+      setRouteDepartureTime('');
+      setRouteFare('');
+      setRouteFullFare('');
       setThumbnailUrl('');
       setImageUrls([]);
       setPanoramaUrl('');
       setExtraPanoramaUrls([]);
+      setPanoramaSceneTitles({});
       setVehicleCategory('local_charter');
       setPaymentPolicy('percentage_escrow');
       setFixedTokenInr('200');
@@ -401,24 +453,58 @@ export function VehicleFleetCalendarManager({
     }
     const rowAny = row as VehicleListingRecord & {
       vehicle_reg_no?: string | null;
-      available_seats?: number | null;
       operator_phone?: string | null;
       operator_whatsapp?: string | null;
+      stand_mode?: StandMode | null;
+      transport_stand_id?: string | null;
+      counter_listing_id?: string | null;
+      counter_link_status?: string | null;
+      allow_counter_staff_ops?: boolean | null;
     };
+    const nextCat: VehicleServiceCategory = isVehicleServiceCategory(row.vehicle_category)
+      ? row.vehicle_category
+      : 'local_charter';
+    const nextBookingMode: VehicleBookingMode = row.booking_mode || 'full_vehicle';
+    const nextUnifiedMode: 'intercity_scheduled' | 'local_charter' | 'both' =
+      nextBookingMode === 'both'
+        ? 'both'
+        : nextBookingMode === 'per_seat' || isIntercityCategory(nextCat)
+          ? 'intercity_scheduled'
+          : 'local_charter';
+    const nextPhone = rowAny.operator_phone || '';
+    const nextWa = rowAny.operator_whatsapp || '';
+    const nextSameAsPhone =
+      !nextWa || nextWa.replace(/\D/g, '') === nextPhone.replace(/\D/g, '');
+    const matchedOriginHub = row.origin_hub_id
+      ? hubs.find((h) => h.id === row.origin_hub_id)
+      : null;
+    const nextOriginName = matchedOriginHub?.name || activeHub?.name || 'Lamka (Churachandpur)';
+    const nextDestNames =
+      Array.isArray(row.destination_hub_ids) && row.destination_hub_ids.length > 0
+        ? row.destination_hub_ids
+            .map((id) => hubs.find((h) => h.id === id)?.name)
+            .filter((n): n is string => Boolean(n && n !== nextOriginName))
+        : [];
     setTitle(row.title || '');
     setDescription(row.description || '');
     setVehicleTypeId(row.vehicle_type_id || '');
-    setStandLocality(row.stand_locality || 'Central Lamka');
-    setLat(String(row.lat || 24.3335));
-    setLng(String(row.lng || 93.6978));
-    setBookingMode(row.booking_mode || 'full_vehicle');
+    setStandLocality(row.stand_locality || '');
+    setLat(String(row.lat || activeHub?.center_lat || 24.3335));
+    setLng(String(row.lng || activeHub?.center_lng || 93.6978));
+    setStandMode((rowAny.stand_mode as StandMode) || 'independent');
+    setTransportStandId(rowAny.transport_stand_id || '');
+    setCounterListingId(rowAny.counter_listing_id || '');
+    setCounterLinkStatus(rowAny.counter_link_status || 'not_required');
+    setAllowCounterStaffOps(Boolean(rowAny.allow_counter_staff_ops));
+    setBookingMode(nextBookingMode);
+    setUnifiedMode(nextUnifiedMode);
     setTotalSeats(String(row.total_seats || 4));
-    setAvailableSeats(
-      String(rowAny.available_seats ?? row.total_seats ?? 4)
-    );
     setVehicleRegNo(rowAny.vehicle_reg_no || '');
-    setOperatorPhone(rowAny.operator_phone || '');
-    setOperatorWhatsapp(rowAny.operator_whatsapp || '');
+    setOperatorPhone(nextPhone);
+    setOperatorWhatsapp(nextSameAsPhone ? nextPhone : nextWa);
+    setSameAsPhone(nextSameAsPhone);
+    setOriginHubName(nextOriginName);
+    setDestHubNames(nextDestNames);
     setPricingModel(row.pricing_model || 'daily');
     setRateHourly(row.rate_hourly_inr != null ? String(row.rate_hourly_inr) : '');
     setRateDaily(row.rate_daily_inr != null ? String(row.rate_daily_inr) : '');
@@ -428,6 +514,11 @@ export function VehicleFleetCalendarManager({
     setIsActiveListing(row.is_active !== false);
     setFeatures(Array.isArray(row.features) ? row.features : []);
     setFixedRoutes(Array.isArray(row.fixed_routes) ? row.fixed_routes : []);
+    setRouteOrigin('');
+    setRouteDest('');
+    setRouteDepartureTime('');
+    setRouteFare('');
+    setRouteFullFare('');
     setThumbnailUrl(row.thumbnail_url || '');
     setImageUrls(Array.isArray(row.image_urls) ? row.image_urls : []);
     setPanoramaUrl(row.panorama_url || '');
@@ -439,11 +530,8 @@ export function VehicleFleetCalendarManager({
         : [];
       setExtraPanoramaUrls(tours.filter((u) => u !== row.panorama_url));
     }
-    setVehicleCategory(
-      isVehicleServiceCategory(row.vehicle_category)
-        ? row.vehicle_category
-        : 'local_charter'
-    );
+    setPanoramaSceneTitles({});
+    setVehicleCategory(nextCat);
     setPaymentPolicy(
       isVehiclePaymentPolicy(row.payment_policy)
         ? row.payment_policy
@@ -461,21 +549,7 @@ export function VehicleFleetCalendarManager({
     setSelectedSubcategoryId(
       String((row as { subcategory_id?: string | null }).subcategory_id || '')
     );
-    const matchedOriginHub = row.origin_hub_id
-      ? hubs.find((h) => h.id === row.origin_hub_id)
-      : null;
-    if (matchedOriginHub) {
-      setOriginHubName(matchedOriginHub.name);
-    }
-    if (Array.isArray(row.destination_hub_ids) && row.destination_hub_ids.length > 0) {
-      const names = row.destination_hub_ids
-        .map((id) => hubs.find((h) => h.id === id)?.name)
-        .filter((n): n is string => Boolean(n));
-      if (names.length > 0) {
-        setDestHubNames(names);
-      }
-    }
-  }, [hubs, clearStagedGallery, clearStagedPanorama]);
+  }, [hubs, activeHub, clearStagedGallery, clearStagedPanorama]);
 
   const authUserId = authUser?.id || '';
 
@@ -763,56 +837,61 @@ export function VehicleFleetCalendarManager({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authUserId, driverRecordId]);
 
-  const vehicleTypeOptions = useMemo<CustomSelectOption[]>(
-    () =>
-      vehicleTypes.map((vt) => ({
-        value: vt.id,
-        label: vt.name,
-        description:
-          Number(vt.base_fare_inr) > 0 || Number(vt.per_km_rate_inr) > 0
-            ? `Base ₹${vt.base_fare_inr} · ₹${vt.per_km_rate_inr}/km`
-            : 'Fixed Route Fare',
-      })),
-    [vehicleTypes]
-  );
-
   const isAtVehicleQuotaCap =
     maxVehicleListingsLimit >= 0 && myListings.length >= maxVehicleListingsLimit;
 
+  const vehicleCategoriesL2 = useMemo(
+    () => vehicleCategories.filter((c) => !c.is_system_root && c.depth === 2),
+    [vehicleCategories]
+  );
+
+  const vehicleSubcategories = useMemo(
+    () =>
+      selectedCategoryId
+        ? vehicleCategories.filter((c) => c.parent_id === selectedCategoryId)
+        : [],
+    [vehicleCategories, selectedCategoryId]
+  );
+
+  // Build normalized draft key so initial modal open NEVER triggers "Unsaved edits"
   const vehicleFormDraftKey = useMemo(
     () =>
       JSON.stringify({
         selectedListingId,
-        title,
-        description,
+        title: title.trim(),
+        description: description.trim(),
         vehicleTypeId,
-        standLocality,
-        lat,
-        lng,
-        bookingMode,
-        totalSeats,
-        availableSeats,
-        vehicleRegNo,
-        operatorPhone,
-        operatorWhatsapp,
-        originHubName,
-        destHubNames,
-        pricingModel,
-        rateHourly,
-        rateDaily,
-        ratePerKm,
-        advancePercent,
+        standLocality: standLocality.trim(),
+        lat: Number(lat) ? Number(lat).toFixed(5) : '',
+        lng: Number(lng) ? Number(lng).toFixed(5) : '',
+        standMode,
+        transportStandId,
+        counterListingId,
+        allowCounterStaffOps,
+        unifiedMode,
+        totalSeats: String(totalSeats).trim(),
+        vehicleRegNo: vehicleRegNo.trim().toUpperCase(),
+        operatorPhone: operatorPhone.replace(/\D/g, ''),
+        operatorWhatsapp: sameAsPhone ? '' : operatorWhatsapp.replace(/\D/g, ''),
+        sameAsPhone,
+        originHubName: originHubName.trim(),
+        destHubNames: [...destHubNames].sort(),
+        rateHourly: String(rateHourly).trim(),
+        rateDaily: String(rateDaily).trim(),
+        ratePerKm: String(ratePerKm).trim(),
+        advancePercent: String(advancePercent).trim(),
         withDriver,
         isActiveListing,
-        features,
+        features: [...features].sort(),
         fixedRoutes,
-        thumbnailUrl,
+        thumbnailUrl: thumbnailUrl.trim(),
         imageUrls,
-        panoramaUrl,
+        panoramaUrl: panoramaUrl.trim(),
         extraPanoramaUrls,
+        panoramaSceneTitles,
         vehicleCategory,
         paymentPolicy,
-        fixedTokenInr,
+        fixedTokenInr: String(fixedTokenInr).trim(),
         seatLayout,
         allowPndEnlistment,
         linkedListingId,
@@ -830,15 +909,18 @@ export function VehicleFleetCalendarManager({
       standLocality,
       lat,
       lng,
-      bookingMode,
+      standMode,
+      transportStandId,
+      counterListingId,
+      allowCounterStaffOps,
+      unifiedMode,
       totalSeats,
-      availableSeats,
       vehicleRegNo,
       operatorPhone,
       operatorWhatsapp,
+      sameAsPhone,
       originHubName,
       destHubNames,
-      pricingModel,
       rateHourly,
       rateDaily,
       ratePerKm,
@@ -851,6 +933,7 @@ export function VehicleFleetCalendarManager({
       imageUrls,
       panoramaUrl,
       extraPanoramaUrls,
+      panoramaSceneTitles,
       vehicleCategory,
       paymentPolicy,
       fixedTokenInr,
@@ -865,10 +948,20 @@ export function VehicleFleetCalendarManager({
     ]
   );
 
+  // Capture initial snapshot cleanly after modal open renders settle (zero false dirty)
+  const needsInitialSnapshotRef = useRef(false);
   useEffect(() => {
     if (!isVehicleModalOpen) {
+      needsInitialSnapshotRef.current = false;
       if (vehicleFormSnapshot !== '') setVehicleFormSnapshot('');
       return;
+    }
+    if (needsInitialSnapshotRef.current) {
+      needsInitialSnapshotRef.current = false;
+      const frame = window.requestAnimationFrame(() => {
+        setVehicleFormSnapshot(vehicleFormDraftKey);
+      });
+      return () => window.cancelAnimationFrame(frame);
     }
     if (vehicleFormSnapshot === '') {
       setVehicleFormSnapshot(vehicleFormDraftKey);
@@ -880,19 +973,239 @@ export function VehicleFleetCalendarManager({
     vehicleFormSnapshot !== '' &&
     vehicleFormDraftKey !== vehicleFormSnapshot;
 
-  const vehicleValidationErrors = useMemo(() => {
-    const errs: string[] = [];
-    if (title.trim().length < 3) {
-      errs.push('Listing title must be at least 3 characters.');
+  const isSeatBuilderActive =
+    canUseSeatBuilder &&
+    (unifiedMode === 'intercity_scheduled' || unifiedMode === 'both');
+
+  // Effective stand coords/locality for validation & atomic save
+  const effectiveStandLocality =
+    standMode === 'independent'
+      ? standLocality.trim()
+      : resolvedStandMeta?.label || standLocality.trim();
+  const effectiveLat =
+    standMode === 'independent'
+      ? lat
+      : resolvedStandMeta?.lat != null
+        ? String(resolvedStandMeta.lat)
+        : lat;
+  const effectiveLng =
+    standMode === 'independent'
+      ? lng
+      : resolvedStandMeta?.lng != null
+        ? String(resolvedStandMeta.lng)
+        : lng;
+
+  // Live unified panorama scenes array (saved + staged, zero raw path inputs)
+  const panoramaScenes = useMemo<VehiclePanoramaSceneItem[]>(() => {
+    const savedUrls = Array.from(
+      new Set(
+        [panoramaUrl.trim(), ...extraPanoramaUrls.map((u) => u.trim())].filter(
+          Boolean
+        )
+      )
+    );
+    const savedItems: VehiclePanoramaSceneItem[] = savedUrls.map((url, idx) => ({
+      id: `saved:${url}`,
+      url,
+      title: panoramaSceneTitles[`saved:${url}`] ?? (idx === 0 ? 'Cabin Interior' : `View ${idx + 1}`),
+      isStaged: false,
+    }));
+    const stagedItems: VehiclePanoramaSceneItem[] = stagedPanorama.items.map(
+      (item, idx) => ({
+        id: `staged:${item.id}`,
+        url: item.previewUrl,
+        title:
+          panoramaSceneTitles[`staged:${item.id}`] ??
+          `New View ${savedItems.length + idx + 1}`,
+        isStaged: true,
+        stagedId: item.id,
+      })
+    );
+    return [...savedItems, ...stagedItems];
+  }, [panoramaUrl, extraPanoramaUrls, stagedPanorama.items, panoramaSceneTitles]);
+
+  const vehicleValidation = useMemo(
+    () =>
+      validateVehicleForm({
+        hasCategory:
+          vehicleCategoriesL2.length > 0
+            ? Boolean(selectedCategoryId)
+            : Boolean(vehicleTypeId || vehicleTypes[0]?.id),
+        requiresSubcategory: vehicleSubcategories.length > 0,
+        hasSubcategory: Boolean(selectedSubcategoryId),
+        title,
+        operatorPhone,
+        operatorWhatsapp,
+        sameAsPhone,
+        standMode,
+        transportStandId,
+        counterListingId,
+        standLocality: effectiveStandLocality,
+        lat: effectiveLat,
+        lng: effectiveLng,
+        unifiedMode,
+        paymentPolicy,
+        fixedTokenInr,
+        advancePercent,
+        seatLayout,
+        seatBuilderActive: isSeatBuilderActive,
+        rateHourly,
+        rateDaily,
+        ratePerKm,
+        fixedRoutes,
+        galleryCount: imageUrls.length + stagedGallery.items.length,
+        maxGalleryPhotos,
+        panoramaCount: panoramaScenes.length,
+        max360Views,
+        invalidPanoramaUrls: 0,
+      }),
+    [
+      vehicleCategoriesL2.length,
+      selectedCategoryId,
+      vehicleTypeId,
+      vehicleTypes,
+      vehicleSubcategories.length,
+      selectedSubcategoryId,
+      title,
+      operatorPhone,
+      operatorWhatsapp,
+      sameAsPhone,
+      standMode,
+      transportStandId,
+      counterListingId,
+      effectiveStandLocality,
+      effectiveLat,
+      effectiveLng,
+      unifiedMode,
+      paymentPolicy,
+      fixedTokenInr,
+      advancePercent,
+      seatLayout,
+      isSeatBuilderActive,
+      rateHourly,
+      rateDaily,
+      ratePerKm,
+      fixedRoutes,
+      imageUrls.length,
+      stagedGallery.items.length,
+      maxGalleryPhotos,
+      panoramaScenes.length,
+      max360Views,
+    ]
+  );
+
+  // Sync unifiedMode <-> bookingMode / pricingModel / vehicleCategory
+  const handleSelectUnifiedMode = useCallback(
+    (nextMode: 'intercity_scheduled' | 'local_charter' | 'both') => {
+      setUnifiedMode(nextMode);
+      if (nextMode === 'intercity_scheduled') {
+        setBookingMode('per_seat');
+        setPricingModel('fixed_route');
+        if (!isIntercityCategory(vehicleCategory)) {
+          setVehicleCategory('intercity_bolero');
+        }
+        if (!seatLayout) {
+          const preset = buildSeatPreset(
+            suggestSeatPreset(vehicleCategory, Number(totalSeats) || 9)
+          );
+          setSeatLayout(preset);
+          setTotalSeats(String(countSeats(preset)));
+        }
+      } else if (nextMode === 'local_charter') {
+        setBookingMode('full_vehicle');
+        if (pricingModel === 'fixed_route') setPricingModel('daily');
+      } else {
+        setBookingMode('both');
+        if (!seatLayout) {
+          const preset = buildSeatPreset(
+            suggestSeatPreset(vehicleCategory, Number(totalSeats) || 7)
+          );
+          setSeatLayout(preset);
+          setTotalSeats(String(countSeats(preset)));
+        }
+      }
+    },
+    [vehicleCategory, pricingModel, seatLayout, totalSeats]
+  );
+
+  const showFieldError = useCallback(
+    (step: VehicleModalStepId, field: string): string | null => {
+      if (
+        submitAllAttempted ||
+        attemptedSteps[step] ||
+        touchedFields[field]
+      ) {
+        return vehicleValidation.fieldErrors[field] || null;
+      }
+      return null;
+    },
+    [submitAllAttempted, attemptedSteps, touchedFields, vehicleValidation.fieldErrors]
+  );
+
+  const scrollToFirstErrorInModal = useCallback(() => {
+    window.setTimeout(() => {
+      const container = modalBodyRef.current;
+      if (!container) return;
+      const errEl = container.querySelector('[data-field-error="true"]') as HTMLElement | null;
+      if (errEl) {
+        errEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        container.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }, 60);
+  }, []);
+
+  const handleNextStep = useCallback(() => {
+    const order: VehicleModalStepId[] = ['basics', 'stand', 'fares', 'media'];
+    const idx = order.indexOf(modalStep);
+    const errs = vehicleValidation.stepErrors[modalStep];
+    if (errs.length > 0) {
+      setAttemptedSteps((prev) => ({ ...prev, [modalStep]: true }));
+      toast.error(errs[0]);
+      scrollToFirstErrorInModal();
+      return;
     }
-    if (!standLocality.trim()) {
-      errs.push('Stand locality is required.');
+    if (idx >= 0 && idx < order.length - 1) {
+      setModalStep(order[idx + 1]);
+      modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    if (!(vehicleTypeId || vehicleTypes[0]?.id)) {
-      errs.push('Select a vehicle category.');
+  }, [modalStep, vehicleValidation.stepErrors, scrollToFirstErrorInModal]);
+
+  const handlePrevStep = useCallback(() => {
+    const order: VehicleModalStepId[] = ['basics', 'stand', 'fares', 'media'];
+    const idx = order.indexOf(modalStep);
+    if (idx > 0) {
+      setModalStep(order[idx - 1]);
+      modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    return errs;
-  }, [title, standLocality, vehicleTypeId, vehicleTypes]);
+  }, [modalStep]);
+
+  const handleVehicleSubmitAttempt = useCallback(() => {
+    setSubmitAllAttempted(true);
+    setAttemptedSteps({ basics: true, stand: true, fares: true, media: true });
+    if (vehicleValidation.firstInvalidStep) {
+      setModalStep(vehicleValidation.firstInvalidStep);
+      toast.error(vehicleValidation.allErrors[0] || 'Please fix highlighted fields.');
+      scrollToFirstErrorInModal();
+    }
+  }, [vehicleValidation.firstInvalidStep, vehicleValidation.allErrors, scrollToFirstErrorInModal]);
+
+  const seatMatrixModel = useMemo(
+    () => seatLayoutToMatrixCells(seatLayout, 0),
+    [seatLayout]
+  );
+
+  const seatMatrixDupes = useMemo(
+    () => findDuplicateSeatLabels(seatMatrixModel.cells),
+    [seatMatrixModel.cells]
+  );
+
+  const isBusCategory =
+    vehicleCategory === 'intercity_bus' ||
+    vehicleCategoriesL2
+      .find((c) => c.id === selectedCategoryId)
+      ?.slug.toLowerCase()
+      .includes('bus');
 
   const openCreateVehicleModal = () => {
     setBanner(null);
@@ -909,6 +1222,7 @@ export function VehicleFleetCalendarManager({
     populateFormFromListing(null);
     if (vehicleTypes[0]?.id) setVehicleTypeId(vehicleTypes[0].id);
     setVehicleFormSnapshot('');
+    needsInitialSnapshotRef.current = true;
     setIsVehicleModalOpen(true);
   };
 
@@ -918,12 +1232,28 @@ export function VehicleFleetCalendarManager({
     setSelectedListingId(row.id);
     populateFormFromListing(row);
     setVehicleFormSnapshot('');
+    needsInitialSnapshotRef.current = true;
     setIsVehicleModalOpen(true);
   };
 
   const closeVehicleModal = () => {
     setIsVehicleModalOpen(false);
     setVehicleFormSnapshot('');
+  };
+
+  const handleRequestCloseModal = async () => {
+    if (isVehicleFormDirty) {
+      const ok = await confirm({
+        title: 'Discard unsaved changes?',
+        description:
+          'You have unsaved edits in this vehicle form. Closing now will discard them.',
+        confirmLabel: 'Discard Changes',
+        cancelLabel: 'Keep Editing',
+        variant: 'danger',
+      });
+      if (!ok) return;
+    }
+    closeVehicleModal();
   };
 
   const blockVehicleOptions = useMemo<CustomSelectOption[]>(
@@ -1020,21 +1350,23 @@ export function VehicleFleetCalendarManager({
       return;
     }
     if (target === 'panorama') {
-      const savedTours = (panoramaUrl.trim() ? 1 : 0) + extraPanoramaUrls.length;
-      const slots = Math.max(0, 2 - savedTours - stagedPanorama.items.length);
+      const savedTours = new Set(
+        [panoramaUrl.trim(), ...extraPanoramaUrls.map((u) => u.trim())].filter(Boolean)
+      ).size;
+      const slots = Math.max(0, max360Views - savedTours - stagedPanorama.items.length);
       if (slots <= 0) {
-        setBanner({
-          type: 'info',
-          text: 'Up to 2 interior 360° tours per vehicle. Remove one to add another.',
-        });
+        toast.info(`360° tour limit reached (${max360Views}). Remove one to add another.`);
         return;
       }
       stagedPanorama.stageFiles(validImages.slice(0, slots));
       return;
     }
-    const remainingSlots = Math.max(0, 8 - imageUrls.length - stagedGallery.items.length);
+    const remainingSlots = Math.max(
+      0,
+      maxGalleryPhotos - imageUrls.length - stagedGallery.items.length
+    );
     if (remainingSlots <= 0) {
-      setBanner({ type: 'info', text: 'Maximum 8 vehicle photos reached.' });
+      toast.info(`Photo limit reached (${maxGalleryPhotos}). Remove one to add another.`);
       return;
     }
     stagedGallery.stageFiles(validImages.slice(0, remainingSlots));
@@ -1057,12 +1389,34 @@ export function VehicleFleetCalendarManager({
         ];
   }, [hubs]);
 
+  // Filter out selected Origin Hub from Served Destination Hubs so "+ Lamka" never duplicates Origin
+  const destinationHubOptions = useMemo(
+    () =>
+      hubOptions.filter(
+        (h) => h.value.trim().toLowerCase() !== originHubName.trim().toLowerCase()
+      ),
+    [hubOptions, originHubName]
+  );
+
   const handleAddFixedRoute = () => {
     const o = routeOrigin.trim() || originHubName.trim();
     const d = routeDest.trim() || destHubNames[0] || '';
     const fare = Number(routeFare);
-    if (!o || !d || !Number.isFinite(fare) || fare <= 0) return;
     const fullFare = Number(routeFullFare);
+    if (!o || !d) {
+      toast.error('Enter both From and To locations for the fixed route.');
+      return;
+    }
+    const effectiveFare =
+      Number.isFinite(fare) && fare > 0
+        ? Math.round(fare)
+        : Number.isFinite(fullFare) && fullFare > 0
+          ? Math.round(fullFare)
+          : 0;
+    if (effectiveFare <= 0) {
+      toast.error('Enter a valid positive fare (₹) for the route.');
+      return;
+    }
     const depSlot = routeDepartureTime.trim();
     const destLabel = depSlot ? `${d} (${depSlot})` : d;
     setFixedRoutes((prev) => [
@@ -1070,7 +1424,12 @@ export function VehicleFleetCalendarManager({
       {
         origin: o,
         destination: destLabel,
-        fare_inr: Math.round(fare),
+        fare_inr:
+          unifiedMode === 'both' && Number.isFinite(fare) && fare > 0
+            ? Math.round(fare)
+            : Number.isFinite(fullFare) && fullFare > 0
+              ? Math.round(fullFare)
+              : effectiveFare,
         ...(Number.isFinite(fullFare) && fullFare > 0
           ? { full_vehicle_fare_inr: Math.round(fullFare) }
           : {}),
@@ -1078,6 +1437,7 @@ export function VehicleFleetCalendarManager({
     ]);
     setRouteOrigin('');
     setRouteDest('');
+    setRouteDepartureTime('');
     setRouteFare('');
     setRouteFullFare('');
   };
@@ -1099,11 +1459,8 @@ export function VehicleFleetCalendarManager({
       });
       return;
     }
-    if (title.trim().length < 3) {
-      setBanner({
-        type: 'error',
-        text: 'Enter a descriptive vehicle title (at least 3 characters).',
-      });
+    if (vehicleValidation.allErrors.length > 0) {
+      handleVehicleSubmitAttempt();
       return;
     }
     const resolvedTypeId = vehicleTypeId || vehicleTypes[0]?.id;
@@ -1122,17 +1479,32 @@ export function VehicleFleetCalendarManager({
     const uploadedPaths: string[] = [];
     let accessToken: string | null = null;
     try {
+      const seatMatrixCount =
+        isSeatBuilderActive && seatLayout ? countSeats(seatLayout) : 0;
       const parsedTotalSeats = Math.max(
         1,
-        Math.min(60, Number(totalSeats) || 4)
+        Math.min(60, seatMatrixCount > 0 ? seatMatrixCount : Number(totalSeats) || 4)
       );
-      const parsedAvailSeats = Math.max(
-        0,
-        Math.min(
-          parsedTotalSeats,
-          Number(availableSeats || parsedTotalSeats)
-        )
-      );
+      const existingRow =
+        selectedListingId !== 'new'
+          ? (myListings.find((l) => l.id === selectedListingId) as
+              | (VehicleListingRecord & {
+                  available_seats?: number | null;
+                  counter_listing_id?: string | null;
+                  counter_link_status?: string | null;
+                })
+              | undefined)
+          : undefined;
+      const parsedAvailSeats =
+        selectedListingId === 'new'
+          ? parsedTotalSeats
+          : Math.max(
+              0,
+              Math.min(
+                parsedTotalSeats,
+                Number(existingRow?.available_seats ?? parsedTotalSeats)
+              )
+            );
       const resolvedOriginHub =
         hubs.find(
           (h) =>
@@ -1143,6 +1515,7 @@ export function VehicleFleetCalendarManager({
         hubs[0] ||
         null;
       const resolvedDestHubIds = destHubNames
+        .filter((name) => name.trim().toLowerCase() !== originHubName.trim().toLowerCase())
         .map(
           (name) =>
             hubs.find((h) => h.name.toLowerCase() === name.trim().toLowerCase())
@@ -1172,7 +1545,10 @@ export function VehicleFleetCalendarManager({
           resolvedThumbUrl = uploadedCover.url;
           if (uploadedCover.storagePath) uploadedPaths.push(uploadedCover.storagePath);
           if (!resolvedImageUrls.includes(uploadedCover.url)) {
-            resolvedImageUrls = [uploadedCover.url, ...resolvedImageUrls].slice(0, 8);
+            resolvedImageUrls = [uploadedCover.url, ...resolvedImageUrls].slice(
+              0,
+              maxGalleryPhotos
+            );
           }
         }
 
@@ -1186,7 +1562,10 @@ export function VehicleFleetCalendarManager({
             })
           );
           uploadedPaths.push(...galleryBatch.storagePaths);
-          resolvedImageUrls = [...resolvedImageUrls, ...galleryBatch.urls].slice(0, 8);
+          resolvedImageUrls = [...resolvedImageUrls, ...galleryBatch.urls].slice(
+            0,
+            maxGalleryPhotos
+          );
           if (!resolvedThumbUrl && resolvedImageUrls[0]) {
             resolvedThumbUrl = resolvedImageUrls[0];
           }
@@ -1214,6 +1593,17 @@ export function VehicleFleetCalendarManager({
         }
       }
 
+      const resolvedWhatsapp = sameAsPhone
+        ? operatorPhone.trim() || null
+        : operatorWhatsapp.trim() || null;
+
+      const resolvedStandLocalityFinal =
+        effectiveStandLocality || resolvedOriginHub?.name || 'Central Lamka';
+      const resolvedLatFinal =
+        Number(effectiveLat) || resolvedOriginHub?.center_lat || 24.3335;
+      const resolvedLngFinal =
+        Number(effectiveLng) || resolvedOriginHub?.center_lng || 93.6978;
+
       const basePayload = {
         owner_id: authUser.id,
         driver_id: driverRecordId || null,
@@ -1222,21 +1612,30 @@ export function VehicleFleetCalendarManager({
         vehicle_type_id: resolvedTypeId,
         title: title.trim(),
         description: description.trim() || null,
-        stand_locality: standLocality.trim() || 'Central Lamka',
-        lat: Number(lat) || 24.3335,
-        lng: Number(lng) || 93.6978,
+        stand_locality: resolvedStandLocalityFinal,
+        lat: resolvedLatFinal,
+        lng: resolvedLngFinal,
         booking_mode: bookingMode,
         total_seats: parsedTotalSeats,
         pricing_model: pricingModel,
-        rate_hourly_inr: rateHourly ? Number(rateHourly) : null,
-        rate_daily_inr: rateDaily ? Number(rateDaily) : null,
-        rate_per_km_inr: ratePerKm ? Number(ratePerKm) : null,
+        rate_hourly_inr:
+          unifiedMode !== 'intercity_scheduled' && rateHourly
+            ? Number(rateHourly)
+            : null,
+        rate_daily_inr:
+          unifiedMode !== 'intercity_scheduled' && rateDaily
+            ? Number(rateDaily)
+            : null,
+        rate_per_km_inr:
+          unifiedMode !== 'intercity_scheduled' && ratePerKm
+            ? Number(ratePerKm)
+            : null,
         fixed_routes: fixedRoutes,
-        advance_percent: Math.max(
-          0,
-          Math.min(100, Number(advancePercent) || 25)
-        ),
-        with_driver: withDriver,
+        advance_percent:
+          paymentPolicy === 'percentage_escrow'
+            ? Math.max(5, Math.min(100, Number(advancePercent) || 25))
+            : Math.max(0, Math.min(100, Number(advancePercent) || 25)),
+        with_driver: isBusCategory ? true : withDriver,
         features,
         thumbnail_url: resolvedThumbUrl || resolvedImageUrls[0] || null,
         image_urls: resolvedImageUrls,
@@ -1244,34 +1643,47 @@ export function VehicleFleetCalendarManager({
         is_active: isActiveListing,
       };
       const parsedTokenInr = Number(fixedTokenInr);
+      const nextCounterLinkStatus =
+        standMode === 'booking_counter' && counterListingId
+          ? existingRow?.counter_listing_id === counterListingId &&
+            existingRow?.counter_link_status
+            ? existingRow.counter_link_status
+            : 'pending_counter_confirm'
+          : 'not_required';
       const extendedPayload = {
         ...basePayload,
-        // v40-U1 storefront parity
         panorama_360_urls: Array.from(
           new Set(
             [resolvedPanoramaUrl, ...resolvedExtraPanoramas].filter(
               (u): u is string => Boolean(u && u.trim())
             )
           )
-        ).slice(0, 2),
+        ).slice(0, max360Views),
         vehicle_category: vehicleCategory,
         payment_policy: paymentPolicy,
         fixed_token_inr:
           paymentPolicy === 'fixed_token_plus_cash' &&
           Number.isFinite(parsedTokenInr) &&
-          parsedTokenInr >= 0
+          parsedTokenInr > 0
             ? Math.round(parsedTokenInr)
             : null,
         seat_layout_json: seatLayout,
         allow_pnd_enlistment:
-          allowPndEnlistment && vehicleCategory !== 'intercity_bus',
+          allowPndEnlistment && !isBusCategory,
         linked_listing_id: linkedListingId || null,
         category_id: selectedCategoryId || null,
         subcategory_id: selectedSubcategoryId || null,
         vehicle_reg_no: vehicleRegNo.trim().toUpperCase() || null,
         available_seats: parsedAvailSeats,
         operator_phone: operatorPhone.trim() || null,
-        operator_whatsapp: operatorWhatsapp.trim() || null,
+        operator_whatsapp: resolvedWhatsapp,
+        // v42d: atomic stand & counter persistence inside modal Save
+        stand_mode: standMode,
+        transport_stand_id: standMode === 'public_stand' ? transportStandId || null : null,
+        counter_listing_id: standMode === 'booking_counter' ? counterListingId || null : null,
+        counter_link_status: nextCounterLinkStatus,
+        allow_counter_staff_ops:
+          standMode === 'booking_counter' ? allowCounterStaffOps : false,
       };
 
       const isMissingCol = (msg?: string) =>
@@ -1985,7 +2397,7 @@ export function VehicleFleetCalendarManager({
             </div>
           )}
 
-          {/* Create / Edit Vehicle FormModal Dialog */}
+          {/* Create / Edit Vehicle 4-Step FormModal Dialog (v42d) */}
           <FormModal
             isOpen={isVehicleModalOpen}
             title={
@@ -1993,15 +2405,18 @@ export function VehicleFleetCalendarManager({
                 ? 'Add Vehicle Listing'
                 : 'Edit Vehicle Listing'
             }
-            subtitle="Configure vehicle category, stand coordinates, fares, seats, features, and photos."
+            subtitle="4 quick steps: Basics, Stand, Fares & Seats, and Media & Features."
             isDirty={isVehicleFormDirty}
-            isValid={vehicleValidationErrors.length === 0}
-            validationSummary={vehicleValidationErrors}
+            isValid={vehicleValidation.allErrors.length === 0}
+            validationSummary={
+              submitAllAttempted || attemptedSteps[modalStep]
+                ? vehicleValidation.stepErrors[modalStep]
+                : []
+            }
+            onSubmitAttempt={handleVehicleSubmitAttempt}
             isSubmitting={busyKey === 'save-listing'}
             submitLabel={
-              selectedListingId === 'new'
-                ? 'Publish Vehicle'
-                : 'Save Changes'
+              selectedListingId === 'new' ? 'Publish Vehicle' : 'Save Changes'
             }
             cancelLabel="Cancel"
             confirmSubmitTitle={
@@ -2009,1176 +2424,1465 @@ export function VehicleFleetCalendarManager({
                 ? 'Publish Vehicle Listing?'
                 : 'Save Vehicle Listing Changes?'
             }
-            confirmSubmitDescription={`Save "${title.trim() || 'Vehicle'}" (${standLocality.trim() || 'Central Lamka'}, ${totalSeats} seats) to the live vehicle booking hub?`}
+            confirmSubmitDescription={`Save "${title.trim() || 'Vehicle'}" (${effectiveStandLocality || originHubName || 'Lamka'}, ${totalSeats} seats) to the live vehicle booking hub?`}
             maxWidthClassName="max-w-3xl"
             successToastMessage={false}
+            bodyRef={modalBodyRef}
             onSubmit={handleSaveListing}
             onClose={closeVehicleModal}
-          >
-            <div className="space-y-4">
-              <CustomSelectModal
-                label="Vehicle Category *"
-                options={vehicleTypeOptions}
-                value={vehicleTypeId}
-                onChange={setVehicleTypeId}
-                placeholder="Choose vehicle type"
-                testId="fleet-vehicle-type-select"
-              />
+            footerSlot={
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ps-text-muted)]">
+                  <span>
+                    Step{' '}
+                    {VEHICLE_MODAL_STEPS.findIndex((s) => s.id === modalStep) + 1}{' '}
+                    of {VEHICLE_MODAL_STEPS.length}
+                  </span>
+                  <span data-testid="vehicle-modal-dirty-status">
+                    {isVehicleFormDirty ? '· Unsaved edits' : 'No unsaved edits'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 sm:gap-2.5">
+                  {modalStep === 'basics' ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleRequestCloseModal()}
+                      disabled={busyKey === 'save-listing'}
+                      className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handlePrevStep}
+                      disabled={busyKey === 'save-listing'}
+                      data-testid="vehicle-modal-back-btn"
+                      className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Back</span>
+                    </button>
+                  )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                Listing Title *
-              </label>
-              <input aria-label="Listing Title"
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Tuibong Stand Bolero 4WD Charter"
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
-              />
-            </div>
+                  {modalStep !== 'media' && selectedListingId !== 'new' && (
+                    <button
+                      type="submit"
+                      disabled={busyKey === 'save-listing'}
+                      data-testid="vehicle-modal-quick-save-btn"
+                      className="hidden sm:inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-4 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/18 disabled:opacity-50 cursor-pointer"
+                    >
+                      {busyKey === 'save-listing' && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      <span>Save Changes</span>
+                    </button>
+                  )}
 
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                Stand Locality *
-              </label>
-              <input aria-label="Stand Locality"
-                type="text"
-                required
-                value={standLocality}
-                onChange={(e) => setStandLocality(e.target.value)}
-                placeholder="e.g. Tuibong Bus Stand"
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
-              />
-            </div>
-          </div>
-
-          {/* Quick Lamka Stand Coordinates Presets */}
-          <div className="space-y-1.5">
-            <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
-              Quick Stand Pin Presets (Explore Map Pin):
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {LAMKA_STAND_PRESETS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => {
-                    setStandLocality(preset.label);
-                    setLat(String(preset.lat));
-                    setLng(String(preset.lng));
-                  }}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-medium text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
-                >
-                  <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
-                  <span>{preset.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <MapCoordinatePicker
-            mode="point"
-            label="Stand / Boarding Map Coordinates"
-            helperText="Pin your exact departure stand so passengers can navigate directly."
-            coordinates={{
-              lat: Number(lat) || activeHub?.center_lat || 24.3335,
-              lng: Number(lng) || activeHub?.center_lng || 93.6978,
-            }}
-            onChangeCoordinates={(next) => {
-              setLat(String(next.lat));
-              setLng(String(next.lng));
-            }}
-            hubCenter={
-              activeHub
-                ? { lat: activeHub.center_lat, lng: activeHub.center_lng }
-                : null
+                  {modalStep !== 'media' ? (
+                    <button
+                      type="button"
+                      onClick={handleNextStep}
+                      disabled={busyKey === 'save-listing'}
+                      data-testid="vehicle-modal-next-btn"
+                      className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>Next</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={busyKey === 'save-listing'}
+                      data-testid="vehicle-modal-submit-btn"
+                      className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      {busyKey === 'save-listing' && (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      )}
+                      <span>
+                        {selectedListingId === 'new'
+                          ? 'Publish Vehicle'
+                          : 'Save Changes'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
             }
-            hubLabel={activeHub?.name}
-            quickLocalities={LAMKA_STAND_PRESETS.map((p) => ({
-              id: p.label.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-              label: p.label,
-              lat: p.lat,
-              lng: p.lng,
-            }))}
-          />
-
-          {/* v41d: Shared Public Stand / Booking Counter assignment */}
-          {selectedListingId !== 'new' && (() => {
-            const activeVeh = myListings.find((v) => v.id === selectedListingId);
-            if (!activeVeh) return null;
-            return (
-              <StandCounterPicker
-                key={activeVeh.id}
-                vehicle={{
-                  id: activeVeh.id,
-                  title: activeVeh.title,
-                  origin_hub_id: activeVeh.origin_hub_id,
-                  stand_mode: activeVeh.stand_mode,
-                  transport_stand_id: activeVeh.transport_stand_id,
-                  counter_listing_id: activeVeh.counter_listing_id,
-                  counter_link_status: activeVeh.counter_link_status,
-                  allow_counter_staff_ops: activeVeh.allow_counter_staff_ops,
-                }}
-                onUpdated={() => void loadFleetData()}
-              />
-            );
-          })()}
-
-          <div>
-            <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-              Description &amp; Terms
-            </label>
-            <textarea aria-label="Description &amp; Terms"
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Luggage capacity, route experience, night-halt rules, driver language…"
-              className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-xs text-[var(--ps-text)] resize-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                Vehicle Registration No.
-              </label>
-              <input aria-label="Vehicle Registration No."
-                type="text"
-                value={vehicleRegNo}
-                onChange={(e) => setVehicleRegNo(e.target.value.toUpperCase())}
-                placeholder="e.g. MN-02-B-4821"
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs uppercase text-[var(--ps-text)]"
-              />
-            </div>
-            <div>
-              <PhoneInputWithCountry
-                id="fleet-operator-phone"
-                label="Operator Phone"
-                value={operatorPhone}
-                onChange={(next) => setOperatorPhone(next)}
-                variant="sm"
-                testId="fleet-operator-phone-input"
-              />
-            </div>
-            <div>
-              <PhoneInputWithCountry
-                id="fleet-operator-whatsapp"
-                label="Operator WhatsApp"
-                value={operatorWhatsapp}
-                onChange={(next) => setOperatorWhatsapp(next)}
-                variant="sm"
-                testId="fleet-operator-whatsapp-input"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <CustomSelectModal
-              label="Booking Mode"
-              options={BOOKING_MODE_OPTIONS}
-              value={bookingMode}
-              onChange={(v) => setBookingMode(v as VehicleBookingMode)}
-              testId="fleet-booking-mode-select"
-            />
-            <CustomSelectModal
-              label="Primary Pricing Model"
-              options={PRICING_MODEL_OPTIONS}
-              value={pricingModel}
-              onChange={(v) => setPricingModel(v as VehiclePricingModel)}
-              testId="fleet-pricing-model-select"
-            />
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                  Total Seats
-                </label>
-                <input aria-label="Total Seats"
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={totalSeats}
-                  onChange={(e) => {
-                    setTotalSeats(e.target.value);
-                    if (!availableSeats) setAvailableSeats(e.target.value);
-                  }}
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                  Avail. Seats
-                </label>
-                <input aria-label="Avail. Seats"
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={availableSeats}
-                  onChange={(e) => setAvailableSeats(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                  Advance %
-                </label>
-                <input aria-label="Advance %"
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={advancePercent}
-                  onChange={(e) => setAdvancePercent(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* v40-U1: Service mode (Intercity fixed-route vs Local charter / rental) */}
-          <div
-            data-testid="fleet-service-mode"
-            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5"
           >
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
-              <Route className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>Service Type</span>
-            </div>
+            {/* 4-Tab Stepper Header */}
             <div
-              role="radiogroup"
-              aria-label="Service mode"
-              className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1"
+              role="tablist"
+              aria-label="Vehicle form steps"
+              className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
             >
-              {(['intercity', 'local'] as const).map((mode) => {
-                const isActive =
-                  (mode === 'intercity') === isIntercityCategory(vehicleCategory);
+              {VEHICLE_MODAL_STEPS.map((step) => {
+                const active = modalStep === step.id;
+                const hasErr =
+                  (submitAllAttempted || attemptedSteps[step.id]) &&
+                  vehicleValidation.stepErrors[step.id].length > 0;
                 return (
                   <button
-                    key={mode}
+                    key={step.id}
                     type="button"
-                    role="radio"
-                    aria-checked={isActive}
-                    data-testid={`fleet-service-mode-${mode}`}
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`vehicle-step-tab-${step.id}`}
                     onClick={() => {
-                      if (isActive) return;
-                      const nextCategory: VehicleServiceCategory =
-                        mode === 'intercity' ? 'intercity_bolero' : 'local_charter';
-                      setVehicleCategory(nextCategory);
-                      if (mode === 'intercity' && bookingMode === 'full_vehicle') {
-                        setBookingMode('per_seat');
-                      }
+                      setModalStep(step.id);
+                      modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className={`min-h-[44px] rounded-lg px-2 text-xs font-bold transition-colors cursor-pointer ${
-                      isActive
+                    className={`relative flex min-h-[44px] items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                      active
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                     }`}
                   >
-                    {mode === 'intercity' ? 'Intercity Fixed Route' : 'Local Charter / Rental'}
-                  </button>
-                );
-              })}
-            </div>
-            <CustomSelectModal
-              label="Vehicle Service Category"
-              options={VEHICLE_SERVICE_CATEGORY_OPTIONS.filter(
-                (o) =>
-                  (o.mode === 'intercity') === isIntercityCategory(vehicleCategory)
-              ).map((o) => ({
-                value: o.value,
-                label: o.label,
-                description: o.description,
-              }))}
-              value={vehicleCategory}
-              onChange={(v) => {
-                if (isVehicleServiceCategory(v)) setVehicleCategory(v);
-              }}
-              testId="fleet-service-category-select"
-            />
-            {vehicleCategories.filter((c) => !c.is_system_root && c.depth === 2).length > 0 && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <CustomSelectModal
-                  label="Vehicle Category (Taxonomy)"
-                  placeholder="Select vehicle category…"
-                  options={vehicleCategories
-                    .filter((c) => !c.is_system_root && c.depth === 2)
-                    .map((c) => ({
-                      value: c.id,
-                      label: c.display_name,
-                      description: c.slug,
-                    }))}
-                  value={selectedCategoryId}
-                  onChange={(v) => {
-                    setSelectedCategoryId(v);
-                    setSelectedSubcategoryId('');
-                    const picked = vehicleCategories.find((c) => c.id === v);
-                    if (picked) {
-                      const s = picked.slug.toLowerCase();
-                      if (s.includes('bus') || s.includes('coach')) {
-                        setVehicleCategory('intercity_bus');
-                      } else if (s.includes('sumo') || s.includes('cruiser') || s.includes('winger')) {
-                        setVehicleCategory('intercity_sumo');
-                      } else if (s.includes('bolero')) {
-                        setVehicleCategory('intercity_bolero');
-                      } else {
-                        setVehicleCategory('local_charter');
-                      }
-                    }
-                  }}
-                  testId="fleet-taxonomy-category-select"
-                />
-                <CustomSelectModal
-                  label="Vehicle Subcategory"
-                  placeholder={
-                    selectedCategoryId
-                      ? 'Select subcategory…'
-                      : 'Choose a category first'
-                  }
-                  options={vehicleCategories
-                    .filter(
-                      (c) =>
-                        selectedCategoryId &&
-                        c.parent_id === selectedCategoryId
-                    )
-                    .map((c) => ({
-                      value: c.id,
-                      label: c.display_name,
-                      description: c.slug,
-                    }))}
-                  value={selectedSubcategoryId}
-                  onChange={(v) => setSelectedSubcategoryId(v)}
-                  disabled={
-                    !selectedCategoryId ||
-                    vehicleCategories.filter(
-                      (c) => c.parent_id === selectedCategoryId
-                    ).length === 0
-                  }
-                  testId="fleet-taxonomy-subcategory-select"
-                />
-              </div>
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => setShowSuggestCategory((prev) => !prev)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
-                data-testid="fleet-suggest-category-toggle"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Suggest a Vehicle Category</span>
-              </button>
-              {showSuggestCategory && (
-                <div className="flex w-full items-center gap-2">
-                  <input
-                    type="text"
-                    value={suggestCategoryName}
-                    onChange={(e) => setSuggestCategoryName(e.target.value)}
-                    placeholder="e.g. Electric Auto, Tempo Traveller…"
-                    className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
-                  />
-                  <button
-                    type="button"
-                    disabled={isSuggestingCategory || suggestCategoryName.trim().length < 2}
-                    onClick={async () => {
-                      if (!authUser?.id || suggestCategoryName.trim().length < 2) return;
-                      setIsSuggestingCategory(true);
-                      try {
-                        const cleanName = suggestCategoryName.trim();
-                        const slug = cleanName
-                          .toLowerCase()
-                          .replace(/[^a-z0-9]+/g, '-')
-                          .replace(/^-|-$/g, '');
-                        const rootCat = vehicleCategories.find((c) => c.is_system_root);
-                        const { error } = await supabase.from('categories').insert({
-                          entity_type: 'vehicle',
-                          root_key: 'vehicles',
-                          parent_id: selectedCategoryId || rootCat?.id || null,
-                          depth: selectedCategoryId ? 3 : 2,
-                          is_system_root: false,
-                          display_name: cleanName,
-                          name: cleanName,
-                          slug: `${slug}-${Math.floor(Math.random() * 900 + 100)}`,
-                          review_status: 'pending_review',
-                          suggested_by: authUser.id,
-                          suggested_hub_id: activeHub?.id || null,
-                          is_active: false,
-                        });
-                        if (error) throw error;
-                        setSuggestCategoryName('');
-                        setShowSuggestCategory(false);
-                        setBanner({
-                          type: 'success',
-                          text: 'Category suggestion submitted for Superadmin review.',
-                        });
-                      } catch (err) {
-                        setBanner({
-                          type: 'error',
-                          text:
-                            err instanceof Error
-                              ? err.message
-                              : 'Could not submit category suggestion.',
-                        });
-                      } finally {
-                        setIsSuggestingCategory(false);
-                      }
-                    }}
-                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSuggestingCategory ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span className="sm:hidden truncate">{step.shortLabel}</span>
+                    <span className="hidden sm:inline truncate">{step.label}</span>
+                    {hasErr && (
+                      <span
+                        data-testid={`vehicle-step-error-dot-${step.id}`}
+                        aria-label="Has validation errors"
+                        className="h-2 w-2 shrink-0 rounded-full bg-rose-500 ring-2 ring-white/80 dark:ring-slate-900/80"
+                      />
                     )}
-                    <span>Submit</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* v40-U1: Flexible payment policy */}
-          <div
-            data-testid="fleet-payment-policy"
-            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5"
-          >
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
-              <Wallet className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>How customers pay</span>
-            </div>
-            <div role="radiogroup" aria-label="Payment policy" className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {VEHICLE_PAYMENT_POLICY_OPTIONS.map((opt) => {
-                const isActive = paymentPolicy === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={isActive}
-                    data-testid={`fleet-payment-policy-${opt.value}`}
-                    onClick={() => setPaymentPolicy(opt.value)}
-                    className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                      isActive
-                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/8'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:bg-[var(--ps-surface-alt)]'
-                    }`}
-                  >
-                    <span className="block text-xs font-bold text-[var(--ps-text)]">
-                      {opt.label}
-                    </span>
-                    <span className="block text-[10.5px] leading-snug text-[var(--ps-text-muted)]">
-                      {opt.description}
-                    </span>
                   </button>
                 );
               })}
             </div>
-            {paymentPolicy === 'fixed_token_plus_cash' && (
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="fleet-fixed-token-input"
-                  className="text-[11px] font-semibold text-[var(--ps-text-muted)] shrink-0"
-                >
-                  Token per booking (₹)
-                </label>
-                <input
-                  id="fleet-fixed-token-input"
-                  data-testid="fleet-fixed-token-input"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={5000}
-                  value={fixedTokenInr}
-                  onChange={(e) => setFixedTokenInr(e.target.value)}
-                  className="min-h-[44px] w-32 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-                />
-              </div>
-            )}
-            {paymentPolicy === 'percentage_escrow' && (
-              <p className="text-[11px] text-[var(--ps-text-muted)]">
-                Customers pay {Math.max(0, Math.min(100, Number(advancePercent) || 0))}% now (set
-                “Advance %” above); DD oodle holds it safely until the trip is done.
-              </p>
-            )}
-          </div>
 
-          {/* v40-U1: 2D seat matrix builder */}
-          <details
-            data-testid="fleet-seat-matrix-section"
-            open={isIntercityCategory(vehicleCategory) || bookingMode !== 'full_vehicle'}
-            className="group rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3"
-          >
-            <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold text-[var(--ps-text)]">
-              <span className="flex items-center gap-1.5">
-                {canUseSeatBuilder ? (
-                  <Users className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                ) : (
-                  <Lock className="h-3.5 w-3.5 text-[var(--ps-text-muted)]" />
-                )}
-                Seat Matrix{seatLayout ? ` · ${countSeats(seatLayout)} seats` : ''}
-              </span>
-              <span className="text-[10px] font-semibold text-[var(--ps-text-muted)] group-open:hidden">
-                {canUseSeatBuilder ? 'Tap to edit' : 'Locked'}
-              </span>
-            </summary>
-            {canUseSeatBuilder ? (
-              <div className="pt-2 space-y-2">
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Customers pick exact seats from this layout. Start from a preset,
-                  then tap any seat to turn it into an aisle or gap.
-                </p>
-                <VehicleSeatMatrix
-                  layout={seatLayout}
-                  onChange={(next) => {
-                    setSeatLayout(next);
-                    const seats = countSeats(next);
-                    if (seats > 0) {
-                      setTotalSeats(String(seats));
-                      setAvailableSeats((prev) =>
-                        Number(prev) > seats || !prev ? String(seats) : prev
-                      );
-                    }
-                  }}
-                  testId="fleet-seat-matrix"
-                />
-                {!seatLayout && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const preset = buildSeatPreset(
-                        suggestSeatPreset(vehicleCategory, Number(totalSeats) || 0)
-                      );
-                      setSeatLayout(preset);
-                      setTotalSeats(String(countSeats(preset)));
-                    }}
-                    data-testid="fleet-seat-suggest-btn"
-                    className="min-h-[44px] w-full rounded-xl border border-dashed border-[var(--ps-accent)]/50 text-xs font-bold text-[var(--ps-accent)] cursor-pointer"
-                  >
-                    Suggest a layout for this vehicle
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div
-                data-testid="fleet-seat-matrix-locked"
-                className="mt-2 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-              >
-                <div className="flex items-start gap-2 min-w-0">
-                  <Lock className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)] mt-0.5" />
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-bold text-[var(--ps-text)]">
-                      2D Bus &amp; Coach Seat Map Builder Locked
-                    </p>
-                    <p className="text-[11px] text-[var(--ps-text-muted)]">
-                      Upgrade to a Vehicles &amp; Fleet plan or stack an add-on with Seat Builder enabled to configure custom seat layouts.
-                    </p>
-                  </div>
-                </div>
-                <Link
-                  href="/pricing"
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 transition-colors"
-                >
-                  Upgrade Plan →
-                </Link>
-              </div>
-            )}
-          </details>
-
-          {/* Rates */}
-          <div className="grid grid-cols-3 gap-2.5">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                Hourly Rate (₹)
-              </label>
-              <input aria-label="Hourly Rate (₹)"
-                type="number"
-                min={0}
-                value={rateHourly}
-                onChange={(e) => setRateHourly(e.target.value)}
-                placeholder="e.g. 300"
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                Daily Charter (₹)
-              </label>
-              <input aria-label="Daily Charter (₹)"
-                type="number"
-                min={0}
-                value={rateDaily}
-                onChange={(e) => setRateDaily(e.target.value)}
-                placeholder="e.g. 3500"
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                Per-Km Rate (₹)
-              </label>
-              <input aria-label="Per-Km Rate (₹)"
-                type="number"
-                min={0}
-                value={ratePerKm}
-                onChange={(e) => setRatePerKm(e.target.value)}
-                placeholder="e.g. 22"
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-              />
-            </div>
-          </div>
-
-          {/* Fixed Routes Builder */}
-          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[var(--ps-text)]">
-                Fixed Routes ({fixedRoutes.length})
-              </span>
-              <span className="text-[10px] text-[var(--ps-text-muted)]">
-                Optional point-to-point fares (e.g. Lamka ↔ Imphal)
-              </span>
-            </div>
-
-            {fixedRoutes.length > 0 && (
-              <div className="space-y-1.5">
-                {fixedRoutes.map((r, idx) => (
-                  <div
-                    key={`${r.origin}-${r.destination}-${idx}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1.5"
-                  >
-                    <span className="font-semibold text-[var(--ps-text)]">
-                      {r.origin} ↔ {r.destination}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold tabular-nums text-[var(--ps-accent)]">
-                        ₹{r.fare_inr}
-                        {r.full_vehicle_fare_inr
-                          ? ` · Full ₹${r.full_vehicle_fare_inr}`
-                          : ''}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFixedRoutes((prev) =>
-                            prev.filter((_, i) => i !== idx)
-                          )
+            {/* ===================================================== */}
+            {/* STEP 1: BASICS                                        */}
+            {/* ===================================================== */}
+            {modalStep === 'basics' && (
+              <div data-testid="vehicle-step-panel-basics" className="space-y-4">
+                {/* Single Canonical Category -> Subcategory Picker */}
+                <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <CustomSelectModal
+                        label="Vehicle Category *"
+                        placeholder="Select vehicle category…"
+                        options={
+                          vehicleCategoriesL2.length > 0
+                            ? vehicleCategoriesL2.map((c) => ({
+                                value: c.id,
+                                label: c.display_name,
+                                description: c.slug,
+                              }))
+                            : vehicleTypes.map((vt) => ({
+                                value: vt.id,
+                                label: vt.name,
+                              }))
                         }
-                        className="text-rose-500 hover:text-rose-600"
-                        aria-label="Remove route"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-b border-[var(--ps-border)] pb-2.5">
-              <CustomSelectModal
-                label="Origin Hub"
-                options={hubOptions}
-                value={originHubName}
-                onChange={(val) => {
-                  setOriginHubName(val);
-                  setRouteOrigin(val);
-                }}
-              />
-              <div className="space-y-1">
-                <span className="block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                  Served Destination Hubs
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {hubOptions.map((h) => {
-                    const active = destHubNames.includes(h.value);
-                    return (
-                      <button
-                        key={h.value}
-                        type="button"
-                        onClick={() => {
-                          setDestHubNames((prev) =>
-                            prev.includes(h.value)
-                              ? prev.filter((item) => item !== h.value)
-                              : [...prev, h.value]
-                          );
-                          setRouteDest(h.value);
+                        value={
+                          vehicleCategoriesL2.length > 0
+                            ? selectedCategoryId
+                            : vehicleTypeId
+                        }
+                        onChange={(v) => {
+                          markTouched('category');
+                          if (vehicleCategoriesL2.length > 0) {
+                            setSelectedCategoryId(v);
+                            setSelectedSubcategoryId('');
+                            const picked = vehicleCategories.find((c) => c.id === v);
+                            if (picked) {
+                              const s = picked.slug.toLowerCase();
+                              if (s.includes('bus') || s.includes('coach')) {
+                                setVehicleCategory('intercity_bus');
+                              } else if (
+                                s.includes('sumo') ||
+                                s.includes('cruiser') ||
+                                s.includes('winger')
+                              ) {
+                                setVehicleCategory('intercity_sumo');
+                              } else if (s.includes('bolero')) {
+                                setVehicleCategory('intercity_bolero');
+                              } else if (s.includes('rental') || s.includes('self')) {
+                                setVehicleCategory('rental');
+                              } else {
+                                setVehicleCategory('local_charter');
+                              }
+                              const matchedVt = vehicleTypes.find((vt) =>
+                                vt.name.toLowerCase().includes(picked.display_name.toLowerCase().split(' ')[0])
+                              );
+                              if (matchedVt) setVehicleTypeId(matchedVt.id);
+                            }
+                          } else {
+                            setVehicleTypeId(v);
+                          }
                         }}
-                        className={`rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
-                          active
-                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
-                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                        }`}
-                      >
-                        {active ? '✓ ' : '+ '}
-                        {h.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
-              <input
-                type="text"
-                value={routeOrigin}
-                onChange={(e) => setRouteOrigin(e.target.value)}
-                placeholder="Origin"
-                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
-              />
-              <input
-                type="text"
-                value={routeDest}
-                onChange={(e) => setRouteDest(e.target.value)}
-                placeholder="Destination"
-                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
-              />
-              <input
-                type="text"
-                value={routeDepartureTime}
-                onChange={(e) => setRouteDepartureTime(e.target.value)}
-                placeholder="Dep. e.g. 06:30 AM"
-                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
-              />
-              <input
-                type="number"
-                value={routeFare}
-                onChange={(e) => setRouteFare(e.target.value)}
-                placeholder="Fare ₹"
-                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs"
-              />
-              <input
-                type="number"
-                value={routeFullFare}
-                onChange={(e) => setRouteFullFare(e.target.value)}
-                placeholder="Full Car ₹ (opt)"
-                className="min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs"
-              />
-              <button
-                type="button"
-                onClick={handleAddFixedRoute}
-                className="col-span-2 sm:col-span-1 inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-xs font-bold text-[var(--ps-accent-fg)]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Toggles + Features */}
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={withDriver}
-                onChange={(e) => setWithDriver(e.target.checked)}
-                className="h-4 w-4 rounded accent-[var(--ps-accent)]"
-              />
-              <span>With Driver (uncheck for Self-Drive)</span>
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={isActiveListing}
-                onChange={(e) => setIsActiveListing(e.target.checked)}
-                className="h-4 w-4 rounded accent-emerald-600"
-              />
-              <span>Visible &amp; Bookable on Explore</span>
-            </label>
-          </div>
-
-          <div className="space-y-1.5">
-            <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
-              Vehicle Features
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {FEATURE_SUGGESTIONS.map((feat) => {
-                const active = features.includes(feat);
-                return (
-                  <button
-                    key={feat}
-                    type="button"
-                    onClick={() =>
-                      setFeatures((prev) =>
-                        prev.includes(feat)
-                          ? prev.filter((f) => f !== feat)
-                          : [...prev, feat]
-                      )
-                    }
-                    className={`h-7 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
-                      active
-                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                    }`}
-                  >
-                    {active ? '✓ ' : '+ '}
-                    {feat}
-                  </button>
-                );
-              })}
-              <div className="inline-flex items-center gap-1">
-                <input
-                  type="text"
-                  value={customFeature}
-                  onChange={(e) => setCustomFeature(e.target.value)}
-                  placeholder="Custom…"
-                  className="h-7 w-24 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const clean = customFeature.trim();
-                    if (clean && !features.includes(clean)) {
-                      setFeatures((prev) => [...prev, clean]);
-                      setCustomFeature('');
-                    }
-                  }}
-                  className="inline-flex h-7 items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-[11px] font-semibold"
-                >
-                  Add
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Photo & 360 Interior Upload */}
-          <QuickImageUploadField
-            label="Primary Vehicle Cover Photo"
-            value={thumbnailUrl}
-            entityType="listing_gallery"
-            entityId={selectedListingId !== 'new' ? selectedListingId : undefined}
-            hubId={activeHub?.id}
-            stagedFile={stagedCoverFile}
-            onStageFile={setStagedCoverFile}
-            onUploaded={(nextUrl) => {
-              setThumbnailUrl(nextUrl);
-              if (nextUrl && !imageUrls.includes(nextUrl)) {
-                setImageUrls((prev) => [nextUrl, ...prev]);
-              }
-            }}
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-[var(--ps-text)]">
-                  Vehicle Photos ({imageUrls.length + stagedGallery.items.length})
-                </span>
-                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)]">
-                  {isUploadingMedia ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ImagePlus className="h-3.5 w-3.5" />
-                  )}
-                  <span>Add Photos</span>
-                  <input
-                    type="file"
-                    data-testid="fleet-gallery-file-input"
-                    multiple
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      handleStageVehicleMedia(e.target.files, 'gallery');
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-              </div>
-              {(imageUrls.length > 0 || stagedGallery.items.length > 0) && (
-                <div className="flex gap-1.5 overflow-x-auto pb-1">
-                  {imageUrls.map((url, idx) => (
-                    <div
-                      key={`${url}-${idx}`}
-                      className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border border-[var(--ps-border)]"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={resolveRemoteMediaUrl(url)}
-                        alt={`Vehicle photo ${idx + 1}`}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
+                        testId="fleet-taxonomy-category-select"
                       />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setImageUrls((prev) =>
-                            prev.filter((_, i) => i !== idx)
-                          )
-                        }
-                        aria-label="Remove vehicle photo"
-                        className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1 text-white cursor-pointer"
-                      >
-                        <span className="rounded bg-black/70 p-1">
-                          <Trash2 className="h-3 w-3" />
-                        </span>
-                      </button>
+                      {showFieldError('basics', 'category') && (
+                        <p
+                          data-field-error="true"
+                          className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                        >
+                          {showFieldError('basics', 'category')}
+                        </p>
+                      )}
                     </div>
-                  ))}
-                  {stagedGallery.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border border-[var(--ps-accent)]/60"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={item.previewUrl}
-                        alt={item.fileName}
-                        className="h-full w-full object-cover"
-                      />
-                      <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[9px] font-bold text-white">
-                        New
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => stagedGallery.removeItem(item.id)}
-                        aria-label="Remove staged vehicle photo"
-                        className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1 text-white cursor-pointer"
-                      >
-                        <span className="rounded bg-black/70 p-1">
-                          <Trash2 className="h-3 w-3" />
-                        </span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
 
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1 font-semibold text-[var(--ps-text)]">
-                  <Compass className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                  <span>360° Interior Tours (up to 2)</span>
-                </span>
-                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold">
-                  <ImagePlus className="h-3.5 w-3.5" />
-                  <span>Choose 360°</span>
-                  <input
-                    type="file"
-                    data-testid="fleet-panorama-file-input"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      handleStageVehicleMedia(e.target.files, 'panorama');
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-              </div>
-              {stagedPanorama.items[0] && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ps-accent)]/40 bg-[var(--ps-surface)] px-2.5 py-1.5 text-[11px]">
-                  <span className="truncate font-medium text-[var(--ps-text)]">
-                    Ready to upload:{' '}
-                    {stagedPanorama.items.map((item) => item.fileName).join(', ')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => stagedPanorama.clearAll()}
-                    className="text-rose-500 font-semibold hover:underline cursor-pointer shrink-0"
-                  >
-                    Remove
-                  </button>
-                </div>
-              )}
-              <input
-                type="url"
-                value={panoramaUrl}
-                onChange={(e) => setPanoramaUrl(e.target.value)}
-                placeholder="Or paste 2:1 equirectangular panorama URL"
-                className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs"
-              />
-            </div>
-          </div>
+                    {vehicleCategoriesL2.length > 0 && (
+                      <div>
+                        <CustomSelectModal
+                          label={
+                            vehicleSubcategories.length > 0
+                              ? 'Vehicle Subcategory *'
+                              : 'Vehicle Subcategory'
+                          }
+                          placeholder={
+                            selectedCategoryId
+                              ? vehicleSubcategories.length > 0
+                                ? 'Select subcategory…'
+                                : 'No subcategories'
+                              : 'Choose a category first'
+                          }
+                          options={vehicleSubcategories.map((c) => ({
+                            value: c.id,
+                            label: c.display_name,
+                            description: c.slug,
+                          }))}
+                          value={selectedSubcategoryId}
+                          onChange={(v) => {
+                            markTouched('subcategory');
+                            setSelectedSubcategoryId(v);
+                          }}
+                          disabled={
+                            !selectedCategoryId || vehicleSubcategories.length === 0
+                          }
+                          testId="fleet-taxonomy-subcategory-select"
+                        />
+                        {showFieldError('basics', 'subcategory') && (
+                          <p
+                            data-field-error="true"
+                            className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                          >
+                            {showFieldError('basics', 'subcategory')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
-          {(panoramaUrl.trim() || extraPanoramaUrls.length > 0) && (
-            <div
-              data-testid="fleet-saved-panoramas"
-              className="flex flex-wrap items-center gap-1.5 text-[11px]"
-            >
-              <span className="font-semibold text-[var(--ps-text-muted)]">
-                Saved 360° tours:
-              </span>
-              {[panoramaUrl.trim(), ...extraPanoramaUrls]
-                .filter(Boolean)
-                .map((url, idx) => (
-                  <span
-                    key={url}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-2.5 text-[var(--ps-text)]"
-                  >
-                    <Compass className="h-3 w-3 text-[var(--ps-accent)]" />
-                    Tour {idx + 1}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
-                      aria-label={`Remove 360° tour ${idx + 1}`}
-                      onClick={() => {
-                        if (idx === 0 && panoramaUrl.trim()) {
-                          const [nextPrimary, ...rest] = extraPanoramaUrls;
-                          setPanoramaUrl(nextPrimary || '');
-                          setExtraPanoramaUrls(rest);
-                        } else {
-                          setExtraPanoramaUrls((prev) =>
-                            prev.filter((u) => u !== url)
-                          );
-                        }
-                      }}
-                      className="inline-flex h-11 w-9 items-center justify-center text-rose-500 cursor-pointer"
+                      onClick={() => setShowSuggestCategory((prev) => !prev)}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-1 text-[11px] font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                      data-testid="fleet-suggest-category-toggle"
                     >
-                      <X className="h-3 w-3" />
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Suggest a Vehicle Category</span>
                     </button>
-                  </span>
-                ))}
-            </div>
-          )}
+                    {showSuggestCategory && (
+                      <div className="flex w-full items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={suggestCategoryName}
+                          onChange={(e) => setSuggestCategoryName(e.target.value)}
+                          placeholder="e.g. Electric Auto, Tempo Traveller…"
+                          className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            isSuggestingCategory ||
+                            suggestCategoryName.trim().length < 2
+                          }
+                          onClick={async () => {
+                            if (!authUser?.id || suggestCategoryName.trim().length < 2) return;
+                            setIsSuggestingCategory(true);
+                            try {
+                              const cleanName = suggestCategoryName.trim();
+                              const slug = cleanName
+                                .toLowerCase()
+                                .replace(/[^a-z0-9]+/g, '-')
+                                .replace(/^-|-$/g, '');
+                              const rootCat = vehicleCategories.find(
+                                (c) => c.is_system_root
+                              );
+                              const { error } = await supabase.from('categories').insert({
+                                entity_type: 'vehicle',
+                                root_key: 'vehicles',
+                                parent_id: selectedCategoryId || rootCat?.id || null,
+                                depth: selectedCategoryId ? 3 : 2,
+                                is_system_root: false,
+                                display_name: cleanName,
+                                name: cleanName,
+                                slug: `${slug}-${Math.floor(Math.random() * 900 + 100)}`,
+                                review_status: 'pending_review',
+                                suggested_by: authUser.id,
+                                suggested_hub_id: activeHub?.id || null,
+                                is_active: false,
+                              });
+                              if (error) throw error;
+                              setSuggestCategoryName('');
+                              setShowSuggestCategory(false);
+                              toast.success('Category suggestion submitted for review.');
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Could not submit category suggestion.'
+                              );
+                            } finally {
+                              setIsSuggestingCategory(false);
+                            }
+                          }}
+                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] disabled:opacity-50 cursor-pointer"
+                        >
+                          {isSuggestingCategory ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>Submit</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
 
-          {/* v40-U1: Storefront QR & Check-In Pass link */}
-          <div
-            data-testid="fleet-storefront-qr-card"
-            className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2"
-          >
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
-              <QrCode className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>Storefront QR &amp; Check-In Pass</span>
-            </div>
-            <p className="text-[11px] text-[var(--ps-text-muted)]">
-              Link this vehicle to your storefront so passengers can scan your
-              counter poster and show a Check-In Pass QR when boarding.
-            </p>
-            {ownerStorefronts.length > 0 ? (
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                <div className="flex-1 min-w-0">
-                  <CustomSelectModal
-                    label="Linked storefront"
-                    options={[
-                      { value: '', label: 'Not linked yet' },
-                      ...ownerStorefronts.map((l) => ({ value: l.id, label: l.title })),
-                    ]}
-                    value={linkedListingId}
-                    onChange={setLinkedListingId}
-                    testId="fleet-linked-storefront-select"
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Listing Title *
+                    </label>
+                    <input
+                      aria-label="Listing Title"
+                      data-testid="fleet-title-input"
+                      type="text"
+                      value={title}
+                      onBlur={() => markTouched('title')}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        markTouched('title');
+                      }}
+                      placeholder="e.g. Lamka ↔ Aizawl Express AC Coach"
+                      className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] ${
+                        showFieldError('basics', 'title')
+                          ? 'border-rose-500 ring-1 ring-rose-500/30'
+                          : 'border-[var(--ps-border)]'
+                      }`}
+                    />
+                    {showFieldError('basics', 'title') && (
+                      <p
+                        data-field-error="true"
+                        data-testid="fleet-title-error"
+                        className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                      >
+                        {showFieldError('basics', 'title')}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      Vehicle Registration No.
+                    </label>
+                    <input
+                      aria-label="Vehicle Registration No."
+                      type="text"
+                      value={vehicleRegNo}
+                      onChange={(e) => setVehicleRegNo(e.target.value.toUpperCase())}
+                      placeholder="e.g. MN-02-B-4821"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs uppercase text-[var(--ps-text)]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                    Description &amp; Terms
+                  </label>
+                  <textarea
+                    aria-label="Description & Terms"
+                    rows={3}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Luggage capacity, pickup points, night-halt rules, boarding cutoff…"
+                    className="w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs text-[var(--ps-text)] resize-none"
                   />
                 </div>
-                {linkedListingId && (
-                  <Link
-                    href={`/q/l/${encodeURIComponent(linkedListingId)}`}
-                    target="_blank"
-                    data-testid="fleet-storefront-qr-link"
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]"
-                  >
-                    <QrCode className="h-3.5 w-3.5" />
-                    <span>Open Storefront QR</span>
-                  </Link>
-                )}
-              </div>
-            ) : (
-              <Link
-                href="/onboarding?track=business_owner"
-                className="inline-flex min-h-[44px] items-center gap-1.5 text-xs font-bold text-[var(--ps-accent)] hover:underline"
-              >
-                Create a free storefront to get your QR Kit →
-              </Link>
-            )}
-            <p className="text-[10.5px] text-[var(--ps-text-muted)]">
-              Print branded posters &amp; table tents from QR Kit Studio in My Listings.
-            </p>
-          </div>
 
-          {/* v40-U1: Vehicle Owner → Pick N Drop enlistment bridge */}
-          {(() => {
-            const vt = vehicleTypes.find((t) => t.id === vehicleTypeId);
-            const pndTier = matchPndTierForVehicle(
-              (vt as { slug?: string | null } | undefined)?.slug,
-              (vt as { name?: string | null } | undefined)?.name ||
-                `${title} ${vehicleCategory === 'intercity_bolero' ? 'bolero' : ''} ${vehicleCategory === 'intercity_sumo' ? 'sumo' : ''}`,
-              vehicleCategory
-            );
-            if (vehicleCategory === 'intercity_bus') {
-              return (
-                <p
-                  data-testid="fleet-pnd-bridge-excluded"
-                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px] text-[var(--ps-text-muted)]"
-                >
-                  Intercity buses run on fixed routes and are not part of on-demand
-                  Pick N Drop trips.
-                </p>
-              );
-            }
-            if (!pndTier) return null;
-            const onboardingHref = `/onboarding?track=driver&vehicle_type=${pndTier}${
-              vehicleRegNo.trim()
-                ? `&reg=${encodeURIComponent(vehicleRegNo.trim().toUpperCase())}`
-                : ''
-            }${selectedListingId !== 'new' ? `&vehicle=${encodeURIComponent(selectedListingId)}` : ''}`;
-            return (
-              <div
-                data-testid="fleet-pnd-bridge-card"
-                className="rounded-xl border border-emerald-500/30 bg-emerald-500/6 p-3 space-y-2.5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <Truck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[var(--ps-text)]">
-                        Also earn on Pick N Drop local trips
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <PhoneInputWithCountry
+                      id="fleet-operator-phone"
+                      label="Operator Phone *"
+                      value={operatorPhone}
+                      onChange={(next) => {
+                        markTouched('operatorPhone');
+                        setOperatorPhone(next);
+                        if (sameAsPhone) setOperatorWhatsapp(next);
+                      }}
+                      variant="sm"
+                      testId="fleet-operator-phone-input"
+                    />
+                    {showFieldError('basics', 'operatorPhone') && (
+                      <p
+                        data-field-error="true"
+                        className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                      >
+                        {showFieldError('basics', 'operatorPhone')}
                       </p>
-                      <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
-                        Use this vehicle for on-demand local rides, parcels &amp; LPG
-                        runs when it isn’t booked.
-                      </p>
-                    </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={allowPndEnlistment}
-                    aria-label="Also earn on Pick N Drop local trips"
-                    data-testid="fleet-pnd-enlist-toggle"
-                    onClick={() => setAllowPndEnlistment((prev) => !prev)}
-                    className="inline-flex h-11 w-14 shrink-0 items-center justify-center cursor-pointer"
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                        Operator WhatsApp
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={sameAsPhone}
+                        data-testid="fleet-whatsapp-same-toggle"
+                        onClick={() => {
+                          const next = !sameAsPhone;
+                          setSameAsPhone(next);
+                          if (next) setOperatorWhatsapp(operatorPhone);
+                        }}
+                        className="inline-flex min-h-[30px] items-center gap-1.5 rounded-full px-1 text-[11px] font-semibold text-[var(--ps-text)] cursor-pointer"
+                      >
+                        <span
+                          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                            sameAsPhone ? 'bg-[var(--ps-accent)]' : 'bg-[var(--ps-border)]'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                              sameAsPhone ? 'translate-x-4' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </span>
+                        <span>Same as Phone</span>
+                      </button>
+                    </div>
+                    {sameAsPhone ? (
+                      <div className="flex min-h-[44px] items-center rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/60 px-3 text-xs text-[var(--ps-text-muted)]">
+                        Synced with Operator Phone ({operatorPhone || 'enter phone'})
+                      </div>
+                    ) : (
+                      <>
+                        <PhoneInputWithCountry
+                          id="fleet-operator-whatsapp"
+                          label="WhatsApp Number"
+                          value={operatorWhatsapp}
+                          onChange={(next) => {
+                            markTouched('operatorWhatsapp');
+                            setOperatorWhatsapp(next);
+                          }}
+                          variant="sm"
+                          testId="fleet-operator-whatsapp-input"
+                        />
+                        {showFieldError('basics', 'operatorWhatsapp') && (
+                          <p
+                            data-field-error="true"
+                            className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                          >
+                            {showFieldError('basics', 'operatorWhatsapp')}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)]">
+                  <input
+                    type="checkbox"
+                    checked={isActiveListing}
+                    onChange={(e) => setIsActiveListing(e.target.checked)}
+                    className="h-4 w-4 rounded accent-emerald-600"
+                  />
+                  <span>Visible &amp; Bookable on Explore</span>
+                </label>
+              </div>
+            )}
+
+            {/* ===================================================== */}
+            {/* STEP 2: STAND & HUBS                                  */}
+            {/* ===================================================== */}
+            {modalStep === 'stand' && (
+              <div data-testid="vehicle-step-panel-stand" className="space-y-4">
+                <StandCounterPicker
+                  key={selectedListingId}
+                  vehicle={{
+                    id: selectedListingId,
+                    title: title || 'Vehicle',
+                    origin_hub_id:
+                      hubs.find(
+                        (h) =>
+                          h.name.toLowerCase() === originHubName.trim().toLowerCase()
+                      )?.id || activeHub?.id || null,
+                    stand_mode: standMode,
+                    transport_stand_id: transportStandId || null,
+                    counter_listing_id: counterListingId || null,
+                    counter_link_status: counterLinkStatus,
+                    allow_counter_staff_ops: allowCounterStaffOps,
+                  }}
+                  controlledValue={{
+                    standMode,
+                    transportStandId,
+                    counterListingId,
+                    allowCounterStaffOps,
+                  }}
+                  onControlledChange={(next) => {
+                    setStandMode(next.standMode);
+                    setTransportStandId(next.transportStandId);
+                    setCounterListingId(next.counterListingId);
+                    setAllowCounterStaffOps(next.allowCounterStaffOps);
+                    markTouched('transportStandId');
+                    markTouched('counterListingId');
+                  }}
+                  onLocationResolved={setResolvedStandMeta}
+                  hideSaveButton
+                  errorText={
+                    standMode === 'public_stand'
+                      ? showFieldError('stand', 'transportStandId')
+                      : standMode === 'booking_counter'
+                        ? showFieldError('stand', 'counterListingId')
+                        : null
+                  }
+                />
+
+                {/* Conditional Manual Locality + Map Picker — ONLY for Independent mode */}
+                {standMode === 'independent' && (
+                  <div
+                    data-testid="vehicle-independent-location-fields"
+                    className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5"
                   >
-                    <span
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                        allowPndEnlistment ? 'bg-emerald-600' : 'bg-[var(--ps-border)]'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                          allowPndEnlistment ? 'translate-x-5' : 'translate-x-0.5'
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                        Stand Locality *
+                      </label>
+                      <input
+                        aria-label="Stand Locality"
+                        data-testid="fleet-stand-locality-input"
+                        type="text"
+                        value={standLocality}
+                        onBlur={() => markTouched('standLocality')}
+                        onChange={(e) => {
+                          setStandLocality(e.target.value);
+                          markTouched('standLocality');
+                        }}
+                        placeholder="e.g. Tedim Road Junction, New Lamka"
+                        className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)] ${
+                          showFieldError('stand', 'standLocality')
+                            ? 'border-rose-500 ring-1 ring-rose-500/30'
+                            : 'border-[var(--ps-border)]'
                         }`}
                       />
-                    </span>
-                  </button>
-                </div>
-                {allowPndEnlistment &&
-                  (pndDriverState.hasDriverHat ? (
-                    <Link
-                      href="/workspace/driver"
-                      data-testid="fleet-pnd-switch-driver-link"
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
-                    >
-                      Switch to Pick N Drop Driver Console
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  ) : pndDriverState.pendingAppCode ? (
-                    <Link
-                      href="/onboarding?track=driver"
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-[var(--ps-surface)] px-4 text-xs font-bold text-emerald-700 dark:text-emerald-300"
-                    >
-                      Driver application {pndDriverState.pendingAppCode} is in review →
-                    </Link>
-                  ) : (
-                    <Link
-                      href={onboardingHref}
-                      data-testid="fleet-pnd-apply-link"
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
-                    >
-                      Apply as Pick N Drop Driver (pre-filled)
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  ))}
-              </div>
-            );
-          })()}
+                      {showFieldError('stand', 'standLocality') && (
+                        <p
+                          data-field-error="true"
+                          className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                        >
+                          {showFieldError('stand', 'standLocality')}
+                        </p>
+                      )}
+                    </div>
 
-            </div>
+                    <MapCoordinatePicker
+                      mode="point"
+                      label="Stand / Boarding Map Coordinates"
+                      helperText="Pin your exact boarding location so passengers can navigate directly."
+                      coordinates={{
+                        lat: Number(lat) || activeHub?.center_lat || 24.3335,
+                        lng: Number(lng) || activeHub?.center_lng || 93.6978,
+                      }}
+                      onChangeCoordinates={(next) => {
+                        setLat(String(next.lat));
+                        setLng(String(next.lng));
+                        markTouched('coords');
+                      }}
+                      hubCenter={
+                        activeHub
+                          ? { lat: activeHub.center_lat, lng: activeHub.center_lng }
+                          : null
+                      }
+                      hubLabel={activeHub?.name}
+                    />
+                    {showFieldError('stand', 'coords') && (
+                      <p
+                        data-field-error="true"
+                        className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                      >
+                        {showFieldError('stand', 'coords')}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Origin Hub & Served Destination Hubs (Origin auto-filtered out) */}
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <CustomSelectModal
+                      label="Origin Hub"
+                      options={hubOptions}
+                      value={originHubName}
+                      onChange={(val) => {
+                        setOriginHubName(val);
+                        setDestHubNames((prev) =>
+                          prev.filter(
+                            (n) => n.trim().toLowerCase() !== val.trim().toLowerCase()
+                          )
+                        );
+                      }}
+                      testId="fleet-origin-hub-select"
+                    />
+                    <div className="space-y-1.5">
+                      <span className="block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                        Served Destination Hubs
+                      </span>
+                      <div
+                        data-testid="fleet-dest-hub-chips"
+                        className="flex flex-wrap gap-1.5"
+                      >
+                        {destinationHubOptions.map((h) => {
+                          const active = destHubNames.includes(h.value);
+                          return (
+                            <button
+                              key={h.value}
+                              type="button"
+                              onClick={() => {
+                                setDestHubNames((prev) =>
+                                  prev.includes(h.value)
+                                    ? prev.filter((item) => item !== h.value)
+                                    : [...prev, h.value]
+                                );
+                              }}
+                              className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                              }`}
+                            >
+                              {active ? '✓ ' : '+ '}
+                              {h.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ===================================================== */}
+            {/* STEP 3: FARES & SEATS                                 */}
+            {/* ===================================================== */}
+            {modalStep === 'fares' && (
+              <div data-testid="vehicle-step-panel-fares" className="space-y-4">
+                {/* Unified Service & Booking Mode */}
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
+                    <Route className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                    <span>Service &amp; Booking Mode</span>
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-label="Service and booking mode"
+                    className="grid grid-cols-1 gap-1.5 sm:grid-cols-3"
+                  >
+                    {(
+                      [
+                        {
+                          id: 'intercity_scheduled',
+                          label: 'Intercity Scheduled',
+                          desc: 'Per-seat tickets on routes',
+                        },
+                        {
+                          id: 'local_charter',
+                          label: 'Local Charter / Hire',
+                          desc: 'Book the full vehicle',
+                        },
+                        {
+                          id: 'both',
+                          label: 'Both',
+                          desc: 'Seats + full charter',
+                        },
+                      ] as const
+                    ).map((m) => {
+                      const active = unifiedMode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          data-testid={`fleet-unified-mode-${m.id}`}
+                          onClick={() => handleSelectUnifiedMode(m.id)}
+                          className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:bg-[var(--ps-surface-alt)]'
+                          }`}
+                        >
+                          <span className="block text-xs font-bold text-[var(--ps-text)]">
+                            {m.label}
+                          </span>
+                          <span className="block text-[10.5px] text-[var(--ps-text-muted)]">
+                            {m.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* With Driver / Self-Drive ONLY for non-bus charter/taxi/car/2W */}
+                  {!isBusCategory && unifiedMode !== 'intercity_scheduled' && (
+                    <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 pt-1 text-xs font-semibold text-[var(--ps-text)]">
+                      <input
+                        type="checkbox"
+                        checked={withDriver}
+                        onChange={(e) => setWithDriver(e.target.checked)}
+                        className="h-4 w-4 rounded accent-[var(--ps-accent)]"
+                      />
+                      <span>With Driver (uncheck for Self-Drive)</span>
+                    </label>
+                  )}
+                </div>
+
+                {/* Compact 2×2 How Customers Pay (inline Token / Advance % ONLY when selected) */}
+                <div
+                  data-testid="fleet-payment-policy"
+                  className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ps-text)]">
+                    <Wallet className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                    <span>How customers pay</span>
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-label="Payment policy"
+                    className="grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+                  >
+                    {VEHICLE_PAYMENT_POLICY_OPTIONS.map((opt) => {
+                      const isActive = paymentPolicy === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={isActive}
+                          data-testid={`fleet-payment-policy-${opt.value}`}
+                          onClick={() => setPaymentPolicy(opt.value)}
+                          className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:bg-[var(--ps-surface-alt)]'
+                          }`}
+                        >
+                          <span className="block text-xs font-bold text-[var(--ps-text)]">
+                            {opt.label}
+                          </span>
+                          <span className="block text-[10.5px] leading-snug text-[var(--ps-text-muted)]">
+                            {opt.description}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {paymentPolicy === 'fixed_token_plus_cash' && (
+                    <div className="pt-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label
+                          htmlFor="fleet-fixed-token-input"
+                          className="text-[11px] font-semibold text-[var(--ps-text-muted)]"
+                        >
+                          Fixed Token (₹) *
+                        </label>
+                        <input
+                          id="fleet-fixed-token-input"
+                          data-testid="fleet-fixed-token-input"
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          max={5000}
+                          value={fixedTokenInr}
+                          onBlur={() => markTouched('fixedTokenInr')}
+                          onChange={(e) => {
+                            setFixedTokenInr(e.target.value);
+                            markTouched('fixedTokenInr');
+                          }}
+                          className="min-h-[44px] w-32 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                        />
+                      </div>
+                      {showFieldError('fares', 'fixedTokenInr') && (
+                        <p
+                          data-field-error="true"
+                          className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                        >
+                          {showFieldError('fares', 'fixedTokenInr')}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {paymentPolicy === 'percentage_escrow' && (
+                    <div className="pt-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label
+                          htmlFor="fleet-advance-percent-input"
+                          className="text-[11px] font-semibold text-[var(--ps-text-muted)]"
+                        >
+                          Advance (%) *
+                        </label>
+                        <input
+                          id="fleet-advance-percent-input"
+                          data-testid="fleet-advance-percent-input"
+                          type="number"
+                          inputMode="numeric"
+                          min={5}
+                          max={100}
+                          value={advancePercent}
+                          onBlur={() => markTouched('advancePercent')}
+                          onChange={(e) => {
+                            setAdvancePercent(e.target.value);
+                            markTouched('advancePercent');
+                          }}
+                          className="min-h-[44px] w-28 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                        />
+                        <span className="text-[11px] text-[var(--ps-text-muted)]">
+                          Protected UPI until trip completion.
+                        </span>
+                      </div>
+                      {showFieldError('fares', 'advancePercent') && (
+                        <p
+                          data-field-error="true"
+                          className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                        >
+                          {showFieldError('fares', 'advancePercent')}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Upgraded 3-State 2D Seat Matrix Builder (for Intercity Scheduled or Both) */}
+                {(unifiedMode === 'intercity_scheduled' || unifiedMode === 'both') && (
+                  <div data-testid="fleet-seat-matrix-section" className="space-y-2.5">
+                    <SeatMatrixBuilder
+                      mode="vehicle"
+                      pricingMode="per_seat"
+                      onPricingModeChange={() => {}}
+                      rows={seatMatrixModel.rows}
+                      cols={seatMatrixModel.cols}
+                      cells={seatMatrixModel.cells}
+                      baseFareInr={0}
+                      canUseSeatBuilder={canUseSeatBuilder}
+                      showPerSeatPrice={false}
+                      hideModeSwitcher
+                      externalError={
+                        seatMatrixDupes.length > 0
+                          ? `Duplicate seat name(s): ${seatMatrixDupes.join(', ')}`
+                          : showFieldError('fares', 'seatMatrix')
+                      }
+                      onMatrixChange={(next) => {
+                        const converted = matrixCellsToSeatLayout(
+                          next.rows,
+                          next.cols,
+                          next.cells,
+                          'custom'
+                        );
+                        setSeatLayout(converted);
+                        if (next.activeSeatCount > 0) {
+                          setTotalSeats(String(next.activeSeatCount));
+                        }
+                        markTouched('seatMatrix');
+                      }}
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px] text-[var(--ps-text-muted)]">
+                      <span>
+                        Manage ordered waypoints, return legs &amp; bulk 7/14/30-day departures in{' '}
+                        <strong className="text-[var(--ps-text)]">
+                          Routes &amp; 2D Seat Matrix
+                        </strong>.
+                      </span>
+                      {selectedListingId !== 'new' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeVehicleModal();
+                            setInnerTab('routes');
+                          }}
+                          className="font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                        >
+                          Open Routes →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Charter / Hire Rates & Labeled Fixed Routes (hidden in Intercity Scheduled per-seat mode) */}
+                {(unifiedMode === 'local_charter' || unifiedMode === 'both') && (
+                  <div
+                    data-testid="fleet-charter-rates-section"
+                    className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5"
+                  >
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {unifiedMode === 'local_charter' && (
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                            Total Seats
+                          </label>
+                          <input
+                            aria-label="Total Seats"
+                            type="number"
+                            min={1}
+                            max={60}
+                            value={totalSeats}
+                            onChange={(e) => setTotalSeats(e.target.value)}
+                            className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                          Hourly Rate (₹)
+                        </label>
+                        <input
+                          aria-label="Hourly Rate (₹)"
+                          type="number"
+                          min={0}
+                          value={rateHourly}
+                          onChange={(e) => setRateHourly(e.target.value)}
+                          placeholder="e.g. 300"
+                          className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                          Daily Charter (₹)
+                        </label>
+                        <input
+                          aria-label="Daily Charter (₹)"
+                          type="number"
+                          min={0}
+                          value={rateDaily}
+                          onChange={(e) => setRateDaily(e.target.value)}
+                          placeholder="e.g. 3500"
+                          className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                          Per-Km Rate (₹)
+                        </label>
+                        <input
+                          aria-label="Per-Km Rate (₹)"
+                          type="number"
+                          min={0}
+                          value={ratePerKm}
+                          onChange={(e) => setRatePerKm(e.target.value)}
+                          placeholder="e.g. 22"
+                          className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                        />
+                      </div>
+                    </div>
+                    {showFieldError('fares', 'rates') && (
+                      <p
+                        data-field-error="true"
+                        className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                      >
+                        {showFieldError('fares', 'rates')}
+                      </p>
+                    )}
+
+                    {/* Properly Labeled Fixed Flat-Rate Routes */}
+                    <div className="space-y-2 border-t border-[var(--ps-border)] pt-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[var(--ps-text)]">
+                          Fixed Routes ({fixedRoutes.length})
+                        </span>
+                        <span className="text-[10.5px] text-[var(--ps-text-muted)]">
+                          Optional flat point-to-point fares
+                        </span>
+                      </div>
+
+                      {fixedRoutes.length > 0 && (
+                        <div className="space-y-1.5">
+                          {fixedRoutes.map((r, idx) => (
+                            <div
+                              key={`${r.origin}-${r.destination}-${idx}`}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1.5 text-xs"
+                            >
+                              <span className="font-semibold text-[var(--ps-text)] truncate">
+                                {r.origin} ↔ {r.destination}
+                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-mono font-bold tabular-nums text-[var(--ps-accent)]">
+                                  ₹{r.fare_inr}
+                                  {r.full_vehicle_fare_inr
+                                    ? ` · Charter ₹${r.full_vehicle_fare_inr}`
+                                    : ''}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFixedRoutes((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    )
+                                  }
+                                  className="inline-flex h-8 w-8 items-center justify-center text-rose-500 hover:text-rose-600 cursor-pointer"
+                                  aria-label="Remove route"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                        <div>
+                          <label className="mb-1 block text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+                            From
+                          </label>
+                          <input
+                            type="text"
+                            value={routeOrigin}
+                            onChange={(e) => setRouteOrigin(e.target.value)}
+                            placeholder={originHubName || 'Origin'}
+                            className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+                            To
+                          </label>
+                          <input
+                            type="text"
+                            value={routeDest}
+                            onChange={(e) => setRouteDest(e.target.value)}
+                            placeholder="Destination"
+                            className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+                            Departure (Opt.)
+                          </label>
+                          <input
+                            type="text"
+                            value={routeDepartureTime}
+                            onChange={(e) => setRouteDepartureTime(e.target.value)}
+                            placeholder="06:30 AM"
+                            className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+                            Flat Charter ₹
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={routeFullFare}
+                            onChange={(e) => setRouteFullFare(e.target.value)}
+                            placeholder="3200"
+                            className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs"
+                          />
+                        </div>
+                        {unifiedMode === 'both' && (
+                          <div>
+                            <label className="mb-1 block text-[10.5px] font-semibold text-[var(--ps-text-muted)]">
+                              Per-Seat Fare ₹
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={routeFare}
+                              onChange={(e) => setRouteFare(e.target.value)}
+                              placeholder="350"
+                              className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 font-mono text-xs"
+                            />
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleAddFixedRoute}
+                          className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer ${
+                            unifiedMode === 'both' ? 'col-span-2 sm:col-span-1' : 'col-span-2'
+                          }`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ===================================================== */}
+            {/* STEP 4: MEDIA & FEATURES                              */}
+            {/* ===================================================== */}
+            {modalStep === 'media' && (
+              <div data-testid="vehicle-step-panel-media" className="space-y-4">
+                {/* Cover Photo + Gallery Quota */}
+                <QuickImageUploadField
+                  label="Primary Vehicle Cover Photo"
+                  value={thumbnailUrl}
+                  entityType="listing_gallery"
+                  entityId={selectedListingId !== 'new' ? selectedListingId : undefined}
+                  hubId={activeHub?.id}
+                  stagedFile={stagedCoverFile}
+                  onStageFile={setStagedCoverFile}
+                  onUploaded={(nextUrl) => {
+                    setThumbnailUrl(nextUrl);
+                    if (nextUrl && !imageUrls.includes(nextUrl)) {
+                      setImageUrls((prev) =>
+                        [nextUrl, ...prev].slice(0, maxGalleryPhotos)
+                      );
+                    }
+                  }}
+                />
+
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[var(--ps-text)]">
+                      Vehicle Photos ({imageUrls.length + stagedGallery.items.length} / {maxGalleryPhotos})
+                    </span>
+                    <label
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold ${
+                        imageUrls.length + stagedGallery.items.length >= maxGalleryPhotos
+                          ? 'cursor-not-allowed border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] opacity-60'
+                          : 'cursor-pointer bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                      }`}
+                    >
+                      {isUploadingMedia ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {imageUrls.length + stagedGallery.items.length >= maxGalleryPhotos
+                          ? 'Quota Full'
+                          : 'Add Photos'}
+                      </span>
+                      <input
+                        type="file"
+                        data-testid="fleet-gallery-file-input"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={
+                          imageUrls.length + stagedGallery.items.length >= maxGalleryPhotos
+                        }
+                        className="hidden"
+                        onChange={(e) => {
+                          handleStageVehicleMedia(e.target.files, 'gallery');
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {(imageUrls.length > 0 || stagedGallery.items.length > 0) && (
+                    <div className="flex gap-2 overflow-x-auto pb-1">
+                      {imageUrls.map((url, idx) => (
+                        <div
+                          key={`${url}-${idx}`}
+                          className="relative h-16 w-24 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)]"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={resolveRemoteMediaUrl(url)}
+                            alt={`Vehicle photo ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setImageUrls((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="Remove vehicle photo"
+                            className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1 text-white cursor-pointer"
+                          >
+                            <span className="rounded bg-black/70 p-1">
+                              <Trash2 className="h-3 w-3" />
+                            </span>
+                          </button>
+                        </div>
+                      ))}
+                      {stagedGallery.items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="relative h-16 w-24 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-accent)]/60"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={item.previewUrl}
+                            alt={item.fileName}
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[9px] font-bold text-white">
+                            New
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => stagedGallery.removeItem(item.id)}
+                            aria-label="Remove staged vehicle photo"
+                            className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1 text-white cursor-pointer"
+                          >
+                            <span className="rounded bg-black/70 p-1">
+                              <Trash2 className="h-3 w-3" />
+                            </span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {showFieldError('media', 'gallery') && (
+                    <p
+                      data-field-error="true"
+                      className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                    >
+                      {showFieldError('media', 'gallery')}
+                    </p>
+                  )}
+                </div>
+
+                {/* Real Interactive 360° Interior Tour Preview & Manager */}
+                <Vehicle360PreviewPanel
+                  scenes={panoramaScenes}
+                  maxScenes={max360Views}
+                  isUploading={stagedPanorama.isUploading}
+                  onSelectFiles={(files) => handleStageVehicleMedia(files, 'panorama')}
+                  onRenameScene={(id, nextTitle) => {
+                    setPanoramaSceneTitles((prev) => ({ ...prev, [id]: nextTitle }));
+                  }}
+                  onSetPrimary={(id) => {
+                    if (!id.startsWith('saved:')) return;
+                    const targetUrl = id.slice('saved:'.length);
+                    const allSaved = Array.from(
+                      new Set(
+                        [panoramaUrl.trim(), ...extraPanoramaUrls.map((u) => u.trim())].filter(
+                          Boolean
+                        )
+                      )
+                    );
+                    const nextRest = allSaved.filter((u) => u !== targetUrl);
+                    setPanoramaUrl(targetUrl);
+                    setExtraPanoramaUrls(nextRest);
+                  }}
+                  onRemoveScene={(scene) => {
+                    if (scene.isStaged && scene.stagedId) {
+                      stagedPanorama.removeItem(scene.stagedId);
+                      return;
+                    }
+                    const targetUrl = scene.url;
+                    if (panoramaUrl.trim() === targetUrl) {
+                      const [nextPrimary, ...rest] = extraPanoramaUrls;
+                      setPanoramaUrl(nextPrimary || '');
+                      setExtraPanoramaUrls(rest);
+                    } else {
+                      setExtraPanoramaUrls((prev) => prev.filter((u) => u !== targetUrl));
+                    }
+                  }}
+                />
+                {showFieldError('media', 'panoramas') && (
+                  <p
+                    data-field-error="true"
+                    className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                  >
+                    {showFieldError('media', 'panoramas')}
+                  </p>
+                )}
+
+                {/* Vehicle Features */}
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2">
+                  <span className="text-xs font-extrabold text-[var(--ps-text)]">
+                    Vehicle Features
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FEATURE_SUGGESTIONS.map((feat) => {
+                      const active = features.includes(feat);
+                      return (
+                        <button
+                          key={feat}
+                          type="button"
+                          onClick={() =>
+                            setFeatures((prev) =>
+                              prev.includes(feat)
+                                ? prev.filter((f) => f !== feat)
+                                : [...prev, feat]
+                            )
+                          }
+                          className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {feat}
+                        </button>
+                      );
+                    })}
+                    <div className="inline-flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={customFeature}
+                        onChange={(e) => setCustomFeature(e.target.value)}
+                        placeholder="Custom…"
+                        className="min-h-[36px] w-28 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const clean = customFeature.trim();
+                          if (clean && !features.includes(clean)) {
+                            setFeatures((prev) => [...prev, clean]);
+                            setCustomFeature('');
+                          }
+                        }}
+                        className="inline-flex min-h-[36px] items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Standalone Vehicle QR & Share Card (zero storefront contradiction!) */}
+                <div
+                  data-testid="fleet-vehicle-qr-card"
+                  className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
+                    <QrCode className="h-4 w-4 text-[var(--ps-accent)]" />
+                    <span>Vehicle QR &amp; Share Card</span>
+                  </div>
+                  <p className="text-[11px] text-[var(--ps-text-muted)]">
+                    Share a direct QR booking card for this vehicle so passengers can view seats, photos, and book instantly.
+                  </p>
+                  {selectedListingId !== 'new' ? (
+                    <button
+                      type="button"
+                      data-testid="fleet-vehicle-qr-share-btn"
+                      onClick={() => setShareSheetVehicleOpen(true)}
+                      className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-4 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/18 cursor-pointer"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      <span>Share / Download Vehicle QR Card</span>
+                    </button>
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-[11px] text-[var(--ps-text-muted)]">
+                      Publish this vehicle first to generate its scannable Vehicle QR &amp; Share Card.
+                    </p>
+                  )}
+                </div>
+
+                {/* Pick N Drop local trip enlistment bridge */}
+                {(() => {
+                  const vt = vehicleTypes.find((t) => t.id === vehicleTypeId);
+                  const pndTier = matchPndTierForVehicle(
+                    (vt as { slug?: string | null } | undefined)?.slug,
+                    (vt as { name?: string | null } | undefined)?.name ||
+                      `${title} ${vehicleCategory === 'intercity_bolero' ? 'bolero' : ''} ${vehicleCategory === 'intercity_sumo' ? 'sumo' : ''}`,
+                    vehicleCategory
+                  );
+                  if (isBusCategory) {
+                    return (
+                      <p
+                        data-testid="fleet-pnd-bridge-excluded"
+                        className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px] text-[var(--ps-text-muted)]"
+                      >
+                        Intercity buses run on fixed routes and are not part of on-demand Pick N Drop trips.
+                      </p>
+                    );
+                  }
+                  if (!pndTier) return null;
+                  const onboardingHref = `/onboarding?track=driver&vehicle_type=${pndTier}${
+                    vehicleRegNo.trim()
+                      ? `&reg=${encodeURIComponent(vehicleRegNo.trim().toUpperCase())}`
+                      : ''
+                  }${selectedListingId !== 'new' ? `&vehicle=${encodeURIComponent(selectedListingId)}` : ''}`;
+                  return (
+                    <div
+                      data-testid="fleet-pnd-bridge-card"
+                      className="rounded-xl border border-emerald-500/30 bg-emerald-500/6 p-3 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <Truck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[var(--ps-text)]">
+                              Also earn on Pick N Drop local trips
+                            </p>
+                            <p className="text-[11px] text-[var(--ps-text-muted)] leading-relaxed">
+                              Use this vehicle for on-demand local rides, parcels &amp; LPG runs when it isn’t booked.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={allowPndEnlistment}
+                          aria-label="Also earn on Pick N Drop local trips"
+                          data-testid="fleet-pnd-enlist-toggle"
+                          onClick={() => setAllowPndEnlistment((prev) => !prev)}
+                          className="inline-flex h-11 w-14 shrink-0 items-center justify-center cursor-pointer"
+                        >
+                          <span
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                              allowPndEnlistment ? 'bg-emerald-600' : 'bg-[var(--ps-border)]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                                allowPndEnlistment ? 'translate-x-5' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </span>
+                        </button>
+                      </div>
+                      {allowPndEnlistment &&
+                        (pndDriverState.hasDriverHat ? (
+                          <Link
+                            href="/workspace/driver"
+                            data-testid="fleet-pnd-switch-driver-link"
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
+                          >
+                            Switch to Pick N Drop Driver Console
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                        ) : pndDriverState.pendingAppCode ? (
+                          <Link
+                            href="/onboarding?track=driver"
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-[var(--ps-surface)] px-4 text-xs font-bold text-emerald-700 dark:text-emerald-300"
+                          >
+                            Driver application {pndDriverState.pendingAppCode} is in review →
+                          </Link>
+                        ) : (
+                          <Link
+                            href={onboardingHref}
+                            data-testid="fleet-pnd-apply-link"
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
+                          >
+                            Apply as Pick N Drop Driver (pre-filled)
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                        ))}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
           </FormModal>
         </div>
       )}
@@ -3618,6 +4322,26 @@ export function VehicleFleetCalendarManager({
       )}
 
       {confirmDialog}
+
+      <ShareSheetModal
+        isOpen={shareSheetVehicleOpen && selectedListingId !== 'new'}
+        payload={
+          shareSheetVehicleOpen && selectedListingId !== 'new'
+            ? normalizeSharePayload({
+                title: title.trim() || 'Vehicle Booking',
+                text: `${effectiveStandLocality || originHubName || 'DD oodle'} · ${totalSeats} seats`,
+                categoryLabel: 'Vehicle Booking',
+                locality: effectiveStandLocality || originHubName || undefined,
+                url:
+                  typeof window !== 'undefined'
+                    ? `${window.location.origin}/vehicles/${encodeURIComponent(selectedListingId)}`
+                    : `/vehicles/${encodeURIComponent(selectedListingId)}`,
+                imageUrl: thumbnailUrl || imageUrls[0] || undefined,
+              })
+            : null
+        }
+        onClose={() => setShareSheetVehicleOpen(false)}
+      />
     </div>
   );
 }

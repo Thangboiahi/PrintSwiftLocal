@@ -81,6 +81,10 @@ export interface FormModalProps {
    * Defaults to "Saved successfully."; pass `false` to suppress.
    */
   successToastMessage?: string | false;
+  /** Optional ref to the scrollable form body (for scroll-to-first-error in multi-step forms) */
+  bodyRef?: React.RefObject<HTMLDivElement | null>;
+  /** Optional custom footer content (e.g. multi-step Back / Next / Save controls) */
+  footerSlot?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -107,6 +111,8 @@ export function FormModal({
   onSubmit,
   onClose,
   successToastMessage = 'Saved successfully.',
+  bodyRef,
+  footerSlot,
   children,
 }: FormModalProps) {
   const titleId = useId();
@@ -361,7 +367,10 @@ export function FormModal({
                   noValidate
                   className="flex min-h-0 flex-1 flex-col overflow-hidden"
                 >
-                  <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-4">
+                  <div
+                    ref={bodyRef}
+                    className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-4"
+                  >
                     {children}
                   </div>
 
@@ -391,35 +400,41 @@ export function FormModal({
                   )}
 
                   {/* Modal Footer */}
-                  <div className="flex flex-col gap-2.5 border-t border-[var(--ps-border)] bg-[var(--ps-bg)]/65 px-5 py-3.5 shrink-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                    <span className="text-[11px] text-[var(--ps-text-muted)]">
-                      {isDirty
-                        ? 'Changes are confirmed before publishing.'
-                        : 'No unsaved edits yet.'}
-                    </span>
-                    <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto sm:items-center sm:gap-3">
-                      <button
-                        type="button"
-                        onClick={requestClose}
-                        disabled={isSubmitting}
-                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-5 py-2.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
-                      >
-                        {cancelLabel}
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={isSubmitting}
-                        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-5 py-2.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer ${
-                          submitAttempted && !isValid ? 'opacity-80' : ''
-                        }`}
-                      >
-                        {isSubmitting && (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        )}
-                        <span>{submitLabel}</span>
-                      </button>
+                  {footerSlot ? (
+                    <div className="border-t border-[var(--ps-border)] bg-[var(--ps-bg)]/65 px-4 sm:px-5 py-3 shrink-0">
+                      {footerSlot}
                     </div>
-                  </div>
+                  ) : (
+                    <div className="flex flex-col gap-2.5 border-t border-[var(--ps-border)] bg-[var(--ps-bg)]/65 px-5 py-3.5 shrink-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                      <span className="text-[11px] text-[var(--ps-text-muted)]">
+                        {isDirty
+                          ? 'Changes are confirmed before publishing.'
+                          : 'No unsaved edits yet.'}
+                      </span>
+                      <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto sm:items-center sm:gap-3">
+                        <button
+                          type="button"
+                          onClick={requestClose}
+                          disabled={isSubmitting}
+                          className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-5 py-2.5 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+                        >
+                          {cancelLabel}
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isSubmitting}
+                          className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-5 py-2.5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer ${
+                            submitAttempted && !isValid ? 'opacity-80' : ''
+                          }`}
+                        >
+                          {isSubmitting && (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          )}
+                          <span>{submitLabel}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </form>
               </FormModalValidationContext.Provider>
             </motion.div>

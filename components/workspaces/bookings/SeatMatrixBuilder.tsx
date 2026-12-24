@@ -2,10 +2,13 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Armchair,
   Check,
   Grid2X2,
+  Hash,
   IndianRupee,
+  LifeBuoy,
   Lock,
   Minus,
   Plus,
@@ -14,17 +17,20 @@ import {
   X,
 } from 'lucide-react';
 import {
-  SEAT_MATRIX_PRESETS,
-  defaultSeatLabelForCoord,
   generatePresetSeatMatrix,
   resizeSeatMatrix,
   summarizeSeatMatrix,
   type BusSeatLayout,
   type SeatMatrixCell,
   type SeatMatrixCellType,
-  type SeatMatrixPresetKey,
   type SeatPricingMode,
 } from '@/lib/bookings/bus-types';
+import {
+  buildSeatPreset,
+  SEAT_PRESET_OPTIONS,
+  seatLayoutToMatrixCells,
+  type SeatPresetId,
+} from '@/lib/vehicles/seat-matrix';
 
 export interface SeatMatrixBuilderProps {
   mode?: 'vehicle' | 'study_desk';
@@ -35,6 +41,12 @@ export interface SeatMatrixBuilderProps {
   cells: SeatMatrixCell[];
   baseFareInr: number;
   canUseSeatBuilder: boolean;
+  /** Hide per-seat ₹ inputs inside vehicle form when fares are managed on routes */
+  showPerSeatPrice?: boolean;
+  /** Hide mode switcher when embedded inside an already-selected Per-Seat section */
+  hideModeSwitcher?: boolean;
+  /** Optional external validation error notice (e.g. duplicate labels) */
+  externalError?: string | null;
   onMatrixChange: (next: {
     rows: number;
     cols: number;
@@ -57,6 +69,33 @@ const STUDY_DESK_PRESETS: ReadonlyArray<{
   { key: 'window_desks_3x4', shortLabel: 'Window Desks 3×4 (12)', rows: 3, cols: 4, prefix: 'F1-W' },
 ];
 
+/** Returns the smallest unused positive integer label ("1", "2", ...) across marked seats. */
+function getNextAvailableSeatNumber(cells: SeatMatrixCell[]): string {
+  const used = new Set(
+    cells
+      .filter((c) => c.cell_type === 'seat')
+      .map((c) => c.seat_label.trim())
+  );
+  let n = 1;
+  while (used.has(String(n))) n += 1;
+  return String(n);
+}
+
+/** Finds case-insensitive trimmed duplicate seat labels across marked seats. */
+export function findDuplicateSeatLabels(cells: SeatMatrixCell[]): string[] {
+  const seen = new Map<string, number>();
+  const dupes = new Set<string>();
+  for (const c of cells) {
+    if (c.cell_type !== 'seat') continue;
+    const key = c.seat_label.trim().toLowerCase();
+    if (!key) continue;
+    const count = (seen.get(key) || 0) + 1;
+    seen.set(key, count);
+    if (count > 1) dupes.add(c.seat_label.trim());
+  }
+  return Array.from(dupes);
+}
+
 export function SeatMatrixBuilder({
   mode = 'vehicle',
   pricingMode,
@@ -66,21 +105,30 @@ export function SeatMatrixBuilder({
   cells,
   baseFareInr,
   canUseSeatBuilder,
+  showPerSeatPrice = true,
+  hideModeSwitcher = false,
+  externalError = null,
   onMatrixChange,
 }: SeatMatrixBuilderProps) {
   const isStudyDesk = mode === 'study_desk';
+  const maxRows = 16;
+  const maxCols = isStudyDesk ? 8 : 6;
   const [selectedCoord, setSelectedCoord] = useState<{
     row: number;
     col: number;
   } | null>(null);
+  const [draftLabel, setDraftLabel] = useState<string>('');
+  const [labelError, setLabelError] = useState<string | null>(null);
   const [showUpgradeNotice, setShowUpgradeNotice] = useState(false);
 
   const effectiveMode: SeatPricingMode = canUseSeatBuilder
-    ? pricingMode
+    ? hideModeSwitcher
+      ? 'per_seat'
+      : pricingMode
     : 'per_person';
 
-  const safeRows = Math.max(1, Math.min(20, rows || 8));
-  const safeCols = Math.max(1, Math.min(8, cols || 5));
+  const safeRows = Math.max(1, Math.min(maxRows, rows || 3));
+  const safeCols = Math.max(1, Math.min(maxCols, cols || 3));
 
   const cellMap = useMemo(() => {
     const map = new Map<string, SeatMatrixCell>();
@@ -95,21 +143,36 @@ export function SeatMatrixBuilder({
     [cells, baseFareInr]
   );
 
+  const driverCount = useMemo(
+    () => cells.filter((c) => c.cell_type === 'driver').length,
+    [cells]
+  );
+
+  const duplicateLabels = useMemo(() => findDuplicateSeatLabels(cells), [cells]);
+  const duplicateLowerSet = useMemo(
+    () => new Set(duplicateLabels.map((l) => l.toLowerCase())),
+    [duplicateLabels]
+  );
+
   const selectedCell = useMemo(() => {
     if (!selectedCoord) return null;
     return (
       cellMap.get(`${selectedCoord.row}:${selectedCoord.col}`) ?? {
         row: selectedCoord.row,
         col: selectedCoord.col,
-        cell_type: 'seat' as SeatMatrixCellType,
-        seat_label: defaultSeatLabelForCoord(
-          selectedCoord.row,
-          selectedCoord.col
-        ),
-        price_inr: Math.max(0, Math.round(baseFareInr || 0)),
+        cell_type: 'pathway' as SeatMatrixCellType,
+        seat_label: '',
+        price_inr: 0,
       }
     );
-  }, [cellMap, selectedCoord, baseFareInr]);
+  }, [cellMap, selectedCoord]);
+
+  const openEditorFor = (row: number, col: number) => {
+    const cell = cellMap.get(`${row}:${col}`);
+    setSelectedCoord({ row, col });
+    setDraftLabel(cell?.cell_type === 'seat' ? cell.seat_label : '');
+    setLabelError(null);
+  };
 
   const emitMatrix = (
     nextRows: number,
@@ -117,14 +180,12 @@ export function SeatMatrixBuilder({
     nextCells: SeatMatrixCell[],
     presetLayout?: BusSeatLayout
   ) => {
-    const activeSeatCount = nextCells.filter(
-      (c) => c.cell_type === 'seat'
-    ).length;
+    const activeSeatCount = nextCells.filter((c) => c.cell_type === 'seat').length;
     onMatrixChange({
       rows: nextRows,
       cols: nextCols,
       cells: nextCells,
-      activeSeatCount: Math.max(1, activeSeatCount),
+      activeSeatCount,
       presetLayout,
     });
   };
@@ -156,69 +217,192 @@ export function SeatMatrixBuilder({
       }
     }
     setSelectedCoord(null);
+    setLabelError(null);
     emitMatrix(preset.rows, preset.cols, nextCells);
   };
 
-  const handleApplyPreset = (presetKey: SeatMatrixPresetKey) => {
-    const built = generatePresetSeatMatrix(presetKey, baseFareInr);
+  const handleApplyVehiclePreset = (presetId: Exclude<SeatPresetId, 'custom'>) => {
+    const layout = buildSeatPreset(presetId);
+    const converted = seatLayoutToMatrixCells(layout, baseFareInr);
     setSelectedCoord(null);
-    emitMatrix(built.rows, built.cols, built.cells, presetKey);
+    setLabelError(null);
+    const mappedPreset: BusSeatLayout | undefined =
+      presetId === 'bus_2x2'
+        ? '2x2_32'
+        : presetId === 'sumo_9'
+          ? 'sumo_10'
+          : presetId === 'winger_13'
+            ? 'winger_13'
+            : undefined;
+    emitMatrix(
+      converted.rows,
+      converted.cols,
+      converted.cells as SeatMatrixCell[],
+      mappedPreset
+    );
   };
 
   const handleResize = (nextRows: number, nextCols: number) => {
-    const clampedR = Math.max(1, Math.min(20, nextRows));
-    const clampedC = Math.max(1, Math.min(8, nextCols));
+    const clampedR = Math.max(1, Math.min(maxRows, nextRows));
+    const clampedC = Math.max(1, Math.min(maxCols, nextCols));
     const resized = resizeSeatMatrix(cells, clampedR, clampedC, baseFareInr);
+    // Ensure new default seats get unique sequential numbers and at most 1 driver
+    const seenDriver = { found: false };
+    const cleaned: SeatMatrixCell[] = [];
+    for (const c of resized) {
+      if (c.cell_type === 'driver') {
+        if (seenDriver.found) {
+          cleaned.push({ ...c, cell_type: 'pathway', seat_label: '', price_inr: 0 });
+        } else {
+          seenDriver.found = true;
+          cleaned.push(c);
+        }
+      } else {
+        cleaned.push(c);
+      }
+    }
+    // Fix any duplicate auto-generated labels introduced by resize
+    const usedLabels = new Set<string>();
+    const finalized = cleaned.map((c) => {
+      if (c.cell_type !== 'seat') return c;
+      const trimmed = c.seat_label.trim();
+      const key = trimmed.toLowerCase();
+      if (!trimmed || usedLabels.has(key)) {
+        const nextNum = getNextAvailableSeatNumber([
+          ...Array.from(usedLabels).map((l, i) => ({
+            row: -1,
+            col: i,
+            cell_type: 'seat' as SeatMatrixCellType,
+            seat_label: l,
+            price_inr: 0,
+          })),
+        ]);
+        usedLabels.add(nextNum.toLowerCase());
+        return { ...c, seat_label: nextNum };
+      }
+      usedLabels.add(key);
+      return c;
+    });
     if (
       selectedCoord &&
       (selectedCoord.row >= clampedR || selectedCoord.col >= clampedC)
     ) {
       setSelectedCoord(null);
+      setLabelError(null);
     }
-    emitMatrix(clampedR, clampedC, resized);
+    emitMatrix(clampedR, clampedC, finalized);
   };
 
-  const handleUpdateSelectedCell = (patch: Partial<SeatMatrixCell>) => {
+  const applyCellState = (
+    targetRow: number,
+    targetCol: number,
+    nextType: SeatMatrixCellType
+  ) => {
+    const existing = cellMap.get(`${targetRow}:${targetCol}`);
+    let nextLabel = '';
+    let nextPrice = 0;
+
+    if (nextType === 'driver') {
+      nextLabel = 'Driver';
+      nextPrice = 0;
+    } else if (nextType === 'seat') {
+      const keepExisting =
+        existing?.cell_type === 'seat' && existing.seat_label.trim().length > 0;
+      nextLabel = keepExisting
+        ? existing.seat_label.trim()
+        : getNextAvailableSeatNumber(
+            cells.filter((c) => !(c.row === targetRow && c.col === targetCol))
+          );
+      nextPrice =
+        existing && existing.price_inr > 0
+          ? existing.price_inr
+          : Math.max(0, Math.round(baseFareInr || 0));
+    }
+
+    const updatedCell: SeatMatrixCell = {
+      row: targetRow,
+      col: targetCol,
+      cell_type: nextType,
+      seat_label: nextLabel,
+      price_inr: nextPrice,
+    };
+
+    // Enforce strictly at most 1 Driver cell across entire matrix:
+    // marking a new cell as 'driver' automatically clears any previous Driver cell.
+    let foundTarget = false;
+    const nextCells = cells.map((c) => {
+      if (c.row === targetRow && c.col === targetCol) {
+        foundTarget = true;
+        return updatedCell;
+      }
+      if (nextType === 'driver' && c.cell_type === 'driver') {
+        return { ...c, cell_type: 'pathway' as SeatMatrixCellType, seat_label: '', price_inr: 0 };
+      }
+      return c;
+    });
+    if (!foundTarget) {
+      nextCells.push(updatedCell);
+    }
+
+    setDraftLabel(nextType === 'seat' ? nextLabel : '');
+    setLabelError(null);
+    emitMatrix(safeRows, safeCols, nextCells);
+  };
+
+  const handleLabelDraftChange = (value: string) => {
+    setDraftLabel(value);
     if (!selectedCoord) return;
-    const key = `${selectedCoord.row}:${selectedCoord.col}`;
-    const existing =
-      cellMap.get(key) ??
-      ({
-        row: selectedCoord.row,
-        col: selectedCoord.col,
-        cell_type: 'seat',
-        seat_label: defaultSeatLabelForCoord(
-          selectedCoord.row,
-          selectedCoord.col
-        ),
-        price_inr: Math.max(0, Math.round(baseFareInr || 0)),
-      } satisfies SeatMatrixCell);
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setLabelError('Seat name cannot be empty.');
+      return;
+    }
+    const isDuplicate = cells.some(
+      (c) =>
+        c.cell_type === 'seat' &&
+        !(c.row === selectedCoord.row && c.col === selectedCoord.col) &&
+        c.seat_label.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (isDuplicate) {
+      setLabelError('Seat name already used');
+      return;
+    }
+    setLabelError(null);
+    // Commit immediately once valid & unique
+    const nextCells = cells.map((c) =>
+      c.row === selectedCoord.row && c.col === selectedCoord.col
+        ? { ...c, seat_label: trimmed }
+        : c
+    );
+    emitMatrix(safeRows, safeCols, nextCells);
+  };
 
-    const nextCell: SeatMatrixCell = { ...existing, ...patch };
-    if (nextCell.cell_type === 'seat' && !nextCell.seat_label.trim()) {
-      nextCell.seat_label = defaultSeatLabelForCoord(
-        nextCell.row,
-        nextCell.col
+  const handlePriceChange = (val: number) => {
+    if (!selectedCoord) return;
+    const safePrice = Math.max(0, Math.round(val || 0));
+    const nextCells = cells.map((c) =>
+      c.row === selectedCoord.row && c.col === selectedCoord.col
+        ? { ...c, price_inr: safePrice }
+        : c
+    );
+    emitMatrix(safeRows, safeCols, nextCells);
+  };
+
+  const handleRenumberSequential = () => {
+    let seq = 0;
+    const ordered = [...cells].sort((a, b) => a.row - b.row || a.col - b.col);
+    const nextCells = ordered.map((c) =>
+      c.cell_type === 'seat'
+        ? { ...c, seat_label: String((seq += 1)) }
+        : c
+    );
+    setLabelError(null);
+    if (selectedCoord) {
+      const sel = nextCells.find(
+        (c) => c.row === selectedCoord.row && c.col === selectedCoord.col
       );
+      if (sel?.cell_type === 'seat') setDraftLabel(sel.seat_label);
     }
-    if (nextCell.cell_type === 'driver' && !nextCell.seat_label.trim()) {
-      nextCell.seat_label = 'Driver';
-    }
-    if (nextCell.cell_type === 'pathway') {
-      nextCell.seat_label = '';
-      nextCell.price_inr = 0;
-    }
-
-    const nextCells = cells.some(
-      (c) => c.row === selectedCoord.row && c.col === selectedCoord.col
-    )
-      ? cells.map((c) =>
-          c.row === selectedCoord.row && c.col === selectedCoord.col
-            ? nextCell
-            : c
-        )
-      : [...cells, nextCell];
-
     emitMatrix(safeRows, safeCols, nextCells);
   };
 
@@ -230,97 +414,109 @@ export function SeatMatrixBuilder({
     emitMatrix(safeRows, safeCols, nextCells);
   };
 
+  const summaryPillLabel = isStudyDesk
+    ? `${summary.activeSeats} Desks · ${driverCount} Entry`
+    : `${summary.activeSeats} passenger seats · ${driverCount} driver`;
+
   return (
     <div
       data-testid="seat-matrix-builder"
-      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-3.5"
+      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 sm:p-3.5 space-y-3"
     >
-      {/* Mode Switcher Header */}
+      {/* Header + Live Summary Pill */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
             <Grid2X2 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-            <span>{isStudyDesk ? 'Desk Pricing & Floor Layout Mode' : 'Seat Pricing & Cabin Layout Mode'}</span>
+            <span>
+              {isStudyDesk
+                ? 'Desk Pricing & Floor Layout Mode'
+                : '3-State 2D Seat Matrix'}
+            </span>
           </span>
           {effectiveMode === 'per_seat' && (
             <span
               data-testid="seat-matrix-summary"
               className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300 tabular-nums"
             >
-              {summary.activeSeats} Active {isStudyDesk ? 'Desks' : 'Seats'} ·{' '}
-              {summary.minPrice === summary.maxPrice
-                ? `₹${summary.minPrice.toLocaleString('en-IN')}`
-                : `₹${summary.minPrice.toLocaleString('en-IN')} – ₹${summary.maxPrice.toLocaleString('en-IN')}`}
+              {summaryPillLabel}
+              {showPerSeatPrice && summary.activeSeats > 0
+                ? summary.minPrice === summary.maxPrice
+                  ? ` · ₹${summary.minPrice.toLocaleString('en-IN')}`
+                  : ` · ₹${summary.minPrice.toLocaleString('en-IN')}–₹${summary.maxPrice.toLocaleString('en-IN')}`
+                : ''}
             </span>
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <button
-            type="button"
-            data-testid="seat-mode-per-seat"
-            onClick={() => {
-              if (!canUseSeatBuilder) {
-                setShowUpgradeNotice(true);
-                return;
-              }
-              setShowUpgradeNotice(false);
-              onPricingModeChange('per_seat');
-              if (cells.length === 0) {
-                const built = generatePresetSeatMatrix('2x2_32', baseFareInr);
-                emitMatrix(built.rows, built.cols, built.cells, '2x2_32');
-              }
-            }}
-            className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-              effectiveMode === 'per_seat'
-                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
-                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold">
-                <Armchair className="h-3.5 w-3.5" />
-                <span>Per-Seat 2D Matrix</span>
-              </span>
-              {!canUseSeatBuilder && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                  <Lock className="h-2.5 w-2.5" />
-                  Pro
+        {!hideModeSwitcher && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="seat-mode-per-seat"
+              onClick={() => {
+                if (!canUseSeatBuilder) {
+                  setShowUpgradeNotice(true);
+                  return;
+                }
+                setShowUpgradeNotice(false);
+                onPricingModeChange('per_seat');
+                if (cells.length === 0) {
+                  const built = generatePresetSeatMatrix('2x2_32', baseFareInr);
+                  emitMatrix(built.rows, built.cols, built.cells, '2x2_32');
+                }
+              }}
+              className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                effectiveMode === 'per_seat'
+                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold">
+                  <Armchair className="h-3.5 w-3.5" />
+                  <span>Per-Seat 2D Matrix</span>
                 </span>
-              )}
-            </div>
-            <p className="mt-0.5 text-[10px] text-[var(--ps-text-muted)]">
-              Custom seat labels, aisles, driver slot &amp; per-seat prices
-            </p>
-          </button>
+                {!canUseSeatBuilder && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                    <Lock className="h-2.5 w-2.5" />
+                    Pro
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[10px] text-[var(--ps-text-muted)]">
+                Custom seat labels, aisles, max-1 driver &amp; per-seat prices
+              </p>
+            </button>
 
-          <button
-            type="button"
-            data-testid="seat-mode-per-person"
-            onClick={() => {
-              setShowUpgradeNotice(false);
-              onPricingModeChange('per_person');
-            }}
-            className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-              effectiveMode === 'per_person'
-                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
-                : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold">
-                <Users className="h-3.5 w-3.5" />
-                <span>Per-Person (Open Seating)</span>
-              </span>
-              <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                All Plans
-              </span>
-            </div>
-            <p className="mt-0.5 text-[10px] text-[var(--ps-text-muted)]">
-              Simple passenger counter at flat ₹{Math.max(0, Math.round(baseFareInr || 0))}/person
-            </p>
-          </button>
-        </div>
+            <button
+              type="button"
+              data-testid="seat-mode-per-person"
+              onClick={() => {
+                setShowUpgradeNotice(false);
+                onPricingModeChange('per_person');
+              }}
+              className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                effectiveMode === 'per_person'
+                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold">
+                  <Users className="h-3.5 w-3.5" />
+                  <span>Per-Person (Open Seating)</span>
+                </span>
+                <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  All Plans
+                </span>
+              </div>
+              <p className="mt-0.5 text-[10px] text-[var(--ps-text-muted)]">
+                Simple passenger counter at flat ₹{Math.max(0, Math.round(baseFareInr || 0))}/person
+              </p>
+            </button>
+          </div>
+        )}
 
         {showUpgradeNotice && !canUseSeatBuilder && (
           <div
@@ -373,26 +569,26 @@ export function SeatMatrixBuilder({
                       type="button"
                       data-testid={`desk-preset-${preset.key}`}
                       onClick={() => handleApplyStudyPreset(preset)}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                     >
                       <span>{preset.shortLabel}</span>
                     </button>
                   ))
-                : SEAT_MATRIX_PRESETS.map((preset) => (
+                : SEAT_PRESET_OPTIONS.map((preset) => (
                     <button
-                      key={preset.key}
+                      key={preset.id}
                       type="button"
-                      data-testid={`seat-preset-${preset.key}`}
-                      onClick={() => handleApplyPreset(preset.key)}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                      data-testid={`seat-preset-${preset.id}`}
+                      onClick={() => handleApplyVehiclePreset(preset.id)}
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                     >
-                      <span>{preset.shortLabel}</span>
+                      <span>{preset.label}</span>
                     </button>
                   ))}
             </div>
           </div>
 
-          {/* Rows x Cols Steppers + Apply Base Fare */}
+          {/* Rows x Cols Steppers + Renumber 1..N + Optional Apply Base Fare */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-1.5">
@@ -402,19 +598,24 @@ export function SeatMatrixBuilder({
                 <button
                   type="button"
                   aria-label="Decrease rows"
+                  data-testid="seat-rows-minus"
                   disabled={safeRows <= 1}
                   onClick={() => handleResize(safeRows - 1, safeCols)}
                   className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
                 >
                   <Minus className="h-4 w-4" />
                 </button>
-                <span className="w-7 text-center font-mono text-xs font-extrabold text-[var(--ps-text)]">
+                <span
+                  data-testid="seat-rows-count"
+                  className="w-7 text-center font-mono text-xs font-extrabold text-[var(--ps-text)] tabular-nums"
+                >
                   {safeRows}
                 </span>
                 <button
                   type="button"
                   aria-label="Increase rows"
-                  disabled={safeRows >= 20}
+                  data-testid="seat-rows-plus"
+                  disabled={safeRows >= maxRows}
                   onClick={() => handleResize(safeRows + 1, safeCols)}
                   className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
                 >
@@ -429,19 +630,24 @@ export function SeatMatrixBuilder({
                 <button
                   type="button"
                   aria-label="Decrease columns"
+                  data-testid="seat-cols-minus"
                   disabled={safeCols <= 1}
                   onClick={() => handleResize(safeRows, safeCols - 1)}
                   className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
                 >
                   <Minus className="h-4 w-4" />
                 </button>
-                <span className="w-7 text-center font-mono text-xs font-extrabold text-[var(--ps-text)]">
+                <span
+                  data-testid="seat-cols-count"
+                  className="w-7 text-center font-mono text-xs font-extrabold text-[var(--ps-text)] tabular-nums"
+                >
                   {safeCols}
                 </span>
                 <button
                   type="button"
                   aria-label="Increase columns"
-                  disabled={safeCols >= 8}
+                  data-testid="seat-cols-plus"
+                  disabled={safeCols >= maxCols}
                   onClick={() => handleResize(safeRows, safeCols + 1)}
                   className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] disabled:opacity-40 cursor-pointer"
                 >
@@ -450,20 +656,45 @@ export function SeatMatrixBuilder({
               </div>
             </div>
 
-            <button
-              type="button"
-              data-testid="seat-apply-base-fare-btn"
-              onClick={handleApplyBaseFareToAll}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3.5 text-xs font-extrabold text-[var(--ps-text)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
-            >
-              <IndianRupee className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>
-                Apply ₹{Math.max(0, Math.round(baseFareInr || 0))} to All Seats
-              </span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="seat-renumber-btn"
+                onClick={handleRenumberSequential}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+              >
+                <Hash className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Renumber 1..N</span>
+              </button>
+              {showPerSeatPrice && (
+                <button
+                  type="button"
+                  data-testid="seat-apply-base-fare-btn"
+                  onClick={handleApplyBaseFareToAll}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-extrabold text-[var(--ps-text)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
+                >
+                  <IndianRupee className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Apply ₹{Math.max(0, Math.round(baseFareInr || 0))}</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Inline Cell Editor */}
+          {/* Duplicate/External Error Alert */}
+          {(duplicateLabels.length > 0 || externalError) && (
+            <div
+              data-testid="seat-matrix-error-banner"
+              className="flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-700 dark:text-rose-300"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>
+                {externalError ||
+                  `Duplicate seat name(s): ${duplicateLabels.join(', ')}. Every marked seat must have a unique name.`}
+              </span>
+            </div>
+          )}
+
+          {/* Inline 3-State Cell Editor */}
           {selectedCell && (
             <div
               data-testid="seat-cell-editor"
@@ -475,8 +706,10 @@ export function SeatMatrixBuilder({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setSelectedCoord(null)}
-                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer"
+                  onClick={() => {
+                    if (!labelError) setSelectedCoord(null);
+                  }}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer"
                   aria-label="Close cell editor"
                 >
                   <X className="h-4 w-4" />
@@ -488,44 +721,27 @@ export function SeatMatrixBuilder({
                   isStudyDesk
                     ? ([
                         { id: 'seat', label: 'Desk' },
-                        { id: 'pathway', label: 'Walkway' },
-                        { id: 'driver', label: 'Entry / Desk' },
+                        { id: 'driver', label: 'Entry' },
+                        { id: 'pathway', label: 'Unmarked' },
                       ] as const)
                     : ([
-                        { id: 'seat', label: 'Seat' },
-                        { id: 'pathway', label: 'Vacant / Aisle' },
+                        { id: 'seat', label: 'Passenger Seat' },
                         { id: 'driver', label: 'Driver' },
+                        { id: 'pathway', label: 'Unmarked' },
                       ] as const)
                 ).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
+                    data-testid={`seat-state-btn-${opt.id}`}
                     onClick={() =>
-                      handleUpdateSelectedCell({
-                        cell_type: opt.id,
-                        seat_label:
-                          opt.id === 'seat'
-                            ? selectedCell.seat_label &&
-                              selectedCell.seat_label !== 'Driver'
-                              ? selectedCell.seat_label
-                              : defaultSeatLabelForCoord(
-                                  selectedCell.row,
-                                  selectedCell.col
-                                )
-                            : opt.id === 'driver'
-                              ? 'Driver'
-                              : '',
-                        price_inr:
-                          opt.id === 'seat'
-                            ? selectedCell.price_inr > 0
-                              ? selectedCell.price_inr
-                              : Math.max(0, Math.round(baseFareInr || 0))
-                            : 0,
-                      })
+                      applyCellState(selectedCell.row, selectedCell.col, opt.id)
                     }
-                    className={`min-h-[38px] rounded-lg border text-[11px] font-bold cursor-pointer ${
+                    className={`min-h-[42px] rounded-lg border px-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
                       selectedCell.cell_type === opt.id
-                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        ? opt.id === 'driver'
+                          ? 'border-amber-500 bg-amber-500 text-slate-950'
+                          : 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                         : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
                     }`}
                   >
@@ -535,45 +751,59 @@ export function SeatMatrixBuilder({
               </div>
 
               {selectedCell.cell_type === 'seat' && (
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className={`grid gap-2.5 ${showPerSeatPrice ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   <div>
                     <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                      {isStudyDesk ? 'Desk Label (e.g. F1-W1, F2-AC1)' : 'Seat Label (e.g. 1A, Front-1, VIP-1)'}
+                      {isStudyDesk
+                        ? 'Desk Name (unique)'
+                        : 'Seat Name (e.g. 1A, Front-1, VIP-1)'}
                     </label>
                     <input
                       type="text"
                       maxLength={14}
-                      value={selectedCell.seat_label}
-                      onChange={(e) =>
-                        handleUpdateSelectedCell({ seat_label: e.target.value })
-                      }
-                      className="min-h-[40px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)]"
+                      data-testid="seat-label-input"
+                      value={draftLabel}
+                      onChange={(e) => handleLabelDraftChange(e.target.value)}
+                      className={`min-h-[44px] w-full rounded-lg border bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)] ${
+                        labelError
+                          ? 'border-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-500/30'
+                          : 'border-[var(--ps-border)]'
+                      }`}
                     />
+                    {labelError && (
+                      <p
+                        data-testid="seat-label-duplicate-error"
+                        className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1"
+                      >
+                        <AlertCircle className="h-3 w-3 shrink-0" />
+                        <span>{labelError}</span>
+                      </p>
+                    )}
                   </div>
-                  <div>
-                    <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                      Seat Price (₹)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={selectedCell.price_inr}
-                      onChange={(e) =>
-                        handleUpdateSelectedCell({
-                          price_inr: Math.max(0, Number(e.target.value || 0)),
-                        })
-                      }
-                      className="min-h-[40px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)]"
-                    />
-                  </div>
+                  {showPerSeatPrice && (
+                    <div>
+                      <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                        Seat Price (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={selectedCell.price_inr}
+                        onChange={(e) => handlePriceChange(Number(e.target.value || 0))}
+                        className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)]"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
               <div className="flex justify-end">
                 <button
                   type="button"
+                  disabled={Boolean(labelError)}
                   onClick={() => setSelectedCoord(null)}
-                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white cursor-pointer"
+                  data-testid="seat-cell-editor-done"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-emerald-600 px-3.5 text-xs font-bold text-white cursor-pointer disabled:opacity-45"
                 >
                   <Check className="h-3.5 w-3.5" />
                   <span>Done</span>
@@ -582,10 +812,10 @@ export function SeatMatrixBuilder({
             </div>
           )}
 
-          {/* Interactive 2D Card Grid */}
+          {/* Interactive 2D Grid */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] text-[var(--ps-text-muted)]">
-              <span>Tap any cell to edit Seat / Pathway / Driver &amp; Price</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--ps-text-muted)]">
+              <span>Tap any cell to set Seat, Driver (max 1), or Unmarked</span>
               <span className="font-mono font-bold">
                 Front ↑ ({safeRows}×{safeCols})
               </span>
@@ -603,13 +833,17 @@ export function SeatMatrixBuilder({
                     const cell = cellMap.get(`${r}:${c}`) ?? {
                       row: r,
                       col: c,
-                      cell_type: 'seat' as SeatMatrixCellType,
-                      seat_label: defaultSeatLabelForCoord(r, c),
-                      price_inr: Math.max(0, Math.round(baseFareInr || 0)),
+                      cell_type: 'pathway' as SeatMatrixCellType,
+                      seat_label: '',
+                      price_inr: 0,
                     };
                     const isSelected =
                       selectedCoord?.row === r && selectedCoord?.col === c;
+                    const isDupe =
+                      cell.cell_type === 'seat' &&
+                      duplicateLowerSet.has(cell.seat_label.trim().toLowerCase());
                     const isCustomPrice =
+                      showPerSeatPrice &&
                       cell.cell_type === 'seat' &&
                       cell.price_inr !== Math.max(0, Math.round(baseFareInr || 0));
 
@@ -618,14 +852,16 @@ export function SeatMatrixBuilder({
                         <button
                           key={`${r}-${c}`}
                           type="button"
-                          onClick={() => setSelectedCoord({ row: r, col: c })}
+                          data-testid={`matrix-cell-${r}-${c}`}
+                          data-cell-type="pathway"
+                          onClick={() => openEditorFor(r, c)}
                           className={`min-h-[52px] rounded-xl border border-dashed text-[10px] font-semibold flex items-center justify-center cursor-pointer transition-colors ${
                             isSelected
                               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
                               : 'border-[var(--ps-border)]/70 bg-[var(--ps-bg)]/40 text-[var(--ps-text-muted)]/70 hover:border-[var(--ps-accent)]/50'
                           }`}
                         >
-                          Aisle
+                          {isStudyDesk ? 'Gap' : 'Aisle'}
                         </button>
                       );
                     }
@@ -635,14 +871,17 @@ export function SeatMatrixBuilder({
                         <button
                           key={`${r}-${c}`}
                           type="button"
-                          onClick={() => setSelectedCoord({ row: r, col: c })}
-                          className={`min-h-[52px] rounded-xl border text-[10px] font-extrabold flex flex-col items-center justify-center cursor-pointer transition-colors ${
+                          data-testid={`matrix-cell-${r}-${c}`}
+                          data-cell-type="driver"
+                          onClick={() => openEditorFor(r, c)}
+                          className={`min-h-[52px] rounded-xl border text-[10px] font-extrabold flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
                             isSelected
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-text)]'
-                              : 'border-slate-400/40 bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                              ? 'border-amber-500 bg-amber-500/25 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/40'
+                              : 'border-amber-500/50 bg-amber-500/12 text-amber-800 dark:text-amber-300'
                           }`}
                         >
-                          <span>Driver</span>
+                          <LifeBuoy className="h-3.5 w-3.5" />
+                          <span>{isStudyDesk ? 'Entry' : 'Driver'}</span>
                         </button>
                       );
                     }
@@ -652,27 +891,32 @@ export function SeatMatrixBuilder({
                         key={`${r}-${c}`}
                         type="button"
                         data-testid={`matrix-cell-${r}-${c}`}
-                        onClick={() => setSelectedCoord({ row: r, col: c })}
+                        data-cell-type="seat"
+                        onClick={() => openEditorFor(r, c)}
                         className={`min-h-[52px] rounded-xl border px-1.5 py-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all ${
-                          isSelected
-                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] ring-2 ring-[var(--ps-accent)]/35'
-                            : isCustomPrice
-                              ? 'border-amber-500/50 bg-amber-500/10 text-[var(--ps-text)]'
-                              : 'border-emerald-500/35 bg-emerald-500/10 text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+                          isDupe
+                            ? 'border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-300 ring-1 ring-rose-500/40'
+                            : isSelected
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] ring-2 ring-[var(--ps-accent)]/35'
+                              : isCustomPrice
+                                ? 'border-amber-500/50 bg-amber-500/10 text-[var(--ps-text)]'
+                                : 'border-emerald-500/35 bg-emerald-500/10 text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
                         }`}
                       >
                         <span className="font-mono text-[11px] font-black leading-none truncate max-w-full">
-                          {cell.seat_label || defaultSeatLabelForCoord(r, c)}
+                          {cell.seat_label || '—'}
                         </span>
-                        <span
-                          className={`font-mono text-[10px] font-bold leading-none tabular-nums ${
-                            isSelected
-                              ? 'text-[var(--ps-accent-fg)]/90'
-                              : 'text-[var(--ps-text-muted)]'
-                          }`}
-                        >
-                          ₹{cell.price_inr}
-                        </span>
+                        {showPerSeatPrice && (
+                          <span
+                            className={`font-mono text-[10px] font-bold leading-none tabular-nums ${
+                              isSelected
+                                ? 'text-[var(--ps-accent-fg)]/90'
+                                : 'text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            ₹{cell.price_inr}
+                          </span>
+                        )}
                       </button>
                     );
                   })
