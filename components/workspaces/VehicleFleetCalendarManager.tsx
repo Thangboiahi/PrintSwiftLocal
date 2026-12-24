@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { VehicleSeatMatrix } from '@/components/vehicles/VehicleSeatMatrix';
+import { LiveTripBroadcastButton } from '@/components/workspaces/shared/LiveTripBroadcastButton';
 import {
   buildSeatPreset,
   countSeats,
@@ -3554,6 +3555,15 @@ export function VehicleFleetCalendarManager({
                             <Phone className="h-3 w-3" />
                             {bk.customer_phone}
                           </a>
+                        )}
+                        {(bk.status === 'confirmed' || bk.status === 'in_progress') && (
+                          <LiveTripBroadcastButton
+                            entityType="vehicle_booking"
+                            entityId={bk.id}
+                            activeStage={bk.status === 'in_progress' ? 'en_route' : 'to_pickup'}
+                            labelStart="Share Live GPS"
+                            labelLive="Live · Stop"
+                          />
                         )}
                       </div>
 

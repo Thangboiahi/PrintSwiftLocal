@@ -39,6 +39,7 @@ import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
 import { toast } from '@/components/ui/ToastProvider';
 import { BulkScheduleGeneratorModal } from '@/components/vehicles/BulkScheduleGeneratorModal';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
+import { LiveTripBroadcastButton } from '@/components/workspaces/shared/LiveTripBroadcastButton';
 import {
   OfflinePaymentStrip,
   type OfflinePaymentValue,
@@ -1530,6 +1531,21 @@ export function OwnerBusRoutesManager({
                     <span>Walk-In Ticket</span>
                   </button>
                 </div>
+
+                {['scheduled', 'boarding', 'departed'].includes(sc.status) && (
+                  <div className="pt-1 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                      Live Passenger Tracking
+                    </span>
+                    <LiveTripBroadcastButton
+                      entityType="bus_schedule"
+                      entityId={sc.id}
+                      activeStage={sc.status === 'boarding' ? 'at_stop' : 'en_route'}
+                      labelStart="Start Live Trip Broadcast"
+                      labelLive="Live · Stop Broadcast"
+                    />
+                  </div>
+                )}
               </div>
             ))}
           </div>

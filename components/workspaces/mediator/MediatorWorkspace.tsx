@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   Lock,
   RefreshCw,
+  Radio,
   ShieldAlert,
   ShieldCheck,
   Truck,
@@ -48,6 +49,7 @@ import {
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useAuth } from '@/lib/store';
 import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
+import { LiveFleetMapModal } from '@/components/workspaces/shared/LiveFleetMapModal';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 
 interface RawDeliveryOrderRow {
@@ -186,6 +188,7 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
     useState<MediatorSectionId>('overview');
 
   const [loading, setLoading] = useState(true);
+  const [liveFleetMapOpen, setLiveFleetMapOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const setNotice = useToastNotice();
 
@@ -1496,6 +1499,15 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => setLiveFleetMapOpen(true)}
+            data-testid="mediator-live-fleet-btn"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+          >
+            <Radio className="h-3.5 w-3.5" />
+            <span>Live Fleet Map</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void loadWorkspaceData()}
             disabled={loading}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer disabled:opacity-50"
@@ -1853,6 +1865,13 @@ export function MediatorWorkspace(_props?: MediatorWorkspaceProps) {
           )}
         </main>
       </div>
+
+      <LiveFleetMapModal
+        open={liveFleetMapOpen}
+        hubId={null}
+        hubName="Dispatch Hub"
+        onClose={() => setLiveFleetMapOpen(false)}
+      />
     </div>
   );
 }

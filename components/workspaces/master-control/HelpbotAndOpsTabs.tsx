@@ -644,6 +644,65 @@ export function OperationsSwitchesTab({
             </span>
           </button>
         </div>
+
+        {/* v42c: Live Navigation & Live Trip Tracking Kill-Switches */}
+        <div className="mt-3 pt-3 border-t border-[var(--ps-border)] grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-[var(--ps-text)]">In-App Live Navigation</p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Turn-by-turn HUD on Explore maps (Google Maps fallback always stays available).
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              data-testid="ops-toggle-live-navigation"
+              aria-checked={opsForm.enable_live_navigation !== false}
+              onClick={() =>
+                setOpsForm((prev) => ({
+                  ...prev,
+                  enable_live_navigation: !(prev.enable_live_navigation !== false),
+                }))
+              }
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
+                opsForm.enable_live_navigation !== false
+                  ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              <span>{opsForm.enable_live_navigation !== false ? 'On' : 'Paused'}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-[var(--ps-text)]">Live Trip Telemetry</p>
+              <p className="text-[11px] text-[var(--ps-text-muted)]">
+                Real-time GPS tracking for Pick N Drop, Buses, Charters &amp; Dispatch Fleet Map.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              data-testid="ops-toggle-live-tracking"
+              aria-checked={opsForm.enable_live_tracking !== false}
+              onClick={() =>
+                setOpsForm((prev) => ({
+                  ...prev,
+                  enable_live_tracking: !(prev.enable_live_tracking !== false),
+                }))
+              }
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
+                opsForm.enable_live_tracking !== false
+                  ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              <span>{opsForm.enable_live_tracking !== false ? 'On' : 'Paused'}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Consolidated 7 Service Switches */}

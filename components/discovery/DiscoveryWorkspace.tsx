@@ -235,7 +235,31 @@ import {
 import { CategoryPillIcon, FilterBar } from './FilterBar';
 import { MapCardRegistry } from '@/components/verticals/MapCardRegistry';
 import { SummaryModalRegistry } from '@/components/verticals/SummaryModalRegistry';
-import { RouteEstimateSummary, RouteRenderer } from './RouteRenderer';
+import {
+  RouteEstimateSummary,
+  RouteRenderer,
+  buildLamkaRoadRoutePath,
+} from './RouteRenderer';
+import {
+  LiveNavigationHud,
+  LiveNavigationMapLayer,
+} from './LiveNavigationHud';
+import {
+  LiveTrackingMapLayer,
+  LiveTrackingOverlay,
+  type LiveTrackingPayload,
+} from './LiveTrackingOverlay';
+import {
+  buildStepsFromPath,
+  computeBearingDegrees,
+  estimateEtaSeconds,
+  haversineDistanceMeters,
+  parseTrackQueryParam,
+  type ActiveNavigationSession,
+  type LiveTrackingEntityType,
+  type NavigationTravelMode,
+} from '@/lib/map/live-navigation';
+import { useLiveTelemetryBroadcaster } from '@/hooks/useLiveTelemetryBroadcaster';
 import {
   FilterDrawerModal,
   PRICE_RANGE_LABELS,
@@ -3149,6 +3173,156 @@ export function DiscoveryWorkspace({
     useState<RouteEstimateSummary | null>(null);
   const pendingRouteListingRef = useRef<Listing | null>(null);
 
+  // v42c: Google Maps-style Live Navigation & Uber-style Live Trip Tracking
+  const enableLiveNavigation =
+    appConfigOperations?.enable_live_navigation !== false;
+  const enableLiveTracking =
+    appConfigOperations?.enable_live_tracking !== false;
+  const [activeLiveNav, setActiveLiveNav] =
+    useState<ActiveNavigationSession | null>(null);
+  const [liveNavPosition, setLiveNavPosition] = useState<LatLngPoint | null>(
+    null
+  );
+  const [liveNavHeading, setLiveNavHeading] = useState<number>(0);
+  const [liveNavSpeedKmh, setLiveNavSpeedKmh] = useState<number | null>(null);
+  const [liveNavAccuracyM, setLiveNavAccuracyM] = useState<number | null>(null);
+  const [liveNavFollow, setLiveNavFollow] = useState<boolean>(true);
+  const [liveNavHeadingUp, setLiveNavHeadingUp] = useState<boolean>(true);
+  const [liveNavRerouting, setLiveNavRerouting] = useState<boolean>(false);
+  const [liveNavGpsWarning, setLiveNavGpsWarning] = useState<string | null>(
+    null
+  );
+  const [liveNavEtaMins, setLiveNavEtaMins] = useState<number | null>(null);
+  const [liveNavDistRemKm, setLiveNavDistRemKm] = useState<number | null>(null);
+  const [routeAutoStarted, setRouteAutoStarted] = useState<boolean>(false);
+  const prevLiveNavPosRef = useRef<LatLngPoint | null>(null);
+
+  const [activeTrackTarget, setActiveTrackTarget] = useState<{
+    entityType: LiveTrackingEntityType;
+    entityId: string;
+  } | null>(null);
+  const [activeTrackPayload, setActiveTrackPayload] =
+    useState<LiveTrackingPayload | null>(null);
+
+  const handleStartLiveNavigation = useCallback(
+    (session: ActiveNavigationSession) => {
+      if (!enableLiveNavigation) return;
+      setActiveTrackTarget(null);
+      setActiveTrackPayload(null);
+      setActiveLiveNav(session);
+      setLiveNavPosition(userLocation || session.origin);
+      prevLiveNavPosRef.current = userLocation || session.origin;
+      setLiveNavHeading(computeBearingDegrees(userLocation || session.origin, session.destination));
+      setLiveNavFollow(true);
+      setLiveNavGpsWarning(null);
+    },
+    [enableLiveNavigation, userLocation]
+  );
+
+  const handleExitLiveNavigation = useCallback(() => {
+    setActiveLiveNav(null);
+    setLiveNavRerouting(false);
+    setLiveNavGpsWarning(null);
+  }, []);
+
+  const handleChangeLiveNavTravelMode = useCallback(
+    (mode: NavigationTravelMode) => {
+      setActiveLiveNav((prev) => {
+        if (!prev || prev.travelMode === mode) return prev;
+        return {
+          ...prev,
+          travelMode: mode,
+          totalDurationSeconds: estimateEtaSeconds(prev.totalDistanceMeters, mode),
+        };
+      });
+    },
+    []
+  );
+
+  const handleLiveNavTelemetrySnap = useCallback(
+    (snap: { etaMins: number | null; distanceRemainingKm: number | null }) => {
+      setLiveNavEtaMins(snap.etaMins);
+      setLiveNavDistRemKm(snap.distanceRemainingKm);
+    },
+    []
+  );
+
+  // Stream throttled GPS telemetry automatically when Driver Desk launches in-app nav for an active PnD order
+  useLiveTelemetryBroadcaster({
+    entityType: 'pnd_delivery',
+    entityId: activeLiveNav?.pndOrderId ?? null,
+    enabled: Boolean(activeLiveNav?.pndOrderId && enableLiveTracking),
+    activeStage: activeLiveNav?.pndStage ?? null,
+    etaMins: liveNavEtaMins,
+    distanceRemainingKm: liveNavDistRemKm,
+    externalPosition:
+      activeLiveNav?.pndOrderId && liveNavPosition
+        ? {
+            lat: liveNavPosition.lat,
+            lng: liveNavPosition.lng,
+            heading: liveNavHeading,
+            speedKmh: liveNavSpeedKmh,
+            accuracyM: liveNavAccuracyM,
+          }
+        : null,
+  });
+
+  // Live watchPosition ONLY while Live Navigation HUD is active
+  useEffect(() => {
+    if (!activeLiveNav) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLiveNavGpsWarning('GPS unavailable — showing planned route');
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const nextPt = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        };
+        const prevPt = prevLiveNavPosRef.current;
+        if (
+          typeof pos.coords.heading === 'number' &&
+          Number.isFinite(pos.coords.heading) &&
+          pos.coords.heading >= 0
+        ) {
+          setLiveNavHeading(pos.coords.heading);
+        } else if (prevPt && haversineDistanceMeters(prevPt, nextPt) >= 4) {
+          setLiveNavHeading(computeBearingDegrees(prevPt, nextPt));
+        }
+        prevLiveNavPosRef.current = nextPt;
+        setLiveNavPosition(nextPt);
+        setUserLocation(nextPt);
+        setLiveNavSpeedKmh(
+          typeof pos.coords.speed === 'number' &&
+            Number.isFinite(pos.coords.speed) &&
+            pos.coords.speed >= 0
+            ? pos.coords.speed * 3.6
+            : null
+        );
+        setLiveNavAccuracyM(pos.coords.accuracy ?? null);
+        setLiveNavGpsWarning(null);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setLiveNavGpsWarning('Location permission denied — tap Google Maps ↗ or allow GPS');
+        } else {
+          setLiveNavGpsWarning('Weak GPS signal — retrying…');
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 2_500,
+        timeout: 12_000,
+      }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [activeLiveNav]);
+
   // Phase 60-C / Explore Inline Booking: Docked panel mode inside Listings side panel / bottom sheet
   const [panelMode, setPanelMode] = useState<
     'listings' | 'pick_n_drop' | 'action'
@@ -3984,6 +4158,16 @@ export function DiscoveryWorkspace({
     const focusCoord = parseCoord(focusLatRaw, focusLngRaw);
     const routeToRaw = params.get('routeTo') || '';
     const routeNameParam = (params.get('routeName') || '').trim();
+    const trackParam = parseTrackQueryParam(params.get('track'));
+    const autoNavParam = params.get('nav') === '1' || params.get('nav') === 'true';
+    const pndOrderParam = (params.get('pndOrder') || '').trim() || null;
+    const pndStageRaw = (params.get('pndStage') || '').trim();
+    const pndStageParam =
+      pndStageRaw === 'to_pickup' || pndStageRaw === 'to_dropoff' || pndStageRaw === 'returning'
+        ? pndStageRaw
+        : null;
+    const travelModeParam: NavigationTravelMode =
+      (params.get('travelMode') || '').toUpperCase() === 'WALKING' ? 'WALKING' : 'DRIVING';
     const routeToParts = routeToRaw ? routeToRaw.split(',') : [];
     const routeToCoord =
       routeToParts.length === 2
@@ -4057,6 +4241,8 @@ export function DiscoveryWorkspace({
       !categoryParam &&
       !localityParam &&
       !focusCoord &&
+      !routeToCoord &&
+      !trackParam &&
       !hasPickNDropIntent &&
       !hasOpenNowParam
     ) {
@@ -4136,11 +4322,22 @@ export function DiscoveryWorkspace({
       if (focusListingParam) {
         setPendingFocusListingId(focusListingParam);
       }
-      // v42a: ?routeTo=lat,lng&routeName=... opens the in-app Explore Route Dock automatically
+      // v42c: ?track=pnd:<id>|bus:<id>|vehicle:<id> activates Uber-style live tracker
+      if (trackParam && enableLiveTracking) {
+        setDiscoveryMode('map');
+        setActiveLiveNav(null);
+        setActiveRouteTarget(null);
+        setActiveTrackTarget({
+          entityType: trackParam.entityType,
+          entityId: trackParam.entityId,
+        });
+      }
+      // v42a/v42c: ?routeTo=lat,lng&routeName=... opens the in-app Explore Route Dock automatically
       if (routeToCoord) {
         const destTitle = routeNameParam || 'Selected Destination';
         setDiscoveryMode('map');
         setIsSettingManualOrigin(false);
+        setActiveTrackTarget(null);
         setJourneyTab('directions');
         setActiveRouteTarget({
           id: focusListingParam || civicParam || `route-${routeToCoord.lat}-${routeToCoord.lng}`,
@@ -4159,6 +4356,33 @@ export function DiscoveryWorkspace({
           price: 0,
           ownerId: '',
         } as unknown as Listing);
+
+        if (autoNavParam && enableLiveNavigation && !routeAutoStarted) {
+          const originPt = userLocation || effectiveDefaultCenter;
+          const path = buildLamkaRoadRoutePath(originPt, routeToCoord);
+          const distMeters = path.reduce(
+            (acc, pt, i) => (i === 0 ? 0 : acc + haversineDistanceMeters(path[i - 1], pt)),
+            0
+          );
+          setRouteAutoStarted(true);
+          setActiveLiveNav({
+            origin: originPt,
+            destination: routeToCoord,
+            originLabel: 'My Location',
+            destinationTitle: destTitle,
+            travelMode: travelModeParam,
+            path,
+            steps: buildStepsFromPath(path, destTitle),
+            totalDistanceMeters: distMeters,
+            totalDurationSeconds: estimateEtaSeconds(distMeters, travelModeParam),
+            pndOrderId: pndOrderParam,
+            pndStage: pndStageParam,
+          });
+          setLiveNavPosition(originPt);
+          prevLiveNavPosRef.current = originPt;
+          setLiveNavHeading(computeBearingDegrees(originPt, routeToCoord));
+          setLiveNavFollow(true);
+        }
       }
       if (hasOpenNowParam) {
         setOpenNowOnly(true);
@@ -11644,13 +11868,13 @@ export function DiscoveryWorkspace({
                     hasValidMapId={hasValidMapId}
                   />
                 )}
-                {activeRouteTarget && (
+                {activeRouteTarget && !activeLiveNav && !activeTrackTarget && (
                   <RouteRenderer
                     origin={userLocation}
                     destination={activeRouteTarget.coordinates}
                     destinationTitle={activeRouteTarget.title}
                     mapCenter={mapCenter}
-                    isSettingOrigin={isSettingManualOrigin || !userLocation}
+                    isSettingOrigin={isSettingManualOrigin}
                     onSetOriginHere={(originCoords) => {
                       setUserLocation(originCoords);
                       setIsSettingManualOrigin(false);
@@ -11669,7 +11893,25 @@ export function DiscoveryWorkspace({
                     }}
                     onRouteCalculated={setActiveRouteEstimate}
                     onBookPickNDropForRoute={handleBookPickNDropForRoute}
+                    onStartNavigation={handleStartLiveNavigation}
+                    enableLiveNavigation={enableLiveNavigation}
                   />
+                )}
+                {activeLiveNav && liveNavPosition && (
+                  <LiveNavigationMapLayer
+                    session={activeLiveNav}
+                    livePosition={liveNavPosition}
+                    liveHeading={liveNavHeading}
+                    accuracyMeters={liveNavAccuracyM}
+                    followMode={liveNavFollow}
+                    headingUp={liveNavHeadingUp}
+                    onUserPanAway={() => setLiveNavFollow(false)}
+                    onSessionUpdate={setActiveLiveNav}
+                    onRerouteStateChange={setLiveNavRerouting}
+                  />
+                )}
+                {activeTrackTarget && activeTrackPayload && (
+                  <LiveTrackingMapLayer tracking={activeTrackPayload} />
                 )}
                 {/* Persistent Real Estate Plot Polygons + Smooth Pill <-> Embedded Label Morph + High-Zoom Edge Chips */}
                 <RealEstateZoomPolygonsLayer
@@ -11849,13 +12091,13 @@ export function DiscoveryWorkspace({
                   hideBuiltInControls={true}
                   defaultCenter={effectiveDefaultCenter}
                 />
-                {activeRouteTarget && (
+                {activeRouteTarget && !activeLiveNav && !activeTrackTarget && (
                   <RouteRenderer
                     origin={userLocation}
                     destination={activeRouteTarget.coordinates}
                     destinationTitle={activeRouteTarget.title}
                     mapCenter={mapCenter}
-                    isSettingOrigin={isSettingManualOrigin || !userLocation}
+                    isSettingOrigin={isSettingManualOrigin}
                     onSetOriginHere={(originCoords) => {
                       setUserLocation(originCoords);
                       setIsSettingManualOrigin(false);
@@ -11874,11 +12116,45 @@ export function DiscoveryWorkspace({
                     }}
                     onRouteCalculated={setActiveRouteEstimate}
                     onBookPickNDropForRoute={handleBookPickNDropForRoute}
+                    onStartNavigation={handleStartLiveNavigation}
+                    enableLiveNavigation={enableLiveNavigation}
                   />
                 )}
               </>
             )}
             </div>
+
+            {/* v42c: Google Maps-Style Live Turn-by-Turn Navigation HUD */}
+            {enableLiveNavigation && activeLiveNav && liveNavPosition && (
+              <LiveNavigationHud
+                session={activeLiveNav}
+                livePosition={liveNavPosition}
+                liveHeading={liveNavHeading}
+                liveSpeedKmh={liveNavSpeedKmh}
+                followMode={liveNavFollow}
+                headingUp={liveNavHeadingUp}
+                recalculating={liveNavRerouting}
+                gpsWarning={liveNavGpsWarning}
+                onRecenter={() => setLiveNavFollow(true)}
+                onToggleHeadingUp={() => setLiveNavHeadingUp((prev) => !prev)}
+                onChangeTravelMode={handleChangeLiveNavTravelMode}
+                onExit={handleExitLiveNavigation}
+                onTelemetrySnapshot={handleLiveNavTelemetrySnap}
+              />
+            )}
+
+            {/* v42c: Uber-Style Live Vehicle / Delivery Tracker Overlay */}
+            {enableLiveTracking && activeTrackTarget && !activeLiveNav && (
+              <LiveTrackingOverlay
+                entityType={activeTrackTarget.entityType}
+                entityId={activeTrackTarget.entityId}
+                onDataChange={setActiveTrackPayload}
+                onClose={() => {
+                  setActiveTrackTarget(null);
+                  setActiveTrackPayload(null);
+                }}
+              />
+            )}
 
             {/* ===============================================================
                 STEP 4A: UNIFIED FLOATING SELECTED LISTING OVERLAY
@@ -12142,7 +12418,7 @@ export function DiscoveryWorkspace({
           {/* ONE UNIFIED EXPLORE SHEET (stays mounted across normal <-> fullscreen and list <-> pnd <-> action) */}
           <ExploreUnifiedSheet
             key="explore-unified-sheet"
-            isActiveView={isActiveView}
+            isActiveView={isActiveView && !activeLiveNav && !activeTrackTarget}
             presentation={
               isFullscreenMap
                 ? 'fullscreen-floating'
@@ -12729,6 +13005,8 @@ export function DiscoveryWorkspace({
         {showFirstVisitLocationToast &&
           isActiveView &&
           !isLocationPickerModalOpen &&
+          !activeLiveNav &&
+          !activeTrackTarget &&
           (isSplitScreen || mobileSheetState !== 'expanded') && (
             <motion.div
               key="explore-set-location-toast"

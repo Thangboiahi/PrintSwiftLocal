@@ -2,10 +2,13 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
+import { APIProviderContext, useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
+  Car,
   Clock,
   Crosshair,
+  ExternalLink,
+  Footprints,
   MapPin,
   Navigation,
   Route as RouteIcon,
@@ -14,6 +17,13 @@ import {
 } from 'lucide-react';
 import { calculateDistanceMeters } from '@/lib/rules';
 import { CHURACHANDPUR_SAMPLE_CENTER } from '@/lib/seed-data';
+import { buildGoogleMapsDirectionsUrl } from '@/lib/map/directions';
+import {
+  buildStepsFromPath,
+  estimateEtaSeconds,
+  type ActiveNavigationSession,
+  type NavigationTravelMode,
+} from '@/lib/map/live-navigation';
 import type { LatLngPoint } from '@/lib/types';
 
 export interface RouteEstimateSummary {
@@ -36,6 +46,8 @@ export interface RouteRendererProps {
     origin: { lat: number; lng: number; label: string },
     destination: { lat: number; lng: number; label: string }
   ) => void;
+  onStartNavigation?: (session: ActiveNavigationSession) => void;
+  enableLiveNavigation?: boolean;
 }
 
 /**
@@ -257,6 +269,26 @@ const LAMKA_ORIGIN_LANDMARKS: OriginPlaceSuggestion[] = [
   },
 ];
 
+function GoogleMapsRouteBridge({
+  onBridgeReady,
+}: {
+  onBridgeReady: (ctx: {
+    map: google.maps.Map | null;
+    routesLibrary: ReturnType<typeof useMapsLibrary>;
+    placesLibrary: ReturnType<typeof useMapsLibrary>;
+  }) => void;
+}) {
+  const map = useMap();
+  const routesLibrary = useMapsLibrary('routes');
+  const placesLibrary = useMapsLibrary('places');
+
+  useEffect(() => {
+    onBridgeReady({ map, routesLibrary, placesLibrary });
+  }, [map, routesLibrary, placesLibrary, onBridgeReady]);
+
+  return null;
+}
+
 export function RouteRenderer({
   origin,
   destination,
@@ -268,11 +300,25 @@ export function RouteRenderer({
   onClearRoute,
   onRouteCalculated,
   onBookPickNDropForRoute,
+  onStartNavigation,
+  enableLiveNavigation = true,
 }: RouteRendererProps) {
-  const map = useMap();
-  const routesLibrary = useMapsLibrary('routes');
-  const placesLibrary = useMapsLibrary('places');
+  const hasApiProvider = Boolean(React.useContext(APIProviderContext));
+  const [gmBridge, setGmBridge] = useState<{
+    map: google.maps.Map | null;
+    routesLibrary: ReturnType<typeof useMapsLibrary>;
+    placesLibrary: ReturnType<typeof useMapsLibrary>;
+  }>({ map: null, routesLibrary: null, placesLibrary: null });
+  const map = hasApiProvider ? gmBridge.map : null;
+  const routesLibrary = hasApiProvider ? gmBridge.routesLibrary : null;
+  const placesLibrary = hasApiProvider ? gmBridge.placesLibrary : null;
   const activePolylinesRef = useRef<google.maps.Polyline[]>([]);
+  const [travelMode, setTravelMode] = useState<NavigationTravelMode>('DRIVING');
+  const computedRouteRef = useRef<{
+    path: LatLngPoint[];
+    distanceMeters: number;
+    durationSeconds: number;
+  } | null>(null);
   const [routeSummary, setRouteSummary] =
     useState<RouteEstimateSummary | null>(null);
   const [internalManualOrigin, setInternalManualOrigin] =
@@ -283,7 +329,7 @@ export function RouteRenderer({
   const [customDestinationLabel, setCustomDestinationLabel] =
     useState<string>('');
   const [liveMapCenter, setLiveMapCenter] = useState<LatLngPoint | null>(null);
-  const [isEditingOrigin, setIsEditingOrigin] = useState(true);
+  const [isEditingOrigin, setIsEditingOrigin] = useState(false);
   const [isDropPinMode, setIsDropPinMode] = useState(false);
   const [originQuery, setOriginQuery] = useState('');
   const [destinationQuery, setDestinationQuery] = useState('');
@@ -455,8 +501,16 @@ export function RouteRenderer({
     );
 
     if (!map || typeof google === 'undefined' || !google.maps) {
-      const est = computeRoadPathEstimate(
-        roadNetworkPath,
+      const roadMeters = calculatePathDistanceMeters(roadNetworkPath);
+      const durationSecs = estimateEtaSeconds(roadMeters, travelMode);
+      computedRouteRef.current = {
+        path: roadNetworkPath,
+        distanceMeters: roadMeters,
+        durationSeconds: durationSecs,
+      };
+      const est = formatRouteSummaryFromMetrics(
+        roadMeters,
+        durationSecs,
         effectiveDestinationTitle
       );
       queueMicrotask(() => {
@@ -513,8 +567,16 @@ export function RouteRenderer({
     const drawRoadNetworkFallback = () => {
       if (cancelled) return;
       renderPathOnMap(roadNetworkPath);
-      const est = computeRoadPathEstimate(
-        roadNetworkPath,
+      const roadMeters = calculatePathDistanceMeters(roadNetworkPath);
+      const durationSecs = estimateEtaSeconds(roadMeters, travelMode);
+      computedRouteRef.current = {
+        path: roadNetworkPath,
+        distanceMeters: roadMeters,
+        durationSeconds: durationSecs,
+      };
+      const est = formatRouteSummaryFromMetrics(
+        roadMeters,
+        durationSecs,
         effectiveDestinationTitle
       );
       setRouteSummary(est);
@@ -538,7 +600,7 @@ export function RouteRenderer({
               lat: effectiveDestination.lat,
               lng: effectiveDestination.lng,
             },
-            travelMode: 'DRIVING',
+            travelMode,
             fields: ['path', 'distanceMeters', 'durationMillis', 'viewport'],
           });
 
@@ -547,6 +609,12 @@ export function RouteRenderer({
           const primaryRoute = response?.routes?.[0];
           if (primaryRoute?.path && primaryRoute.path.length >= 2) {
             renderPathOnMap(primaryRoute.path, primaryRoute.viewport);
+            const normalizedPath: LatLngPoint[] = primaryRoute.path.map((pt) => {
+              const gPt = pt as google.maps.LatLng;
+              return typeof gPt.lat === 'function'
+                ? { lat: gPt.lat(), lng: gPt.lng() }
+                : (pt as google.maps.LatLngLiteral);
+            });
             const distanceMeters =
               typeof primaryRoute.distanceMeters === 'number' &&
               primaryRoute.distanceMeters > 0
@@ -556,7 +624,13 @@ export function RouteRenderer({
               typeof primaryRoute.durationMillis === 'number' &&
               primaryRoute.durationMillis > 0
                 ? Math.round(primaryRoute.durationMillis / 1000)
-                : Math.round(distanceMeters / 6.94);
+                : estimateEtaSeconds(distanceMeters, travelMode);
+
+            computedRouteRef.current = {
+              path: normalizedPath,
+              distanceMeters,
+              durationSeconds,
+            };
 
             const summary = formatRouteSummaryFromMetrics(
               distanceMeters,
@@ -587,6 +661,7 @@ export function RouteRenderer({
     effectiveOrigin,
     effectiveDestination,
     effectiveDestinationTitle,
+    travelMode,
   ]);
 
   const applyNewOrigin = (coords: LatLngPoint, labelText: string) => {
@@ -822,11 +897,15 @@ export function RouteRenderer({
   }
 
   if (!effectiveOrigin || !effectiveDestination || !routeSummary) {
-    return null;
+    return hasApiProvider ? (
+      <GoogleMapsRouteBridge onBridgeReady={setGmBridge} />
+    ) : null;
   }
 
   return (
-    <motion.div
+    <>
+      {hasApiProvider && <GoogleMapsRouteBridge onBridgeReady={setGmBridge} />}
+      <motion.div
       drag
       dragMomentum={false}
       whileDrag={{ scale: 1.02 }}
@@ -896,6 +975,89 @@ export function RouteRenderer({
         </div>
       </div>
 
+      {/* v42c: Compact Travel Mode + Start Live Navigation + Google Maps Fallback */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="inline-flex rounded-xl border border-slate-700/80 bg-slate-900 p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTravelMode('DRIVING')}
+            data-testid="route-mode-drive-btn"
+            className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+              travelMode === 'DRIVING'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Car className="w-3.5 h-3.5 shrink-0" />
+            <span>Drive / 2W</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTravelMode('WALKING')}
+            data-testid="route-mode-walk-btn"
+            className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+              travelMode === 'WALKING'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Footprints className="w-3.5 h-3.5 shrink-0" />
+            <span>Walk</span>
+          </button>
+        </div>
+
+        {enableLiveNavigation && onStartNavigation && (
+          <button
+            type="button"
+            data-testid="start-live-navigation-btn"
+            onClick={() => {
+              const cached = computedRouteRef.current;
+              const fallbackPath = buildLamkaRoadRoutePath(
+                effectiveOrigin,
+                effectiveDestination
+              );
+              const path =
+                cached && cached.path.length >= 2 ? cached.path : fallbackPath;
+              const distanceMeters =
+                cached?.distanceMeters ?? calculatePathDistanceMeters(path);
+              const durationSeconds =
+                cached?.durationSeconds ?? estimateEtaSeconds(distanceMeters, travelMode);
+              onStartNavigation({
+                origin: effectiveOrigin,
+                destination: effectiveDestination,
+                originLabel: formattedOriginDisplay,
+                destinationTitle: effectiveDestinationTitle,
+                travelMode,
+                path,
+                steps: buildStepsFromPath(path, effectiveDestinationTitle),
+                totalDistanceMeters: distanceMeters,
+                totalDurationSeconds: durationSeconds,
+              });
+            }}
+            className="flex-1 min-w-[148px] min-h-[44px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-md transition-colors flex items-center justify-center gap-1.5"
+          >
+            <Navigation className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Start Navigation</span>
+          </button>
+        )}
+
+        <a
+          href={buildGoogleMapsDirectionsUrl({
+            lat: effectiveDestination.lat,
+            lng: effectiveDestination.lng,
+            label: effectiveDestinationTitle,
+          })}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="route-gmaps-external-link"
+          title="Open in Google Maps"
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 text-[11px] font-bold text-slate-200 transition-colors shrink-0"
+        >
+          <span>Google Maps</span>
+          <ExternalLink className="w-3 h-3 shrink-0" />
+        </a>
+      </div>
+
       {/* Pass V3-B: 1-tap Book Pick N Drop handoff directly from active route */}
       {onBookPickNDropForRoute && (
         <button
@@ -915,7 +1077,7 @@ export function RouteRenderer({
               }
             )
           }
-          className="w-full h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-colors flex items-center justify-center gap-2"
+          className="w-full min-h-[40px] px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-bold shadow-sm transition-colors flex items-center justify-center gap-2"
         >
           <Truck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Book Pick N Drop for This Route →</span>
@@ -1010,6 +1172,7 @@ export function RouteRenderer({
         </div>
       )}
     </motion.div>
+    </>
   );
 }
 

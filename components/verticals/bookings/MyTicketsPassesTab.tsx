@@ -11,11 +11,13 @@ import {
   KeyRound,
   LogIn,
   MapPin,
+  Radio,
   RefreshCw,
   Ticket,
   Trophy,
   Users,
 } from 'lucide-react';
+import { buildLiveTrackingUrl } from '@/lib/map/live-navigation';
 import { toast } from '@/components/ui/ToastProvider';
 import { InlineQrCode } from '@/components/ui/InlineQrCode';
 import { BookingsGridSkeleton } from '@/components/shared/Skeletons';
@@ -487,6 +489,16 @@ export function MyTicketsPassesTab() {
                             )}
                           </button>
                         </div>
+                      )}
+                      {ticket.schedule_id && ['confirmed', 'boarded'].includes(ticket.status) && (
+                        <Link
+                          href={buildLiveTrackingUrl('bus', ticket.schedule_id)}
+                          data-testid={`bus-ticket-track-live-${ticket.booking_code}`}
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-3 text-xs font-extrabold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+                        >
+                          <Radio className="h-3.5 w-3.5 animate-pulse shrink-0" />
+                          <span>Track Bus Live on Map →</span>
+                        </Link>
                       )}
                     </article>
                   );

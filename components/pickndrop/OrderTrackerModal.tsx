@@ -3,6 +3,7 @@
 import { submitPickNDropUtr } from '@/lib/payments/submit-pnd-utr';
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import Link from 'next/link';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -17,6 +18,7 @@ import {
   MessageCircle,
   Package,
   Phone,
+  Radio,
   RefreshCw,
   ShieldCheck,
   Truck,
@@ -24,6 +26,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { buildLiveTrackingUrl } from '@/lib/map/live-navigation';
 import { useAuth } from '@/lib/store';
 import { setAppStatus } from '@/lib/hooks/useAppStatus';
 import {
@@ -650,6 +653,17 @@ export function OrderTrackerModal({
                             <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-800 dark:text-cyan-200">
                               Dropoff confirmed! Your driver is returning to the pickup point — keep your Return Code ready.
                             </div>
+                          )}
+                          {['driver_assigned', 'picked_up', 'in_transit', 'return_in_transit'].includes(order.status) && (
+                            <Link
+                              href={buildLiveTrackingUrl('pnd', order.id)}
+                              onClick={() => onClose?.()}
+                              data-testid={`tracker-modal-track-live-${order.order_code}`}
+                              className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 text-xs font-extrabold text-white shadow-xs transition-colors"
+                            >
+                              <Radio className="h-3.5 w-3.5 animate-pulse shrink-0" />
+                              <span>Track Live on Map →</span>
+                            </Link>
                           )}
                         </div>
                       )}

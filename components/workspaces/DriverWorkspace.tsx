@@ -21,8 +21,11 @@ import {
   MessageCircle,
   Navigation,
   Package,
+  Pause,
   Phone,
+  Play,
   Power,
+  Radio,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -42,6 +45,8 @@ import {
 import { FormModal } from '@/components/ui/FormModal';
 import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
 import { buildInAppDirectionsUrl } from '@/lib/map/directions';
+import { buildDriverNavigationUrl } from '@/lib/map/live-navigation';
+import { useLiveTelemetryBroadcaster } from '@/hooks/useLiveTelemetryBroadcaster';
 import {
   compressPodImageToWebp,
   type CompressedPodResult,
@@ -559,6 +564,31 @@ export function DriverWorkspace() {
   const [payoutSummary, setPayoutSummary] =
     useState<DriverPayoutSummary | null>(null);
   const [recentRatings, setRecentRatings] = useState<DriverRatingRow[]>([]);
+
+  // v42c: Automatic throttled GPS telemetry broadcast while online or on active trip
+  const primaryActiveOrder = activeOrders.find((o) =>
+    ['driver_assigned', 'picked_up', 'in_transit', 'return_in_transit'].includes(o.status)
+  ) || null;
+  const activeOrderStage = primaryActiveOrder
+    ? primaryActiveOrder.status === 'driver_assigned'
+      ? 'to_pickup'
+      : primaryActiveOrder.status === 'return_in_transit'
+        ? 'returning'
+        : 'to_dropoff'
+    : null;
+  const shiftBroadcaster = useLiveTelemetryBroadcaster({
+    entityType: 'driver_shift',
+    entityId: driver?.id ?? null,
+    enabled: Boolean(driver?.is_online && (driver?.kyc_verified || driver?.kyc_status === 'verified') && !primaryActiveOrder),
+    activeStage: 'online_idle',
+  });
+  const tripBroadcaster = useLiveTelemetryBroadcaster({
+    entityType: 'pnd_delivery',
+    entityId: primaryActiveOrder?.id ?? null,
+    enabled: Boolean(primaryActiveOrder && driver?.is_active !== false),
+    activeStage: activeOrderStage,
+  });
+  const liveBroadcaster = primaryActiveOrder ? tripBroadcaster : shiftBroadcaster;
   const [payoutFilter, setPayoutFilter] = useState<
     'all' | 'escrow_held' | 'released' | 'disputed'
   >('all');
@@ -1025,6 +1055,33 @@ export function DriverWorkspace() {
               <span>{pingingGps ? 'Updating GPS...' : 'Update GPS Location'}</span>
             </button>
 
+            {driver?.is_online && (
+              <button
+                type="button"
+                onClick={liveBroadcaster.togglePause}
+                data-testid="driver-gps-live-pill"
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                  liveBroadcaster.isPaused
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                }`}
+                title={liveBroadcaster.isPaused ? 'Tap to resume live GPS sharing' : 'Tap to pause live GPS sharing'}
+              >
+                {liveBroadcaster.isPaused ? (
+                  <>
+                    <Play className="h-3 w-3 shrink-0" />
+                    <span>GPS Paused · Resume</span>
+                  </>
+                ) : (
+                  <>
+                    <Radio className="h-3 w-3 shrink-0 animate-pulse" />
+                    <span>GPS Live · Broadcasting</span>
+                    <Pause className="h-3 w-3 shrink-0 opacity-75" />
+                  </>
+                )}
+              </button>
+            )}
+
             {gpsStatusLabel && (
               <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                 <MapPin className="h-3 w-3" />
@@ -1356,8 +1413,45 @@ export function DriverWorkspace() {
                             </div>
                           </div>
 
-                          {/* Navigate Dropdown (In-App Map Route + Google Maps) + Call + Release */}
+                          {/* Primary Uber-Driver In-App Live Navigation + Navigate Dropdown + Call + Release */}
                           <div className="flex flex-wrap items-center gap-2">
+                            {(() => {
+                              const toPickup = order.status === 'driver_assigned';
+                              const targetLat = toPickup
+                                ? order.pickup_lat ?? order.dropoff_lat
+                                : order.dropoff_lat ?? order.pickup_lat;
+                              const targetLng = toPickup
+                                ? order.pickup_lng ?? order.dropoff_lng
+                                : order.dropoff_lng ?? order.pickup_lng;
+                              const targetLabel = toPickup
+                                ? order.pickup_address || `Pickup (${order.order_code})`
+                                : order.dropoff_address || `Dropoff (${order.order_code})`;
+                              if (!targetLat || !targetLng) return null;
+                              return (
+                                <Link
+                                  href={buildDriverNavigationUrl({
+                                    lat: Number(targetLat),
+                                    lng: Number(targetLng),
+                                    label: targetLabel,
+                                    pndOrderId: order.id,
+                                    pndStage: toPickup
+                                      ? 'to_pickup'
+                                      : order.status === 'return_in_transit'
+                                        ? 'returning'
+                                        : 'to_dropoff',
+                                  })}
+                                  data-testid={`driver-start-inapp-nav-${order.order_code}`}
+                                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 text-xs font-extrabold text-white shadow-xs transition-colors"
+                                >
+                                  <Navigation className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    {toPickup
+                                      ? 'Start In-App Nav (Pickup)'
+                                      : 'Start In-App Nav (Dropoff)'}
+                                  </span>
+                                </Link>
+                              );
+                            })()}
                             <ActionMenuDropdown
                               triggerLabel="Navigate"
                               testId={`driver-navigate-menu-${order.order_code}`}

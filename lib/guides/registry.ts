@@ -587,6 +587,24 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         deepLinkLabel: 'Open Explore Map',
       },
       {
+        id: 'cust-faq-live-navigation',
+        question: 'How does Turn-by-Turn Live Navigation work inside Explore?',
+        answer:
+          'Open any route in Explore and tap Start Navigation. You get a full-screen driving, 2-wheeler, or walking HUD with large turn arrows, live ETA and distance, voice guidance (with mute), Heading-Up / North-Up compass toggle, Screen Wake Lock, automatic rerouting if you drift off course, and a quick Google Maps external fallback.',
+        keywords: ['live navigation', 'turn by turn', 'navigate', 'start navigation', 'directions', 'voice', 'heading up'],
+        deepLinkUrl: '/explore',
+        deepLinkLabel: 'Open Explore Map',
+      },
+      {
+        id: 'cust-faq-live-tracking',
+        question: 'How do I track live deliveries, intercity buses, or booked vehicles?',
+        answer:
+          'Once a rider accepts your Pick N Drop order, a bus departs, or a charter vehicle starts your trip, tap Track Live inside Activity, My Tickets & Passes, or your Order Tracker. You can watch the vehicle move live on the map with ETA, upcoming bus stops, and a hill-network freshness indicator. For parcels, tap Share Live ETA to send a private read-only link—live location automatically stops the moment the trip completes.',
+        keywords: ['track live', 'live tracking', 'eta', 'bus location', 'rider location', 'share live eta', 'privacy'],
+        deepLinkUrl: '/explore?tab=activity',
+        deepLinkLabel: 'Open My Orders & Activity',
+      },
+      {
         id: 'cust-faq-study-hall',
         question: 'How do multi-floor study hall 2D desk bookings work?',
         answer:

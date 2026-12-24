@@ -66,11 +66,15 @@ export function HubWelcomeModal() {
     pathname.startsWith('/signup') ||
     pathname.startsWith('/auth') ||
     pathname.startsWith('/onboarding') ||
-    pathname.startsWith('/q/');
+    pathname.startsWith('/q/') ||
+    pathname.startsWith('/track');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (isSuppressedRoute || adoptHubFromQrLanding()) {
+    const sp = new URLSearchParams(window.location.search);
+    const isDirectNavOrTrack =
+      sp.has('track') || sp.has('routeTo') || sp.get('nav') === '1' || sp.get('nav') === 'true';
+    if (isSuppressedRoute || isDirectNavOrTrack || adoptHubFromQrLanding()) {
       setIsOpen(false);
       return;
     }

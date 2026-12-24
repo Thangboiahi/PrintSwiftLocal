@@ -14,12 +14,14 @@ import {
   Layers,
   MapPin,
   Megaphone,
+  Radio,
   RefreshCw,
   ShieldCheck,
   Store,
   Truck,
   UserCheck,
 } from 'lucide-react';
+import { LiveFleetMapModal } from '@/components/workspaces/shared/LiveFleetMapModal';
 import {
   HubManagerNavShell,
   type HubManagerNavGroup,
@@ -191,6 +193,7 @@ export default function HubManagerWorkspace({
   >('hub_bulletins');
 
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
+  const [liveFleetMapOpen, setLiveFleetMapOpen] = useState<boolean>(false);
 
   // Overview & Local Switches draft state
   const [moduleSwitchesDraft, setModuleSwitchesDraft] = useState<
@@ -958,6 +961,15 @@ export default function HubManagerWorkspace({
       <DeskScannerButton label="Scan pass" testId="hub-scan-btn" className="!min-h-[44px] lg:!min-h-[32px] lg:!h-8" />
       <button
         type="button"
+        onClick={() => setLiveFleetMapOpen(true)}
+        data-testid="hub-manager-live-fleet-btn"
+        className="inline-flex h-11 min-w-[44px] justify-center lg:h-8 lg:min-w-0 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+      >
+        <Radio className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Live Fleet Map</span>
+      </button>
+      <button
+        type="button"
         onClick={() => void loadHubWorkspaceData()}
         disabled={isLoadingData}
         data-testid="hub-manager-refresh-btn"
@@ -1114,6 +1126,13 @@ export default function HubManagerWorkspace({
           />
         )}
       </HubManagerNavShell>
+
+      <LiveFleetMapModal
+        open={liveFleetMapOpen}
+        hubId={selectedHub?.id ?? null}
+        hubName={selectedHub?.name || 'Active Hub'}
+        onClose={() => setLiveFleetMapOpen(false)}
+      />
     </div>
   );
 }

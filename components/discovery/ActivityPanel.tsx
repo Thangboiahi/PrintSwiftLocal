@@ -2793,6 +2793,16 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                             <Share2 className="h-3.5 w-3.5" />
                           </button>
                         )}
+                        {['driver_assigned', 'picked_up', 'in_transit', 'return_in_transit'].includes(order.status) && (
+                          <Link
+                            href={`/explore?track=${encodeURIComponent(`pnd:${order.id}`)}`}
+                            data-testid={`activity-pnd-track-live-${order.order_code}`}
+                            className="inline-flex h-8 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-xs font-extrabold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            <span>Track Live →</span>
+                          </Link>
+                        )}
                         <button
                           type="button"
                           data-tour="activity-tracker"
@@ -3222,6 +3232,17 @@ export function ActivityPanel({ onBackToExplore }: ActivityPanelProps) {
                             </span>
                           )}
                         </div>
+                      )}
+
+                      {(bk.status === 'confirmed' || bk.status === 'in_progress') && (
+                        <Link
+                          href={`/explore?track=${encodeURIComponent(`vehicle:${bk.id}`)}`}
+                          data-testid={`activity-vehicle-track-live-${bk.booking_code}`}
+                          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-3 text-xs font-extrabold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+                        >
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                          <span>Track Vehicle Live →</span>
+                        </Link>
                       )}
 
                       {/* 20-min Soft Hold Countdown */}

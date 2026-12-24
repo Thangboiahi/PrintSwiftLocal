@@ -1978,6 +1978,64 @@ export function PlatformSettingsConsole({
             </button>
           </div>
 
+          {/* v42c: Live Navigation & Live Trip Tracking Kill-Switches */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-[var(--ps-text)]">In-App Live Navigation</p>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Turn-by-turn HUD on Explore maps.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="settings-toggle-live-navigation"
+                aria-checked={opsDraft.enable_live_navigation !== false}
+                onClick={() =>
+                  setOpsDraft((prev) => ({
+                    ...prev,
+                    enable_live_navigation: !(prev.enable_live_navigation !== false),
+                  }))
+                }
+                className={`inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
+                  opsDraft.enable_live_navigation !== false
+                    ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                }`}
+              >
+                {opsDraft.enable_live_navigation !== false ? 'On' : 'Paused'}
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-[var(--ps-text)]">Live Trip Telemetry</p>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Real-time GPS tracking for deliveries, buses &amp; charters.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="settings-toggle-live-tracking"
+                aria-checked={opsDraft.enable_live_tracking !== false}
+                onClick={() =>
+                  setOpsDraft((prev) => ({
+                    ...prev,
+                    enable_live_tracking: !(prev.enable_live_tracking !== false),
+                  }))
+                }
+                className={`inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-xs font-bold transition cursor-pointer ${
+                  opsDraft.enable_live_tracking !== false
+                    ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                }`}
+              >
+                {opsDraft.enable_live_tracking !== false ? 'On' : 'Paused'}
+              </button>
+            </div>
+          </div>
+
           {/* 7 Consolidated Platform Verticals */}
           <div className="space-y-2 pt-1">
             {CONSOLIDATED_VERTICAL_SWITCHES.map((vertical) => {

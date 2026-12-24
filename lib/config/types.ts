@@ -60,6 +60,8 @@ export interface ModuleSwitchItem {
 export interface OperationsConfig {
   hide_sample_data: boolean;
   enable_demo_login?: boolean;
+  enable_live_navigation?: boolean;
+  enable_live_tracking?: boolean;
   geofence: {
     center_lat: number;
     center_lng: number;
@@ -644,6 +646,8 @@ export const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
 export const DEFAULT_OPERATIONS_CONFIG: OperationsConfig = {
   hide_sample_data: false,
   enable_demo_login: true,
+  enable_live_navigation: true,
+  enable_live_tracking: true,
   geofence: {
     center_lat: 24.3333,
     center_lng: 93.6833,
@@ -1034,6 +1038,14 @@ export function normalizeOperationsConfig(
   return {
     hide_sample_data: hideSampleData,
     enable_demo_login: enableDemoLogin,
+    enable_live_navigation:
+      typeof obj.enable_live_navigation === 'boolean'
+        ? obj.enable_live_navigation
+        : true,
+    enable_live_tracking:
+      typeof obj.enable_live_tracking === 'boolean'
+        ? obj.enable_live_tracking
+        : true,
     geofence: {
       center_lat: asNum(
         geo.center_lat,
