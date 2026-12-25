@@ -146,6 +146,67 @@ export function lerpLatLng(
   };
 }
 
+/**
+ * Forward bearing (0–360°) along the nearest active route polyline segment
+ * from `point` (falls back to bearing toward `destination`).
+ */
+export function computeRouteForwardBearing(
+  point: LatLngPoint,
+  path: LatLngPoint[],
+  destination?: LatLngPoint | null
+): number {
+  if (path.length >= 2) {
+    const proj = projectPointOntoPolyline(point, path);
+    const segIdx = Math.min(proj.segmentIndex, path.length - 2);
+    const a = path[segIdx];
+    const b = path[segIdx + 1];
+    if (haversineDistanceMeters(a, b) >= 1) {
+      return computeBearingDegrees(a, b);
+    }
+    for (let i = segIdx + 1; i < path.length - 1; i += 1) {
+      if (haversineDistanceMeters(path[i], path[i + 1]) >= 1) {
+        return computeBearingDegrees(path[i], path[i + 1]);
+      }
+    }
+  }
+  if (destination && haversineDistanceMeters(point, destination) >= 1) {
+    return computeBearingDegrees(point, destination);
+  }
+  return 0;
+}
+
+/**
+ * Shifts a map center point ahead of `userPos` along `headingDeg` so the
+ * user puck appears in the lower third (~66% down the viewport).
+ */
+export function computeOffsetForwardCenter(
+  userPos: LatLngPoint,
+  headingDeg: number,
+  zoom: number,
+  viewportHeightPx = 760,
+  lookAheadFraction = 0.16
+): LatLngPoint {
+  const safeZoom = Math.max(4, Math.min(22, zoom));
+  const metersPerPixel =
+    (156_543.03392 * Math.cos(toRad(userPos.lat))) / Math.pow(2, safeZoom);
+  const offsetMeters = Math.max(0, viewportHeightPx * lookAheadFraction) * metersPerPixel;
+  const brng = toRad(normalizeHeading(headingDeg));
+  const lat1 = toRad(userPos.lat);
+  const lng1 = toRad(userPos.lng);
+  const angDist = offsetMeters / EARTH_RADIUS_M;
+  const lat2 = Math.asin(
+    Math.sin(lat1) * Math.cos(angDist) +
+      Math.cos(lat1) * Math.sin(angDist) * Math.cos(brng)
+  );
+  const lng2 =
+    lng1 +
+    Math.atan2(
+      Math.sin(brng) * Math.sin(angDist) * Math.cos(lat1),
+      Math.cos(angDist) - Math.sin(lat1) * Math.sin(lat2)
+    );
+  return { lat: toDeg(lat2), lng: toDeg(lng2) };
+}
+
 /** Signed turn angle from segment (p0 -> p1) to (p1 -> p2) in [-180, 180]. */
 function signedTurnAngle(a: LatLngPoint, b: LatLngPoint, c: LatLngPoint): number {
   const b1 = computeBearingDegrees(a, b);

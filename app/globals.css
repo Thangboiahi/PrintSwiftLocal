@@ -356,6 +356,11 @@ h1, h2, h3, h4 {
     padding-bottom: 0 !important;
   }
 }
+[data-theme-preset="grayscale"] .dd-nav-exit-btn {
+  background-color: var(--ps-surface-alt) !important;
+  color: var(--ps-text) !important;
+  border-color: var(--ps-border) !important;
+}
 
 /* ===============================================================
    PHASE 21 & 22: SUBTLE SURFACE ELEVATION

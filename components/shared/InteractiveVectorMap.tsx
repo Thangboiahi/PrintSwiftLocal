@@ -135,6 +135,14 @@ interface InteractiveVectorMapProps {
   routeDestination?: LatLngPoint | null;
   printProfilesByListingId?: Record<string, PrintProfileBadgeSummary>;
   categoriesById?: CategoriesLookupSource;
+  /** v42g: distraction-free navigation mode (hides unrelated pins, renders route & destination only) */
+  isNavigating?: boolean;
+  liveNavPath?: LatLngPoint[];
+  liveNavPosition?: LatLngPoint | null;
+  liveNavDestination?: LatLngPoint | null;
+  liveNavHeading?: number;
+  liveNavCameraMode?: 'follow_heading' | 'overview' | 'free_camera';
+  onUserPanStart?: () => void;
 }
 
 export function InteractiveVectorMap({
@@ -172,6 +180,13 @@ export function InteractiveVectorMap({
   routeDestination = null,
   printProfilesByListingId,
   categoriesById,
+  isNavigating = false,
+  liveNavPath = [],
+  liveNavPosition = null,
+  liveNavDestination = null,
+  liveNavHeading = 0,
+  liveNavCameraMode = 'follow_heading',
+  onUserPanStart,
 }: InteractiveVectorMapProps) {
   const isHydrated = useHydrated();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -181,11 +196,52 @@ export function InteractiveVectorMap({
   const [internalZoom, setInternalZoom] = useState<number>(controlledZoom || 14);
   const [isDragging, setIsDragging] = useState(false);
 
-  const center = controlledCenter || internalCenter;
+  const navOverviewCamera = useMemo(() => {
+    if (!isNavigating || liveNavCameraMode !== 'overview') return null;
+    const pts: LatLngPoint[] = [];
+    if (liveNavPosition) pts.push(liveNavPosition);
+    if (liveNavDestination) pts.push(liveNavDestination);
+    liveNavPath.forEach((pt) => pts.push(pt));
+    if (pts.length === 0) return null;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    for (const pt of pts) {
+      if (pt.lat < minLat) minLat = pt.lat;
+      if (pt.lat > maxLat) maxLat = pt.lat;
+      if (pt.lng < minLng) minLng = pt.lng;
+      if (pt.lng > maxLng) maxLng = pt.lng;
+    }
+    const span = Math.max(maxLat - minLat, maxLng - minLng, 0.006);
+    const fitZ = Math.max(11.4, Math.min(14.0, 11.4 + Math.log2(0.045 / span)));
+    return {
+      center: { lat: (minLat + maxLat) / 2, lng: (minLng + maxLng) / 2 },
+      zoom: fitZ,
+    };
+  }, [isNavigating, liveNavCameraMode, liveNavPosition, liveNavDestination, liveNavPath]);
+
+  const center =
+    isNavigating && liveNavCameraMode === 'follow_heading' && liveNavPosition
+      ? liveNavPosition
+      : navOverviewCamera
+        ? navOverviewCamera.center
+        : isNavigating && liveNavCameraMode === 'free_camera'
+          ? internalCenter
+          : controlledCenter || internalCenter;
   // v40s: honour fractional deep-link zoom (`/explore?zoom=17.5`) within the 10–21 range.
   const zoom = Math.max(
     DEEP_LINK_ZOOM_MIN,
-    Math.min(DEEP_LINK_ZOOM_MAX, controlledZoom || internalZoom)
+    Math.min(
+      DEEP_LINK_ZOOM_MAX,
+      isNavigating && liveNavCameraMode === 'follow_heading'
+        ? 14.8
+        : navOverviewCamera
+          ? navOverviewCamera.zoom
+          : isNavigating && liveNavCameraMode === 'free_camera'
+            ? internalZoom
+            : controlledZoom || internalZoom
+    )
   );
 
   const dragStartRef = useRef<{
@@ -194,6 +250,7 @@ export function InteractiveVectorMap({
     startLat: number;
     startLng: number;
   } | null>(null);
+  const isDraggingRef = useRef(false);
 
   const effectiveVariant: MapAppearanceVariant =
     mapStyle === 'dark' || mapAppearance === 'dark' ? 'dark' : 'light';
@@ -370,6 +427,7 @@ export function InteractiveVectorMap({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-map-pin="true"]')) return;
     if ((e.target as HTMLElement).closest('[data-map-control="true"]')) return;
+    isDraggingRef.current = true;
     setIsDragging(true);
     dragStartRef.current = {
       x: e.clientX,
@@ -380,9 +438,12 @@ export function InteractiveVectorMap({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging || !dragStartRef.current || !containerRef.current) return;
+    if (!isDraggingRef.current || !dragStartRef.current || !containerRef.current) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
+    if (isNavigating && Math.hypot(dx, dy) > 3) {
+      onUserPanStart?.();
+    }
     const rect = containerRef.current.getBoundingClientRect();
     const spanLat = 700 * degPerPx;
     const spanLng = 1000 * degPerPx * 1.1;
@@ -398,7 +459,7 @@ export function InteractiveVectorMap({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isDragging && dragStartRef.current) {
+    if (isDraggingRef.current && dragStartRef.current) {
       const moved =
         Math.hypot(
           e.clientX - dragStartRef.current.x,
@@ -412,6 +473,7 @@ export function InteractiveVectorMap({
         scheduleMapIdle(center, zoom, b);
       }
     }
+    isDraggingRef.current = false;
     setIsDragging(false);
     dragStartRef.current = null;
   };
@@ -786,8 +848,8 @@ export function InteractiveVectorMap({
               />
             )}
 
-        {/* User Drawn Geospatial Shapes */}
-        {drawnShapes
+        {/* User Drawn Geospatial Shapes (hidden during live navigation) */}
+        {!isNavigating && drawnShapes
           .filter((s) => s.visible !== false)
           .map((shape) => {
             const isSel = shape.id === selectedShapeId;
@@ -864,7 +926,7 @@ export function InteractiveVectorMap({
           })}
 
         {/* In-progress drawing vertices */}
-        {inProgressPoints.length > 0 && (
+        {!isNavigating && inProgressPoints.length > 0 && (
           <polyline
             points={inProgressPoints
               .map((pt) => {
@@ -879,8 +941,56 @@ export function InteractiveVectorMap({
           />
         )}
 
-        {/* Active Directions Road-Network Route Polyline */}
-        {routeOrigin &&
+        {/* Active Live Navigation Route Polyline + Destination Pin (v42g) */}
+        {isNavigating &&
+          (liveNavPath.length >= 2 || (liveNavPosition && liveNavDestination)) &&
+          (() => {
+            const pts =
+              liveNavPath.length >= 2
+                ? liveNavPath
+                : [liveNavPosition!, liveNavDestination!];
+            const roadPoints = pts
+              .map((pt) => {
+                const p = latLngToSvg(pt);
+                return `${p.x},${p.y}`;
+              })
+              .join(' ');
+            const destPt = liveNavDestination || pts[pts.length - 1];
+            const destSvg = latLngToSvg(destPt);
+            return (
+              <g data-testid="vector-map-live-nav-route">
+                <polyline
+                  points={roadPoints}
+                  fill="none"
+                  stroke={effectiveVariant === 'dark' ? '#0f172a' : '#ffffff'}
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.92"
+                />
+                <polyline
+                  points={roadPoints}
+                  fill="none"
+                  stroke="#0ea5e9"
+                  strokeWidth="7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle
+                  cx={destSvg.x}
+                  cy={destSvg.y}
+                  r="9"
+                  fill="#10b981"
+                  stroke="#ffffff"
+                  strokeWidth="3"
+                />
+              </g>
+            );
+          })()}
+
+        {/* Active Directions Road-Network Route Polyline (non-nav preview) */}
+        {!isNavigating &&
+          routeOrigin &&
           routeDestination &&
           (() => {
             const roadPoints = buildLamkaRoadRoutePath(
@@ -913,9 +1023,30 @@ export function InteractiveVectorMap({
               </g>
             );
           })()}
+
+        {/* World-space Navigation Puck ONLY in overview/free_camera (in follow_heading, HUD renders single 0deg screen-locked puck) */}
+        {isNavigating &&
+          liveNavPosition &&
+          liveNavCameraMode !== 'follow_heading' &&
+          (() => {
+            const p = latLngToSvg(liveNavPosition);
+            return (
+              <g
+                data-testid="live-nav-world-puck"
+                transform={`translate(${p.x}, ${p.y})`}
+              >
+                <circle r="19" fill="#0ea5e9" opacity="0.18" />
+                <circle r="12" fill="#ffffff" stroke="#0284c7" strokeWidth="2.8" />
+                <g transform={`rotate(${liveNavHeading})`}>
+                  <path d="M 0 -7.5 L 5.5 5.5 L 0 2.5 L -5.5 5.5 Z" fill="#0284c7" />
+                </g>
+              </g>
+            );
+          })()}
       </svg>
 
-      {/* Interactive Prominent PrintSwift Pin & Cluster Layer */}
+      {/* Interactive Prominent Listing Pin & Cluster Layer (hidden during active live navigation) */}
+      {!isNavigating && (
       <div className="absolute inset-0 pointer-events-none">
         {/* Unified Clickable Real Estate Polygon Badges (Price · Area at Centroid) */}
         {activeRealEstatePolygons.map(({ item, centroid, priceText, areaText }) => {
@@ -1368,9 +1499,11 @@ export function InteractiveVectorMap({
           );
         })}
       </div>
+      )}
 
       {/* Conditional Active Polygon Edit Priority Badge (Only rendered when active edits occur on property polygons) */}
-      {(hasActivePolygonEdits ||
+      {!isNavigating &&
+        (hasActivePolygonEdits ||
         inProgressPoints.length > 0 ||
         Boolean(selectedShapeId)) && (
         <div

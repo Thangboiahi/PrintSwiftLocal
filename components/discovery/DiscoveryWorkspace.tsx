@@ -244,7 +244,12 @@ import {
   LiveNavigationHud,
   LiveNavigationMapLayer,
   type NavigationCameraMode,
+  type NavMapStyleId,
 } from './LiveNavigationHud';
+import {
+  requestCompassPermissionSafe,
+  useNavigationHeading,
+} from '@/hooks/useNavigationHeading';
 import {
   LiveTrackingMapLayer,
   LiveTrackingOverlay,
@@ -253,6 +258,7 @@ import {
 import {
   buildStepsFromPath,
   computeBearingDegrees,
+  computeRouteForwardBearing,
   estimateEtaSeconds,
   haversineDistanceMeters,
   parseTrackQueryParam,
@@ -3185,6 +3191,8 @@ export function DiscoveryWorkspace({
     null
   );
   const [liveNavHeading, setLiveNavHeading] = useState<number>(0);
+  const [liveNavRawGpsHeading, setLiveNavRawGpsHeading] = useState<number | null>(null);
+  const [liveNavSpeedMps, setLiveNavSpeedMps] = useState<number | null>(null);
   const [liveNavSpeedKmh, setLiveNavSpeedKmh] = useState<number | null>(null);
   const [liveNavAccuracyM, setLiveNavAccuracyM] = useState<number | null>(null);
   const [liveNavFollow, setLiveNavFollow] = useState<boolean>(true);
@@ -3194,6 +3202,25 @@ export function DiscoveryWorkspace({
   const [liveNavVectorRotateSupported, setLiveNavVectorRotateSupported] =
     useState<boolean>(true);
   const [is3DTilt, setIs3DTilt] = useState<boolean>(false);
+  const [is3dNav, setIs3dNav] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('dd_nav_3d_enabled') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const handleToggle3dNav = useCallback(() => {
+    setIs3dNav((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('dd_nav_3d_enabled', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [liveNavRerouting, setLiveNavRerouting] = useState<boolean>(false);
   const [liveNavGpsWarning, setLiveNavGpsWarning] = useState<string | null>(
     null
@@ -3202,6 +3229,22 @@ export function DiscoveryWorkspace({
   const [liveNavDistRemKm, setLiveNavDistRemKm] = useState<number | null>(null);
   const [routeAutoStarted, setRouteAutoStarted] = useState<boolean>(false);
   const prevLiveNavPosRef = useRef<LatLngPoint | null>(null);
+
+  const { heading: fusedLiveNavHeading } = useNavigationHeading({
+    enabled: Boolean(activeLiveNav),
+    position: liveNavPosition,
+    gpsHeading: liveNavRawGpsHeading,
+    gpsSpeedMps: liveNavSpeedMps,
+    path: activeLiveNav?.path ?? [],
+    destination: activeLiveNav?.destination ?? null,
+    alpha: 0.22,
+  });
+
+  useEffect(() => {
+    if (activeLiveNav && Number.isFinite(fusedLiveNavHeading)) {
+      setLiveNavHeading(fusedLiveNavHeading);
+    }
+  }, [activeLiveNav, fusedLiveNavHeading]);
 
   // Distraction-free chrome toggle while Live Navigation is active
   useEffect(() => {
@@ -3239,12 +3282,42 @@ export function DiscoveryWorkspace({
   const handleStartLiveNavigation = useCallback(
     (session: ActiveNavigationSession) => {
       if (!enableLiveNavigation) return;
+      void requestCompassPermissionSafe();
+      const startPos = userLocation || session.origin;
+      const originDriftM = haversineDistanceMeters(session.origin, startPos);
+      const effectivePath =
+        session.path.length >= 2 && originDriftM <= 25
+          ? session.path
+          : buildLamkaRoadRoutePath(startPos, session.destination);
+      const effectiveDistM =
+        originDriftM <= 25
+          ? session.totalDistanceMeters
+          : effectivePath.reduce(
+              (acc, pt, i) =>
+                i === 0 ? 0 : acc + haversineDistanceMeters(effectivePath[i - 1], pt),
+              0
+            );
+      const effectiveSession: ActiveNavigationSession = {
+        ...session,
+        origin: startPos,
+        path: effectivePath,
+        steps:
+          originDriftM <= 25
+            ? session.steps
+            : buildStepsFromPath(effectivePath, session.destinationTitle),
+        totalDistanceMeters: effectiveDistM,
+        totalDurationSeconds: estimateEtaSeconds(effectiveDistM, session.travelMode),
+      };
       setActiveTrackTarget(null);
       setActiveTrackPayload(null);
-      setActiveLiveNav(session);
-      setLiveNavPosition(userLocation || session.origin);
-      prevLiveNavPosRef.current = userLocation || session.origin;
-      setLiveNavHeading(computeBearingDegrees(userLocation || session.origin, session.destination));
+      setActiveLiveNav(effectiveSession);
+      setLiveNavPosition(startPos);
+      prevLiveNavPosRef.current = startPos;
+      setLiveNavRawGpsHeading(null);
+      setLiveNavSpeedMps(null);
+      setLiveNavHeading(
+        computeRouteForwardBearing(startPos, effectivePath, effectiveSession.destination)
+      );
       setLiveNavFollow(true);
       setLiveNavCameraMode('follow_heading');
       setLiveNavGpsWarning(null);
@@ -3255,6 +3328,8 @@ export function DiscoveryWorkspace({
   const handleExitLiveNavigation = useCallback(() => {
     setActiveLiveNav(null);
     setLiveNavCameraMode('follow_heading');
+    setLiveNavRawGpsHeading(null);
+    setLiveNavSpeedMps(null);
     setLiveNavRerouting(false);
     setLiveNavGpsWarning(null);
   }, []);
@@ -3294,7 +3369,7 @@ export function DiscoveryWorkspace({
         ? {
             lat: liveNavPosition.lat,
             lng: liveNavPosition.lng,
-            heading: liveNavHeading,
+            heading: fusedLiveNavHeading,
             speedKmh: liveNavSpeedKmh,
             accuracyM: liveNavAccuracyM,
           }
@@ -3315,26 +3390,36 @@ export function DiscoveryWorkspace({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
         };
-        const prevPt = prevLiveNavPosRef.current;
+        const speedMps =
+          typeof pos.coords.speed === 'number' &&
+          Number.isFinite(pos.coords.speed) &&
+          pos.coords.speed >= 0
+            ? pos.coords.speed
+            : null;
+        setLiveNavSpeedMps(speedMps);
+        setLiveNavSpeedKmh(speedMps !== null ? speedMps * 3.6 : null);
+
         if (
           typeof pos.coords.heading === 'number' &&
           Number.isFinite(pos.coords.heading) &&
           pos.coords.heading >= 0
         ) {
-          setLiveNavHeading(pos.coords.heading);
-        } else if (prevPt && haversineDistanceMeters(prevPt, nextPt) >= 4) {
-          setLiveNavHeading(computeBearingDegrees(prevPt, nextPt));
+          setLiveNavRawGpsHeading(pos.coords.heading);
+        } else {
+          setLiveNavRawGpsHeading(null);
+          const prevPt = prevLiveNavPosRef.current;
+          if (
+            prevPt &&
+            speedMps !== null &&
+            speedMps >= 1.2 &&
+            haversineDistanceMeters(prevPt, nextPt) >= 4
+          ) {
+            setLiveNavRawGpsHeading(computeBearingDegrees(prevPt, nextPt));
+          }
         }
         prevLiveNavPosRef.current = nextPt;
         setLiveNavPosition(nextPt);
         setUserLocation(nextPt);
-        setLiveNavSpeedKmh(
-          typeof pos.coords.speed === 'number' &&
-            Number.isFinite(pos.coords.speed) &&
-            pos.coords.speed >= 0
-            ? pos.coords.speed * 3.6
-            : null
-        );
         setLiveNavAccuracyM(pos.coords.accuracy ?? null);
         setLiveNavGpsWarning(null);
       },
@@ -10641,7 +10726,11 @@ export function DiscoveryWorkspace({
                 clearMapLongPressTimer();
               }
             }}
-            className="relative flex-1 min-w-0 w-full h-full min-h-[50vh] lg:min-h-0 overflow-hidden"
+            className={
+              activeLiveNav
+                ? 'fixed inset-0 z-[60] w-full h-[100dvh] overflow-hidden'
+                : 'relative flex-1 min-w-0 w-full h-full min-h-[50vh] lg:min-h-0 overflow-hidden'
+            }
             style={{ backgroundColor: cloudMapConfig.backgroundColor }}
           >
             {/* Non-Blocking Hold-to-Copy Coordinates Toast Confirmation */}
@@ -11684,10 +11773,58 @@ export function DiscoveryWorkspace({
             )}
             </motion.div>
 
-            {/* GOOGLE MAPS OR VECTOR CLOUD STYLE MAP RENDERER */}
+            {/* GOOGLE MAPS OR VECTOR CLOUD STYLE MAP RENDERER (v42g Dual-Engine Auto-Rotate Stage) */}
+            {(() => {
+              const isNativeVectorRotatable = Boolean(
+                activeLiveNav &&
+                  apiKeyAvailable &&
+                  !useVectorStylePreview &&
+                  liveNavVectorRotateSupported &&
+                  cloudMapConfig.mapTypeId === 'roadmap'
+              );
+              const useCssStageRotate = Boolean(
+                activeLiveNav && !isNativeVectorRotatable
+              );
+              const cssStageTransform =
+                useCssStageRotate && liveNavCameraMode === 'follow_heading'
+                  ? `translate(-50%, -50%) translateY(${is3dNav ? '10vh' : '15vh'}) perspective(1000px) rotateX(${is3dNav ? 42 : 0}deg) scale(${is3dNav ? 1.48 : 1}) rotate(${-liveNavHeading}deg)`
+                  : 'translate(-50%, -50%) translateY(0vh) perspective(1000px) rotateX(0deg) scale(1) rotate(0deg)';
+              return (
             <div
-              className={`w-full h-full ${
-                !isSplitScreen && !(isPickNDropOpen && isPndPickerMode)
+              data-testid={activeLiveNav ? 'live-nav-map-stage' : undefined}
+              data-nav-engine={
+                activeLiveNav
+                  ? isNativeVectorRotatable
+                    ? 'vector_native'
+                    : 'css_stage'
+                  : undefined
+              }
+              data-stage-heading={
+                activeLiveNav ? String(Math.round(liveNavHeading)) : undefined
+              }
+              data-stage-3d={
+                activeLiveNav ? (is3dNav ? 'true' : 'false') : undefined
+              }
+              style={
+                useCssStageRotate
+                  ? {
+                      position: 'absolute',
+                      left: '50%',
+                      top: '50%',
+                      width: '220vmax',
+                      height: '220vmax',
+                      transform: cssStageTransform,
+                      transformOrigin: 'center center',
+                      transition:
+                        liveNavCameraMode === 'follow_heading'
+                          ? 'transform 260ms ease-out'
+                          : 'transform 280ms ease-out',
+                      willChange: 'transform',
+                    }
+                  : undefined
+              }
+              className={`${useCssStageRotate ? '' : 'w-full h-full'} ${
+                !activeLiveNav && !isSplitScreen && !(isPickNDropOpen && isPndPickerMode)
                   ? isFullscreenMap
                     ? 'pb-[calc(52px+env(safe-area-inset-bottom,0px))]'
                     : 'pb-[60px]'
@@ -11771,18 +11908,19 @@ export function DiscoveryWorkspace({
                 />
 
                 {/* Step 4F-D2 & Phase 25-B: Zillow-Emulation Real Estate Mode Price Bubbles on Property Polygons */}
-                {realEstatePolygonLabelMarkers}
+                {!activeLiveNav && realEstatePolygonLabelMarkers}
 
                 {/* Phase 63-B: Active Vehicle Rental Stand Hub Pins */}
-                {vehicleStandMarkers}
+                {!activeLiveNav && vehicleStandMarkers}
 
                 {/* In-progress draft vertices for Line, Polygon, or Rectangle */}
-                {draftVertexMarkers}
+                {!activeLiveNav && draftVertexMarkers}
 
                 {/* Custom User-Drawn Point Markers (Draggable & Visually Distinct) */}
-                {customPointMarkers}
+                {!activeLiveNav && customPointMarkers}
 
                 {/* Standard Point Markers with Dynamic Geospatial Clustering (Zillow Price Bubbles in Real Estate Mode) */}
+                {!activeLiveNav && (
                 <ClusteredListingMarkers
                   listings={hideAllListingPins ? [] : clusteredMapListings}
                   selectedListing={selectedClusterMarkerListing}
@@ -11798,9 +11936,10 @@ export function DiscoveryWorkspace({
                   hasValidMapId={hasValidMapId}
                   layoutResizeKey={`${activeLayoutProfile.profile}-${isFullscreenMap ? 'fs' : 'norm'}-${mobileSheetState}`}
                 />
+                )}
 
-                {/* Phase 17 & 25-B: Pulsing "You Are Here" User Location Marker & Directions Route Renderer (with Center-Pin Fallback) */}
-                {userLocation && (
+                {/* Phase 17 & 25-B: Pulsing "You Are Here" User Location Marker (hidden during Live Navigation) */}
+                {userLocation && !activeLiveNav && (
                   <YouAreHereMarker
                     position={userLocation}
                     hasValidMapId={hasValidMapId}
@@ -11842,6 +11981,8 @@ export function DiscoveryWorkspace({
                     liveHeading={liveNavHeading}
                     accuracyMeters={liveNavAccuracyM}
                     cameraMode={liveNavCameraMode}
+                    is3dNav={is3dNav}
+                    isNativeVectorRotatable={isNativeVectorRotatable}
                     onUserPanAway={() => {
                       setLiveNavFollow(false);
                       setLiveNavCameraMode('free_camera');
@@ -11855,6 +11996,7 @@ export function DiscoveryWorkspace({
                   <LiveTrackingMapLayer tracking={activeTrackPayload} />
                 )}
                 {/* Persistent Real Estate Plot Polygons + Smooth Pill <-> Embedded Label Morph + High-Zoom Edge Chips */}
+                {!activeLiveNav && (
                 <RealEstateZoomPolygonsLayer
                   listings={hideAllListingPins ? [] : filteredHubListings}
                   selectedListingId={selectedListingId}
@@ -11865,6 +12007,7 @@ export function DiscoveryWorkspace({
                   onVisiblePolygonIdsChange={handleVisibleZoomPolygonIdsChange}
                   hasValidMapId={hasValidMapId}
                 />
+                )}
                 <MapLayerModeController
                   mode={mapLayerMode}
                   baseMapType={cloudMapConfig.mapTypeId}
@@ -11872,6 +12015,7 @@ export function DiscoveryWorkspace({
                   is3DTilt={is3DTilt}
                   suppressTilt={Boolean(activeLiveNav)}
                 />
+                {!activeLiveNav && (
                 <RealEstateEssentialsOverlayLayer
                   listings={activeDirectoryListings}
                   enabled={
@@ -11880,6 +12024,7 @@ export function DiscoveryWorkspace({
                   }
                   onSelectListing={handleSelectListing}
                 />
+                )}
 
                 {(((isPickNDropOpen || isJourneyStudioOpen) &&
                   (pndPickup || pndDropoff)) ||
@@ -12033,6 +12178,18 @@ export function DiscoveryWorkspace({
                   showPolygon={true}
                   hideBuiltInControls={true}
                   defaultCenter={effectiveDefaultCenter}
+                  isNavigating={Boolean(activeLiveNav)}
+                  liveNavPath={activeLiveNav?.path ?? []}
+                  liveNavPosition={liveNavPosition}
+                  liveNavDestination={activeLiveNav?.destination ?? null}
+                  liveNavHeading={liveNavHeading}
+                  liveNavCameraMode={liveNavCameraMode}
+                  onUserPanStart={() => {
+                    if (liveNavCameraMode !== 'free_camera') {
+                      setLiveNavFollow(false);
+                      setLiveNavCameraMode('free_camera');
+                    }
+                  }}
                 />
                 {activeRouteTarget && !activeLiveNav && !activeTrackTarget && (
                   <RouteRenderer
@@ -12066,8 +12223,10 @@ export function DiscoveryWorkspace({
               </>
             )}
             </div>
+              );
+            })()}
 
-            {/* v42f: Google Maps + Uber Sleek Live Navigation HUD */}
+            {/* v42g: Full-Bleed Dual-Engine Cockpit Live Navigation HUD */}
             {enableLiveNavigation && activeLiveNav && liveNavPosition && (
               <LiveNavigationHud
                 session={activeLiveNav}
@@ -12075,8 +12234,21 @@ export function DiscoveryWorkspace({
                 liveHeading={liveNavHeading}
                 liveSpeedKmh={liveNavSpeedKmh}
                 cameraMode={liveNavCameraMode}
-                vectorRotateSupported={liveNavVectorRotateSupported}
-                isSatellite={isSatelliteOrHybrid}
+                is3dNav={is3dNav}
+                useCssStagePuck={
+                  !(
+                    apiKeyAvailable &&
+                    !useVectorStylePreview &&
+                    liveNavVectorRotateSupported &&
+                    cloudMapConfig.mapTypeId === 'roadmap'
+                  )
+                }
+                currentMapStyle={
+                  (cloudMapConfig.mapTypeId === 'satellite' ||
+                  cloudMapConfig.mapTypeId === 'hybrid'
+                    ? cloudMapConfig.mapTypeId
+                    : 'roadmap') as NavMapStyleId
+                }
                 recalculating={liveNavRerouting}
                 gpsWarning={liveNavGpsWarning}
                 onRecenter={() => {
@@ -12088,15 +12260,14 @@ export function DiscoveryWorkspace({
                     prev === 'overview' ? 'follow_heading' : 'overview'
                   )
                 }
-                onToggleMapStyle={() =>
-                  setMapStyle(
-                    isSatelliteOrHybrid
-                      ? cloudMapConfig.variant === 'dark'
-                        ? 'dark'
-                        : 'roadmap'
-                      : 'satellite'
-                  )
-                }
+                onToggle3dNav={handleToggle3dNav}
+                onSelectMapStyle={(style) => {
+                  if (style === 'roadmap') {
+                    setMapStyle(cloudMapConfig.variant === 'dark' ? 'dark' : 'roadmap');
+                  } else {
+                    setMapStyle(style);
+                  }
+                }}
                 onChangeTravelMode={handleChangeLiveNavTravelMode}
                 onExit={handleExitLiveNavigation}
                 onTelemetrySnapshot={handleLiveNavTelemetrySnap}
