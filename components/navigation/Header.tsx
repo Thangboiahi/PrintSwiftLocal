@@ -1281,7 +1281,7 @@ export function Header({
         data-search-focused={isMounted && isSearchFocused ? 'true' : 'false'}
         data-header-visible={isMounted ? (isHeaderVisible ? 'true' : 'false') : 'true'}
         data-mobile-hidden={isMounted && shouldHideHeaderOnMobile ? 'true' : 'false'}
-        className="relative bg-white/95 dark:bg-slate-950/95 w-full backdrop-blur-md shadow-2xs border-b border-[var(--ps-border)]/80"
+        className="relative bg-[var(--ps-surface)]/95 w-full backdrop-blur-md shadow-2xs border-b border-[var(--ps-border)]/80"
       >
       {/* Unified Header Row 1: Top Logo, Desktop Nav, and Conditional Profile/Guest Auth Bar */}
       <div
@@ -1428,7 +1428,7 @@ export function Header({
                       className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover shrink-0"
                     />
                   ) : (
-                    <div className="flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-blue-100 text-blue-600 text-[11px] font-bold uppercase shrink-0">
+                    <div className="flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-[var(--ps-accent-soft)] text-[var(--ps-accent)] text-[11px] font-bold uppercase shrink-0">
                       {resolvedUserLabel?.charAt(0) || 'U'}
                     </div>
                   )}
@@ -1554,7 +1554,7 @@ export function Header({
                               className="w-10 h-10 rounded-full object-cover shrink-0"
                             />
                           ) : (
-                            <div className="flex items-center justify-center w-10 h-10 rounded-full bg-blue-100 text-blue-600 text-sm font-bold uppercase shrink-0">
+                            <div className="flex items-center justify-center w-10 h-10 rounded-full bg-[var(--ps-accent-soft)] text-[var(--ps-accent)] text-sm font-bold uppercase shrink-0">
                               {resolvedUserLabel?.charAt(0) || 'U'}
                             </div>
                           )}

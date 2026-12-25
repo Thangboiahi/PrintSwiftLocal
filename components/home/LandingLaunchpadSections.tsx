@@ -245,7 +245,7 @@ const SERVICE_LAUNCHER_TILES: Array<{
     subtitle: 'Public services',
     href: '/civic',
     icon: Landmark,
-    tone: 'bg-slate-500/12 text-slate-700 dark:text-slate-300',
+    tone: 'bg-slate-500/12 text-[var(--ps-text)]',
     deckGroup: 'mobility_civic',
   },
   {
@@ -602,14 +602,14 @@ export function HeroAutosuggestSearch({
             placeholder={placeholder}
             aria-label="Search places, dishes, helplines, and services"
             data-testid="landing-hero-search-input"
-            className="h-11 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-10 pr-9 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-theme-primary shadow-xs"
+            className="h-11 w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-10 pr-9 text-sm text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:outline-none focus:ring-2 focus:ring-theme-primary shadow-xs"
           />
           {query && (
             <button
               type="button"
               onClick={() => onQueryChange('')}
               aria-label="Clear hero search"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md inline-flex items-center justify-center text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -631,7 +631,7 @@ export function HeroAutosuggestSearch({
           role="listbox"
           aria-label="Grouped search suggestions"
           data-testid="landing-hero-autosuggest"
-          className="absolute left-0 right-0 top-full mt-2 z-[75] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 text-xs max-h-[380px] overflow-y-auto"
+          className="absolute left-0 right-0 top-full mt-2 z-[75] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl overflow-hidden divide-y divide-[var(--ps-border)] text-xs max-h-[380px] overflow-y-auto"
         >
           {!hasAnySuggestion ? (
             <button
@@ -644,9 +644,9 @@ export function HeroAutosuggestSearch({
                 params.set('q', query.trim());
                 router.push(`/explore?${params.toString()}`);
               }}
-              className="w-full px-4 py-3 text-left flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
+              className="w-full px-4 py-3 text-left flex items-center justify-between gap-2 hover:bg-[var(--ps-surface-alt)] cursor-pointer"
             >
-              <span className="text-slate-700 dark:text-slate-200 font-medium">
+              <span className="text-[var(--ps-text)] font-medium">
                 Search all of {activeHubName} for &ldquo;{query.trim()}&rdquo;
               </span>
               <ArrowRight className="w-3.5 h-3.5 text-theme-primary shrink-0" />
@@ -667,13 +667,13 @@ export function HeroAutosuggestSearch({
                         setIsOpen(false);
                         router.push(item.href);
                       }}
-                      className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 dark:text-white truncate">
+                        <div className="font-semibold text-[var(--ps-text)] truncate">
                           {item.title}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
                           {item.subtitle}
                         </div>
                       </div>
@@ -709,10 +709,10 @@ export function HeroAutosuggestSearch({
                       <div className="flex items-center gap-2 min-w-0">
                         <HeartPulse className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 dark:text-white truncate">
+                          <div className="font-semibold text-[var(--ps-text)] truncate">
                             {item.title}
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate">
+                          <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
                             {item.locality}
                             {item.primaryPhone ? ` · ${item.primaryPhone}` : ''}
                           </div>
@@ -740,17 +740,17 @@ export function HeroAutosuggestSearch({
                         setIsOpen(false);
                         router.push(item.href);
                       }}
-                      className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 dark:text-white truncate">
+                        <div className="font-semibold text-[var(--ps-text)] truncate">
                           {item.title}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
+                        <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
                           {item.subtitle}
                         </div>
                       </div>
-                      <span className="font-bold text-slate-900 dark:text-white tabular-nums shrink-0">
+                      <span className="font-bold text-[var(--ps-text)] tabular-nums shrink-0">
                         {item.priceLabel}
                       </span>
                     </button>
@@ -772,13 +772,13 @@ export function HeroAutosuggestSearch({
                         setIsOpen(false);
                         router.push(item.href);
                       }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
                     >
-                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ps-text)]">
                         <MapPin className="w-3.5 h-3.5 text-theme-primary shrink-0" />
                         <span>{item.label}</span>
                       </span>
-                      <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
+                      <ArrowRight className="w-3 h-3 text-[var(--ps-text-muted)] shrink-0" />
                     </button>
                   ))}
                 </div>
@@ -987,17 +987,12 @@ export function HubServiceLauncherAndCivicStrip({
                   onClick={() => setActiveContainerSlug(container.slug)}
                   className={`inline-flex min-h-[44px] sm:min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all cursor-pointer ${
                     active
-                      ? 'text-white shadow-2xs'
+                      ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-2xs'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)]/50 hover:text-[var(--ps-text)]'
                   }`}
-                  style={
-                    active
-                      ? { backgroundColor: container.accent_color || 'var(--ps-accent)' }
-                      : undefined
-                  }
                 >
                   <TabIcon
-                    className="h-3.5 w-3.5 shrink-0"
+                    className={`h-3.5 w-3.5 shrink-0 ${!active ? 'dd-accent-icon' : ''}`}
                     style={
                       !active ? { color: container.accent_color } : undefined
                     }
@@ -1087,10 +1082,10 @@ export function HubServiceLauncherAndCivicStrip({
                       })
                     }
                     style={tintedStyle}
-                    className={`group h-full rounded-2xl border p-3 flex flex-col items-start gap-2 hover:border-[var(--ps-accent)]/50 transition-colors ${styleClass}`}
+                    className={`group h-full rounded-2xl border p-3 flex flex-col items-start gap-2 hover:border-[var(--ps-accent)]/50 transition-colors ${item.container_style === 'tinted' ? 'dd-accent-card' : ''} ${styleClass}`}
                   >
                     <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                      className="dd-accent-box w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
                       style={{
                         backgroundColor: `${item.accent_color}1A`,
                         color: item.accent_color,
@@ -1225,7 +1220,7 @@ export function HubServiceLauncherAndCivicStrip({
                     className="inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors whitespace-nowrap"
                   >
                     <Icon
-                      className="h-3 w-3 shrink-0"
+                      className="dd-accent-icon h-3 w-3 shrink-0"
                       style={{ color: chip.accent_color }}
                       aria-hidden="true"
                     />
@@ -1485,11 +1480,11 @@ export function HubVerticalSpotlights({
         >
           <div className="flex items-end justify-between gap-3">
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-[var(--ps-text)] flex items-center gap-2">
                 <UtensilsCrossed className="w-5 h-5 text-orange-500" />
                 <span>Order Local Food &amp; Daily Shops</span>
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-[var(--ps-text-muted)] mt-0.5">
                 Live kitchens &amp; stocked neighborhood storefronts in {activeHubName}.
               </p>
             </div>
@@ -1608,11 +1603,11 @@ export function HubVerticalSpotlights({
         >
           <div className="flex items-end justify-between gap-3">
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-[var(--ps-text)] flex items-center gap-2">
                 <Calendar className="w-5 h-5 text-emerald-500" />
                 <span>Book Turfs, Halls &amp; Stays</span>
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-[var(--ps-text-muted)] mt-0.5">
                 Instant slot bookings &amp; verified rooms across {activeHubName}.
               </p>
             </div>
@@ -1748,11 +1743,11 @@ export function HubVerticalSpotlights({
         >
           <div className="flex items-end justify-between gap-3">
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-[var(--ps-text)] flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-violet-500" />
                 <span>Featured Verified Properties</span>
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-[var(--ps-text-muted)] mt-0.5">
                 Fresh 30-day verified rentals, homes &amp; plots in {activeHubName}.
               </p>
             </div>

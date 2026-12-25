@@ -1,11 +1,14 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Armchair,
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
   Bus,
   CalendarDays,
   CheckCircle2,
@@ -46,8 +49,6 @@ import {
 } from '@/components/payments/OfflinePaymentStrip';
 import { getTodayIstYmd } from '@/lib/bookings/client-helpers';
 import {
-  BUS_SEAT_LAYOUT_DEFAULT_COUNTS,
-  BUS_SEAT_LAYOUT_LABELS,
   BUS_VEHICLE_CATEGORY_LABELS,
   DESTINATION_CITY_PRESETS,
   buildBusSeatLayoutGrid,
@@ -71,7 +72,21 @@ import {
   type SeatMatrixPresetKey,
   type SeatPricingMode,
 } from '@/lib/bookings/bus-types';
-import { SeatMatrixBuilder } from '@/components/workspaces/bookings/SeatMatrixBuilder';
+import {
+  ROUTE_MODAL_STEPS,
+  validateRouteForm,
+  type RouteModalStepId,
+  type RouteSeatConfigMode,
+} from '@/lib/bookings/validate-route-form';
+import {
+  parseSeatLayout,
+  seatLayoutToMatrixCells,
+  type SeatLayout,
+} from '@/lib/vehicles/seat-matrix';
+import {
+  SeatMatrixBuilder,
+  findDuplicateSeatLabels,
+} from '@/components/workspaces/bookings/SeatMatrixBuilder';
 import { isRealHubUuid } from '@/lib/config/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
@@ -92,25 +107,33 @@ export interface OwnerBusRoutesManagerProps {
   }) => void;
 }
 
-const VEHICLE_CATEGORY_OPTIONS: CustomSelectOption[] = (
-  Object.entries(BUS_VEHICLE_CATEGORY_LABELS) as Array<[BusVehicleCategory, string]>
-).map(([value, label]) => ({ value, label }));
+const CUSTOM_STOP_VALUE = '__custom_stop__';
 
-const SEAT_LAYOUT_OPTIONS: CustomSelectOption[] = (
-  Object.entries(BUS_SEAT_LAYOUT_LABELS) as Array<[BusSeatLayout, string]>
-).map(([value, label]) => ({ value, label }));
-
-const DESTINATION_OPTIONS: CustomSelectOption[] = DESTINATION_CITY_PRESETS.map(
-  (city) => ({ value: city, label: city })
-);
-
-const ORIGIN_OPTIONS: CustomSelectOption[] = [
-  { value: 'Churachandpur (Lamka)', label: 'Churachandpur (Lamka)' },
-  { value: 'Imphal', label: 'Imphal' },
-  { value: 'Aizawl', label: 'Aizawl' },
-  { value: 'Silchar', label: 'Silchar' },
-  { value: 'Guwahati', label: 'Guwahati' },
+const REGIONAL_STOP_PRESETS = [
+  'Churachandpur (Lamka)',
+  'Lamka Bus Stand',
+  'Imphal',
+  'Aizawl',
+  'Sairang Railway Station',
+  'Lengpui Airport',
+  'Silchar',
+  'Shillong',
+  'Guwahati',
+  ...DESTINATION_CITY_PRESETS,
 ];
+
+function mapVehicleCategoryToBusCategory(raw?: string | null): BusVehicleCategory {
+  const s = String(raw || '').toLowerCase();
+  if (s.includes('sumo') || s.includes('bolero') || s.includes('cruiser') || s.includes('taxi')) {
+    return 'sumo_cruiser';
+  }
+  if (s.includes('winger') || s.includes('van') || s.includes('tempo')) {
+    return 'winger_van';
+  }
+  if (s.includes('sleeper')) return 'semi_sleeper';
+  if (s.includes('non_ac') || s.includes('non-ac')) return 'non_ac_bus';
+  return 'ac_bus';
+}
 
 const CLOCK_TIME_OPTIONS: CustomSelectOption[] = Array.from({ length: 48 }).map(
   (_, idx) => {
@@ -120,15 +143,6 @@ const CLOCK_TIME_OPTIONS: CustomSelectOption[] = Array.from({ length: 48 }).map(
     return { value: val, label: formatClockTime12h(val) };
   }
 );
-
-const AMENITY_PRESETS = [
-  'AC',
-  'Charging Port',
-  'Luggage Rack',
-  'Water Bottle',
-  'Pushback Seats',
-  'GPS Tracking',
-];
 
 function getTicketStatusPill(status: string): { label: string; cls: string } {
   switch (status) {
@@ -174,13 +188,22 @@ export function OwnerBusRoutesManager({
   onNotice,
 }: OwnerBusRoutesManagerProps) {
   const isHydrated = useHydrated();
-  const { activeHub, hubLocalities } = useAppConfig();
+  const { activeHub, hubLocalities, hubs } = useAppConfig();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const todayYmd = useMemo(() => getTodayIstYmd(), []);
 
   const [routes, setRoutes] = useState<BusRouteRecord[]>([]);
   const [schedules, setSchedules] = useState<BusScheduleRecord[]>([]);
   const [tickets, setTickets] = useState<BusTicketBookingRecord[]>([]);
+  const [parentVehicle, setParentVehicle] = useState<{
+    id: string;
+    title: string;
+    vehicle_category: string | null;
+    stand_locality: string | null;
+    features: string[];
+    seat_layout_json: SeatLayout | null;
+    total_seats: number;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [migrationMissing, setMigrationMissing] = useState(false);
   const [bulkRouteTarget, setBulkRouteTarget] = useState<BusRouteRecord | null>(null);
@@ -203,9 +226,25 @@ export function OwnerBusRoutesManager({
     !effectiveFleetEnabled ||
     (resolvedFleetLimit !== null && routes.length >= resolvedFleetLimit);
 
-  // Route Modal State
+  // 3-Step Route Modal State (v42e)
   const [isRouteModalOpen, setIsRouteModalOpen] = useState(false);
+  const [routeModalStep, setRouteModalStep] = useState<RouteModalStepId>('route');
+  const [attemptedRouteSteps, setAttemptedRouteSteps] = useState<Record<RouteModalStepId, boolean>>({
+    route: false,
+    stops: false,
+    seats: false,
+  });
+  const [submitAllRouteAttempted, setSubmitAllRouteAttempted] = useState(false);
+  const [touchedRouteFields, setTouchedRouteFields] = useState<Record<string, boolean>>({});
+  const [routeFormSnapshot, setRouteFormSnapshot] = useState('');
+  const routeNeedsSnapshotRef = useRef(false);
+  const routeModalBodyRef = useRef<HTMLDivElement | null>(null);
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
+  const [seatConfigMode, setSeatConfigMode] = useState<RouteSeatConfigMode>('custom_matrix');
+  const [autoCreateReturnLeg, setAutoCreateReturnLeg] = useState(false);
+  const [showCustomOrigin, setShowCustomOrigin] = useState(false);
+  const [showCustomDest, setShowCustomDest] = useState(false);
+  const [editingWaypointIdx, setEditingWaypointIdx] = useState<number | null>(null);
   const [routeForm, setRouteForm] = useState<{
     route_name: string;
     origin_city: string;
@@ -218,9 +257,10 @@ export function OwnerBusRoutesManager({
     seat_matrix_json: SeatMatrixCell[];
     total_seats: string;
     base_fare_inr: string;
-    estimated_duration_mins: string;
+    duration_hours: string;
+    duration_mins: string;
     boarding_points: BusRoutePoint[];
-    dropping_points_text: string;
+    dropping_points: BusRoutePoint[];
     waypoints: BusRouteWaypoint[];
     amenities: string[];
     is_active: boolean;
@@ -238,11 +278,12 @@ export function OwnerBusRoutesManager({
       seat_matrix_json: initialMatrix.cells,
       total_seats: '32',
       base_fare_inr: '350',
-      estimated_duration_mins: '150',
+      duration_hours: '2',
+      duration_mins: '30',
       boarding_points: [],
-      dropping_points_text: 'ISBT Khuman Lampak, Keishampat',
+      dropping_points: [],
       waypoints: [],
-      amenities: ['Luggage Rack'],
+      amenities: [],
       is_active: true,
     };
   });
@@ -251,6 +292,8 @@ export function OwnerBusRoutesManager({
   const [newWaypointFare, setNewWaypointFare] = useState('');
   const [newBoardingLocality, setNewBoardingLocality] = useState('');
   const [newBoardingLandmark, setNewBoardingLandmark] = useState('');
+  const [newDroppingName, setNewDroppingName] = useState('');
+  const [newDroppingLandmark, setNewDroppingLandmark] = useState('');
   const [isSavingRoute, setIsSavingRoute] = useState(false);
 
   // Schedule Modal State
@@ -325,7 +368,7 @@ export function OwnerBusRoutesManager({
     setIsLoading(true);
     setMigrationMissing(false);
     try {
-      const [routesRes, schedRes, ticketsRes] = await Promise.all([
+      const [routesRes, schedRes, ticketsRes, parentVehRes] = await Promise.all([
         supabase
           .from('bus_routes')
           .select('*')
@@ -345,7 +388,29 @@ export function OwnerBusRoutesManager({
           .eq(ownerFilterCol, ownerFilterVal)
           .order('created_at', { ascending: false })
           .limit(80),
+        vehicleListingId
+          ? supabase
+              .from('vehicle_listings')
+              .select('id, title, vehicle_category, stand_locality, features, seat_layout_json, total_seats')
+              .eq('id', vehicleListingId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
       ]);
+
+      if (parentVehRes?.data) {
+        const pv = parentVehRes.data as Record<string, unknown>;
+        setParentVehicle({
+          id: String(pv.id),
+          title: String(pv.title || listingTitle),
+          vehicle_category: pv.vehicle_category ? String(pv.vehicle_category) : null,
+          stand_locality: pv.stand_locality ? String(pv.stand_locality) : null,
+          features: Array.isArray(pv.features) ? pv.features.map(String) : [],
+          seat_layout_json: parseSeatLayout(pv.seat_layout_json),
+          total_seats: Number(pv.total_seats || 0),
+        });
+      } else {
+        setParentVehicle(null);
+      }
 
       if (
         routesRes.error?.code === '42P01' ||
@@ -506,11 +571,49 @@ export function OwnerBusRoutesManager({
     void loadBusOperations();
   }, [loadBusOperations]);
 
+  const buildVehicleInheritedMatrix = useCallback(
+    (fare: number) => {
+      if (!parentVehicle?.seat_layout_json) return null;
+      const converted = seatLayoutToMatrixCells(parentVehicle.seat_layout_json, fare);
+      return {
+        rows: converted.rows,
+        cols: converted.cols,
+        cells: converted.cells.map((c) => ({
+          row: c.row,
+          col: c.col,
+          cell_type: c.cell_type,
+          seat_label: c.seat_label,
+          price_inr: c.cell_type === 'seat' ? Math.max(0, Math.round(fare)) : 0,
+        })),
+      };
+    },
+    [parentVehicle]
+  );
+
   const openRouteModal = (route?: BusRouteRecord) => {
+    setNewWaypointName('');
+    setNewWaypointOffset('60');
+    setNewWaypointFare('');
     setNewBoardingLocality('');
     setNewBoardingLandmark('');
+    setNewDroppingName('');
+    setNewDroppingLandmark('');
+    setEditingWaypointIdx(null);
+    setRouteModalStep('route');
+    setAttemptedRouteSteps({ route: false, stops: false, seats: false });
+    setSubmitAllRouteAttempted(false);
+    setTouchedRouteFields({});
+    setShowCustomOrigin(false);
+    setShowCustomDest(false);
+    setAutoCreateReturnLeg(false);
+    setRouteFormSnapshot('');
+    routeNeedsSnapshotRef.current = true;
+
     if (route) {
       setEditingRouteId(route.id);
+      const totalMins = Math.max(15, Number(route.estimated_duration_mins || 150));
+      const hrs = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
       const presetKey: SeatMatrixPresetKey =
         route.seat_layout === '2x1_24' ||
         route.seat_layout === 'sumo_10' ||
@@ -525,6 +628,11 @@ export function OwnerBusRoutesManager({
       const resolvedMode: SeatPricingMode = effectiveSeatBuilderEnabled
         ? route.seat_pricing_mode || 'per_seat'
         : 'per_person';
+      setSeatConfigMode(
+        resolvedMode === 'per_person' || !effectiveSeatBuilderEnabled
+          ? 'per_person'
+          : 'custom_matrix'
+      );
       setRouteForm({
         route_name: route.route_name,
         origin_city: route.origin_city,
@@ -537,9 +645,10 @@ export function OwnerBusRoutesManager({
         seat_matrix_json: existingCells,
         total_seats: String(route.total_seats),
         base_fare_inr: String(route.base_fare_inr),
-        estimated_duration_mins: String(route.estimated_duration_mins || 150),
+        duration_hours: String(hrs),
+        duration_mins: String(mins),
         boarding_points: [...route.boarding_points],
-        dropping_points_text: route.dropping_points.map((p) => p.name).join(', '),
+        dropping_points: [...route.dropping_points],
         waypoints: normalizeBusRouteWaypoints(route.waypoints),
         amenities: [...route.amenities],
         is_active: route.is_active,
@@ -560,26 +669,44 @@ export function OwnerBusRoutesManager({
         return;
       }
       setEditingRouteId(null);
-      const built = generatePresetSeatMatrix('2x2_32', 350);
+      const defaultOrigin = activeHub?.name || 'Churachandpur (Lamka)';
+      const defaultDest = defaultOrigin.toLowerCase().includes('imphal')
+        ? 'Churachandpur (Lamka)'
+        : 'Imphal';
+      const inherited = effectiveSeatBuilderEnabled
+        ? buildVehicleInheritedMatrix(350)
+        : null;
+      const built = inherited || generatePresetSeatMatrix('2x2_32', 350);
+      const seatCount = built.cells.filter((c) => c.cell_type === 'seat').length;
+      setSeatConfigMode(
+        !effectiveSeatBuilderEnabled
+          ? 'per_person'
+          : inherited
+            ? 'inherit_vehicle'
+            : 'custom_matrix'
+      );
       setRouteForm({
-        route_name: `${listingTitle} · Lamka → Imphal`,
-        origin_city: 'Churachandpur (Lamka)',
-        destination_city: 'Imphal',
-        vehicle_category: 'ac_bus',
+        route_name: `${defaultOrigin} → ${defaultDest}`,
+        origin_city: defaultOrigin,
+        destination_city: defaultDest,
+        vehicle_category: mapVehicleCategoryToBusCategory(parentVehicle?.vehicle_category),
         seat_layout: effectiveSeatBuilderEnabled ? '2x2_32' : 'counter_quota',
         seat_pricing_mode: effectiveSeatBuilderEnabled ? 'per_seat' : 'per_person',
         seat_matrix_rows: built.rows,
         seat_matrix_cols: built.cols,
         seat_matrix_json: built.cells,
-        total_seats: effectiveSeatBuilderEnabled ? '32' : '10',
+        total_seats: effectiveSeatBuilderEnabled
+          ? String(seatCount || parentVehicle?.total_seats || 32)
+          : String(parentVehicle?.total_seats || 10),
         base_fare_inr: '350',
-        estimated_duration_mins: '150',
-        boarding_points: [
-          { name: 'Lamka Main Stand (Tedim Road)', landmark: 'Police Station Gate' },
-        ],
-        dropping_points_text: 'ISBT Khuman Lampak, Keishampat',
+        duration_hours: '2',
+        duration_mins: '30',
+        boarding_points: parentVehicle?.stand_locality
+          ? [{ name: parentVehicle.stand_locality }]
+          : [],
+        dropping_points: [],
         waypoints: [],
-        amenities: ['Luggage Rack'],
+        amenities: parentVehicle?.features ? [...parentVehicle.features] : [],
         is_active: true,
       });
     }
@@ -646,9 +773,258 @@ export function OwnerBusRoutesManager({
     }
   };
 
+  const markRouteTouched = useCallback((field: string) => {
+    setTouchedRouteFields((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+  }, []);
+
+  // Build normalized draft key so initial open NEVER shows "Unsaved edits"
+  const routeFormDraftKey = useMemo(
+    () =>
+      JSON.stringify({
+        editingRouteId: editingRouteId || 'new',
+        route_name: routeForm.route_name.trim(),
+        origin_city: routeForm.origin_city.trim(),
+        destination_city: routeForm.destination_city.trim(),
+        seatConfigMode,
+        seat_pricing_mode: routeForm.seat_pricing_mode,
+        seat_matrix_rows: routeForm.seat_matrix_rows,
+        seat_matrix_cols: routeForm.seat_matrix_cols,
+        seat_matrix_json: routeForm.seat_matrix_json,
+        total_seats: String(routeForm.total_seats).trim(),
+        base_fare_inr: String(routeForm.base_fare_inr).trim(),
+        duration_hours: String(routeForm.duration_hours).trim(),
+        duration_mins: String(routeForm.duration_mins).trim(),
+        boarding_points: routeForm.boarding_points,
+        dropping_points: routeForm.dropping_points,
+        waypoints: routeForm.waypoints,
+        autoCreateReturnLeg,
+        is_active: routeForm.is_active,
+      }),
+    [editingRouteId, routeForm, seatConfigMode, autoCreateReturnLeg]
+  );
+
+  useEffect(() => {
+    if (!isRouteModalOpen) {
+      routeNeedsSnapshotRef.current = false;
+      if (routeFormSnapshot !== '') setRouteFormSnapshot('');
+      return;
+    }
+    if (routeNeedsSnapshotRef.current) {
+      routeNeedsSnapshotRef.current = false;
+      const frame = window.requestAnimationFrame(() => {
+        setRouteFormSnapshot(routeFormDraftKey);
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    if (routeFormSnapshot === '') {
+      setRouteFormSnapshot(routeFormDraftKey);
+    }
+  }, [isRouteModalOpen, routeFormSnapshot, routeFormDraftKey]);
+
+  const isRouteFormDirty =
+    isRouteModalOpen &&
+    routeFormSnapshot !== '' &&
+    routeFormDraftKey !== routeFormSnapshot;
+
+  // Dynamic searchable city/stop options (ALWAYS includes current origin/dest so saved custom routes never appear blank)
+  const buildStopSelectOptions = useCallback(
+    (currentVal: string): CustomSelectOption[] => {
+      const seen = new Set<string>();
+      const out: CustomSelectOption[] = [];
+      const add = (val: string, desc?: string) => {
+        const clean = val.trim();
+        if (!clean) return;
+        const key = clean.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push({ value: clean, label: clean, description: desc });
+      };
+      if (currentVal.trim()) add(currentVal.trim(), 'Current route stop');
+      for (const h of hubs || []) {
+        add(h.name, h.state || 'Configured hub');
+      }
+      for (const preset of REGIONAL_STOP_PRESETS) {
+        add(preset);
+      }
+      out.push({
+        value: CUSTOM_STOP_VALUE,
+        label: '+ Custom city / stop…',
+        description: 'Enter any stand, junction, station, or town',
+      });
+      return out;
+    },
+    [hubs]
+  );
+
+  const originSelectOptions = useMemo(
+    () => buildStopSelectOptions(routeForm.origin_city),
+    [buildStopSelectOptions, routeForm.origin_city]
+  );
+  const destSelectOptions = useMemo(
+    () => buildStopSelectOptions(routeForm.destination_city),
+    [buildStopSelectOptions, routeForm.destination_city]
+  );
+
+  // Match Origin against configured active hub to decide LocalityTreeSelect vs custom landmark chip adder
+  const isOriginConfiguredHub = useMemo(() => {
+    const o = routeForm.origin_city.trim().toLowerCase();
+    if (!o || !hubLocalities || hubLocalities.length === 0) return false;
+    const activeName = (activeHub?.name || '').toLowerCase();
+    if (activeName && (o.includes(activeName.split(' ')[0]) || activeName.includes(o))) {
+      return true;
+    }
+    return o.includes('lamka') || o.includes('churachandpur');
+  }, [routeForm.origin_city, activeHub?.name, hubLocalities]);
+
+  const routeValidation = useMemo(
+    () =>
+      validateRouteForm({
+        routeName: routeForm.route_name,
+        originCity: routeForm.origin_city,
+        destinationCity: routeForm.destination_city,
+        baseFareInr: routeForm.base_fare_inr,
+        durationHours: routeForm.duration_hours,
+        durationMins: routeForm.duration_mins,
+        waypoints: routeForm.waypoints,
+        seatConfigMode,
+        pricingMode: routeForm.seat_pricing_mode,
+        seatCells: routeForm.seat_matrix_json,
+        totalSeats: routeForm.total_seats,
+        hasSeatBuilderAccess: effectiveSeatBuilderEnabled,
+      }),
+    [routeForm, seatConfigMode, effectiveSeatBuilderEnabled]
+  );
+
+  const routeMatrixDupes = useMemo(
+    () => findDuplicateSeatLabels(routeForm.seat_matrix_json),
+    [routeForm.seat_matrix_json]
+  );
+
+  const showRouteFieldError = useCallback(
+    (step: RouteModalStepId, field: string): string | null => {
+      if (
+        submitAllRouteAttempted ||
+        attemptedRouteSteps[step] ||
+        touchedRouteFields[field]
+      ) {
+        return routeValidation.fieldErrors[field] || null;
+      }
+      return null;
+    },
+    [
+      submitAllRouteAttempted,
+      attemptedRouteSteps,
+      touchedRouteFields,
+      routeValidation.fieldErrors,
+    ]
+  );
+
+  const scrollToFirstRouteError = useCallback(() => {
+    window.setTimeout(() => {
+      const container = routeModalBodyRef.current;
+      if (!container) return;
+      const errEl = container.querySelector('[data-field-error="true"]') as HTMLElement | null;
+      if (errEl) {
+        errEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        container.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }, 60);
+  }, []);
+
+  const handleNextRouteStep = useCallback(() => {
+    const order: RouteModalStepId[] = ['route', 'stops', 'seats'];
+    const idx = order.indexOf(routeModalStep);
+    const errs = routeValidation.stepErrors[routeModalStep];
+    if (errs.length > 0) {
+      setAttemptedRouteSteps((prev) => ({ ...prev, [routeModalStep]: true }));
+      toast.error(errs[0]);
+      scrollToFirstRouteError();
+      return;
+    }
+    if (idx >= 0 && idx < order.length - 1) {
+      setRouteModalStep(order[idx + 1]);
+      routeModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [routeModalStep, routeValidation.stepErrors, scrollToFirstRouteError]);
+
+  const handlePrevRouteStep = useCallback(() => {
+    const order: RouteModalStepId[] = ['route', 'stops', 'seats'];
+    const idx = order.indexOf(routeModalStep);
+    if (idx > 0) {
+      setRouteModalStep(order[idx - 1]);
+      routeModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [routeModalStep]);
+
+  const handleRouteSubmitAttempt = useCallback(() => {
+    setSubmitAllRouteAttempted(true);
+    setAttemptedRouteSteps({ route: true, stops: true, seats: true });
+    if (routeValidation.firstInvalidStep) {
+      setRouteModalStep(routeValidation.firstInvalidStep);
+      toast.error(routeValidation.allErrors[0] || 'Please fix highlighted fields.');
+      scrollToFirstRouteError();
+    }
+  }, [routeValidation.firstInvalidStep, routeValidation.allErrors, scrollToFirstRouteError]);
+
+  const handleRequestCloseRouteModal = async () => {
+    if (isSavingRoute) return;
+    if (isRouteFormDirty) {
+      const ok = await confirm({
+        title: 'Discard unsaved route changes?',
+        description: 'Closing now will discard your unsaved edits on this route.',
+        confirmLabel: 'Discard Changes',
+        cancelLabel: 'Keep Editing',
+        variant: 'danger',
+      });
+      if (!ok) return;
+    }
+    setIsRouteModalOpen(false);
+    setRouteFormSnapshot('');
+  };
+
+  const handleSwapOriginDest = () => {
+    setRouteForm((prev) => {
+      const nextOrigin = prev.destination_city;
+      const nextDest = prev.origin_city;
+      const autoTitle =
+        !editingRouteId && nextOrigin && nextDest
+          ? `${nextOrigin} → ${nextDest}`
+          : prev.route_name;
+      return {
+        ...prev,
+        origin_city: nextOrigin,
+        destination_city: nextDest,
+        route_name: autoTitle,
+      };
+    });
+  };
+
+  const handleApplyRouteBaseFareToSeats = () => {
+    const fare = Math.max(0, Math.round(Number(routeForm.base_fare_inr || 0)));
+    setRouteForm((prev) => ({
+      ...prev,
+      seat_matrix_json: prev.seat_matrix_json.map((c) =>
+        c.cell_type === 'seat' ? { ...c, price_inr: fare } : c
+      ),
+    }));
+    toast.success(`Applied ₹${fare} to all passenger seats.`);
+  };
+
   const handleAddWaypoint = () => {
     const cleanName = newWaypointName.trim();
-    if (!cleanName) return;
+    if (!cleanName) {
+      toast.error('Enter a stop name for the waypoint.');
+      return;
+    }
+    if (
+      routeForm.waypoints.some(
+        (w) => w.stop_name.trim().toLowerCase() === cleanName.toLowerCase()
+      )
+    ) {
+      toast.error('That waypoint stop is already in the list.');
+      return;
+    }
     const offset = Math.max(0, Math.round(Number(newWaypointOffset || 0)));
     const segRaw = newWaypointFare.trim();
     const segFare = segRaw ? Math.max(0, Math.round(Number(segRaw))) : null;
@@ -666,6 +1042,7 @@ export function OwnerBusRoutesManager({
       ],
     }));
     setNewWaypointName('');
+    setNewWaypointOffset(String(offset + 30));
     setNewWaypointFare('');
   };
 
@@ -682,14 +1059,20 @@ export function OwnerBusRoutesManager({
   const handleAddBoardingPoint = () => {
     const cleanName = newBoardingLocality.trim();
     if (!cleanName || cleanName === 'all') {
-      toast.error('Select a Lamka locality for the boarding point.');
+      toast.error(
+        isOriginConfiguredHub
+          ? `Select a ${routeForm.origin_city} locality for the boarding point.`
+          : 'Enter a boarding point / counter name.'
+      );
       return;
     }
-    const matchedLoc = (hubLocalities || []).find(
-      (l) =>
-        l.display_name.toLowerCase() === cleanName.toLowerCase() ||
-        l.slug.toLowerCase() === cleanName.toLowerCase()
-    );
+    const matchedLoc = isOriginConfiguredHub
+      ? (hubLocalities || []).find(
+          (l) =>
+            l.display_name.toLowerCase() === cleanName.toLowerCase() ||
+            l.slug.toLowerCase() === cleanName.toLowerCase()
+        )
+      : undefined;
     if (
       routeForm.boarding_points.some(
         (p) => p.name.toLowerCase() === cleanName.toLowerCase()
@@ -713,6 +1096,39 @@ export function OwnerBusRoutesManager({
     setNewBoardingLandmark('');
   };
 
+  const handleAddDroppingPoint = () => {
+    const cleanName = newDroppingName.trim();
+    if (!cleanName) {
+      toast.error('Enter a dropping point / counter name.');
+      return;
+    }
+    if (
+      routeForm.dropping_points.some(
+        (p) => p.name.toLowerCase() === cleanName.toLowerCase()
+      )
+    ) {
+      toast.info('That dropping point is already added.');
+      return;
+    }
+    setRouteForm((prev) => ({
+      ...prev,
+      dropping_points: [
+        ...prev.dropping_points,
+        {
+          name: cleanName,
+          landmark: newDroppingLandmark.trim() || undefined,
+        },
+      ],
+    }));
+    setNewDroppingName('');
+    setNewDroppingLandmark('');
+  };
+
+  const editingRouteRecord = useMemo(
+    () => (editingRouteId ? routes.find((r) => r.id === editingRouteId) || null : null),
+    [editingRouteId, routes]
+  );
+
   const handleSaveRoute = async () => {
     if (!editingRouteId && isRouteCapReached) {
       emitNotice(
@@ -723,21 +1139,16 @@ export function OwnerBusRoutesManager({
       );
       return;
     }
-    if (routeForm.route_name.trim().length < 2) {
-      emitNotice('error', 'Route name is required.');
+    if (routeValidation.allErrors.length > 0) {
+      handleRouteSubmitAttempt();
       return;
     }
     setIsSavingRoute(true);
     try {
-      const droppingPoints: BusRoutePoint[] = routeForm.dropping_points_text
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((name) => ({ name }));
-
-      const effectivePricingMode: SeatPricingMode = effectiveSeatBuilderEnabled
-        ? routeForm.seat_pricing_mode
-        : 'per_person';
+      const effectivePricingMode: SeatPricingMode =
+        !effectiveSeatBuilderEnabled || seatConfigMode === 'per_person'
+          ? 'per_person'
+          : 'per_seat';
       const activeSeatsFromMatrix =
         effectivePricingMode === 'per_seat' && routeForm.seat_matrix_json.length > 0
           ? routeForm.seat_matrix_json.filter((c) => c.cell_type === 'seat').length
@@ -746,6 +1157,13 @@ export function OwnerBusRoutesManager({
         activeSeatsFromMatrix > 0
           ? activeSeatsFromMatrix
           : Math.max(1, Math.min(80, Number(routeForm.total_seats || 32)));
+      const computedDurationMins = Math.max(
+        15,
+        Math.round(
+          Number(routeForm.duration_hours || 0) * 60 +
+            Number(routeForm.duration_mins || 0)
+        )
+      );
 
       const resolvedHubId = isRealHubUuid(hubId)
         ? hubId
@@ -753,34 +1171,43 @@ export function OwnerBusRoutesManager({
           ? activeHub!.id
           : null;
 
+      // Inherit parent vehicle features & category cleanly (single source of truth)
+      const inheritedAmenities =
+        parentVehicle && parentVehicle.features.length > 0
+          ? parentVehicle.features
+          : routeForm.amenities;
+      const resolvedCategory: BusVehicleCategory = parentVehicle?.vehicle_category
+        ? mapVehicleCategoryToBusCategory(parentVehicle.vehicle_category)
+        : routeForm.vehicle_category;
+
       const basePayload = {
         listing_id: listingId || null,
         vehicle_listing_id: vehicleListingId || null,
         hub_id: resolvedHubId,
         route_name: routeForm.route_name.trim(),
-        origin_city: routeForm.origin_city.trim() || 'Churachandpur (Lamka)',
-        destination_city: routeForm.destination_city.trim() || 'Imphal',
-        vehicle_category: routeForm.vehicle_category,
+        origin_city: routeForm.origin_city.trim(),
+        destination_city: routeForm.destination_city.trim(),
+        vehicle_category: resolvedCategory,
         seat_layout:
           effectivePricingMode === 'per_person'
             ? 'counter_quota'
             : routeForm.seat_layout,
         total_seats: computedTotalSeats,
         base_fare_inr: Math.max(0, Number(routeForm.base_fare_inr || 0)),
-        estimated_duration_mins: Math.max(
-          15,
-          Number(routeForm.estimated_duration_mins || 150)
-        ),
+        estimated_duration_mins: computedDurationMins,
         boarding_points: routeForm.boarding_points,
-        dropping_points: droppingPoints,
-        amenities: routeForm.amenities,
+        dropping_points: routeForm.dropping_points,
+        amenities: inheritedAmenities,
         is_active: routeForm.is_active,
         updated_at: new Date().toISOString(),
       };
 
+      const cleanWaypoints = routeForm.waypoints.filter(
+        (w) => w.stop_name.trim().length > 0
+      );
       const fullPayload = {
         ...basePayload,
-        waypoints: routeForm.waypoints.filter((w) => w.stop_name.trim().length > 0),
+        waypoints: cleanWaypoints,
         seat_pricing_mode: effectivePricingMode,
         seat_matrix_rows: Math.max(1, Math.min(20, routeForm.seat_matrix_rows || 8)),
         seat_matrix_cols: Math.max(1, Math.min(8, routeForm.seat_matrix_cols || 5)),
@@ -788,6 +1215,7 @@ export function OwnerBusRoutesManager({
           effectivePricingMode === 'per_seat' ? routeForm.seat_matrix_json : [],
       };
 
+      let savedRouteId: string | null = editingRouteId;
       const attemptWrite = async (payloadToSend: Record<string, unknown>) => {
         if (editingRouteId) {
           return guardWrite(
@@ -795,14 +1223,14 @@ export function OwnerBusRoutesManager({
               .from('bus_routes')
               .update(payloadToSend)
               .eq('id', editingRouteId)
-              .select(),
+              .select('id'),
             'Bus routes'
           );
         }
-        return supabase.from('bus_routes').insert(payloadToSend);
+        return supabase.from('bus_routes').insert(payloadToSend).select('id').single();
       };
 
-      let { error } = await attemptWrite(fullPayload);
+      let { data: savedRow, error } = await attemptWrite(fullPayload);
       if (
         error &&
         /seat_pricing_mode|seat_matrix_rows|seat_matrix_cols|seat_matrix_json/i.test(
@@ -810,20 +1238,67 @@ export function OwnerBusRoutesManager({
         )
       ) {
         const retry = await attemptWrite(basePayload);
+        savedRow = retry.data;
         error = retry.error;
       }
       if (error) throw error;
 
+      if (!editingRouteId && savedRow && !Array.isArray(savedRow) && (savedRow as { id?: string }).id) {
+        savedRouteId = String((savedRow as { id: string }).id);
+      }
+
+      // Optional auto-create reverse return leg for new routes
+      if (!editingRouteId && autoCreateReturnLeg && savedRouteId) {
+        const reversedWaypoints = buildReverseRouteWaypoints(
+          cleanWaypoints,
+          computedDurationMins,
+          basePayload.base_fare_inr
+        );
+        const returnPayload = {
+          ...fullPayload,
+          route_name: `${basePayload.destination_city} → ${basePayload.origin_city} (Return)`,
+          origin_city: basePayload.destination_city,
+          destination_city: basePayload.origin_city,
+          boarding_points:
+            basePayload.dropping_points.length > 0
+              ? basePayload.dropping_points
+              : [{ name: basePayload.destination_city }],
+          dropping_points:
+            basePayload.boarding_points.length > 0
+              ? basePayload.boarding_points
+              : [{ name: basePayload.origin_city }],
+          waypoints: reversedWaypoints,
+          supports_reverse_leg: true,
+          return_route_id: savedRouteId,
+        };
+        const { data: revInserted } = await supabase
+          .from('bus_routes')
+          .insert(returnPayload)
+          .select('id')
+          .single();
+        if (revInserted?.id) {
+          await supabase
+            .from('bus_routes')
+            .update({ supports_reverse_leg: true, return_route_id: revInserted.id })
+            .eq('id', savedRouteId);
+        }
+      }
+
       emitNotice(
         'success',
-        editingRouteId ? 'Bus route updated.' : 'Inter-city bus route created.'
+        editingRouteId
+          ? 'Scheduled route updated.'
+          : autoCreateReturnLeg
+            ? 'Scheduled route and return leg created.'
+            : 'Scheduled route created.'
       );
       setIsRouteModalOpen(false);
+      setRouteFormSnapshot('');
       await loadBusOperations();
     } catch (err) {
       emitNotice(
         'error',
-        err instanceof Error ? err.message : 'Failed to save bus route.'
+        err instanceof Error ? err.message : 'Failed to save scheduled route.'
       );
     } finally {
       setIsSavingRoute(false);
@@ -1316,7 +1791,7 @@ export function OwnerBusRoutesManager({
       <section className="space-y-2.5">
         <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] flex items-center gap-1.5">
           <Route className="h-3.5 w-3.5" />
-          <span>Configured Routes &amp; Lamka Boarding Points ({routes.length})</span>
+          <span>Configured Routes &amp; Boarding Points ({routes.length})</span>
         </h4>
 
         {routes.length === 0 ? (
@@ -1344,7 +1819,7 @@ export function OwnerBusRoutesManager({
                       <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
                         {rt.seat_pricing_mode === 'per_person'
                           ? `Per-Person (${rt.total_seats} seats)`
-                          : BUS_SEAT_LAYOUT_LABELS[rt.seat_layout]}
+                          : `${rt.seat_layout.replace(/_/g, ' ')} (${rt.total_seats} seats)`}
                       </span>
                     </div>
                     <h5 className="mt-1 text-sm font-extrabold text-[var(--ps-text)] truncate">
@@ -1669,457 +2144,1050 @@ export function OwnerBusRoutesManager({
         )}
       </section>
 
-      {/* ROUTE CREATE / EDIT FORM MODAL */}
+      {/* SCHEDULED ROUTE CREATE / EDIT 3-STEP FORM MODAL (v42e) */}
       <FormModal
         isOpen={isRouteModalOpen}
         onClose={() => {
-          if (!isSavingRoute) setIsRouteModalOpen(false);
+          if (!isSavingRoute) {
+            setIsRouteModalOpen(false);
+            setRouteFormSnapshot('');
+          }
         }}
-        title={editingRouteId ? 'Edit Inter-City Bus Route' : 'New Inter-City Bus Route'}
-        subtitle="Configure origin, destination, coach seat map, fare, and Lamka 2-level boarding points."
-        isDirty={
-          routeForm.route_name.trim().length > 0 ||
-          routeForm.boarding_points.length > 0
-        }
-        isValid={
-          routeForm.route_name.trim().length >= 2 &&
-          Number(routeForm.base_fare_inr) >= 0 &&
-          Number(routeForm.total_seats) >= 1
-        }
+        title={editingRouteId ? 'Edit Scheduled Route' : 'Add Scheduled Route'}
+        subtitle="3 quick steps: Route & Fares, Stops & Waypoints, and Seats & Pricing."
+        isDirty={isRouteFormDirty}
+        isValid={routeValidation.allErrors.length === 0}
         validationSummary={
-          routeForm.route_name.trim().length < 2
-            ? ['Enter a route name (e.g., Lamka → Imphal Morning AC Coach).']
+          submitAllRouteAttempted || attemptedRouteSteps[routeModalStep]
+            ? routeValidation.stepErrors[routeModalStep]
             : []
         }
+        onSubmitAttempt={handleRouteSubmitAttempt}
         onSubmit={handleSaveRoute}
         submitLabel={editingRouteId ? 'Save Route' : 'Create Route'}
         isSubmitting={isSavingRoute}
-        maxWidthClassName="max-w-2xl"
+        maxWidthClassName="max-w-3xl"
+        successToastMessage={false}
+        bodyRef={routeModalBodyRef}
+        footerSlot={
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ps-text-muted)]">
+              <span>
+                Step{' '}
+                {ROUTE_MODAL_STEPS.findIndex((s) => s.id === routeModalStep) + 1}{' '}
+                of {ROUTE_MODAL_STEPS.length}
+              </span>
+              <span data-testid="route-modal-dirty-status">
+                {isRouteFormDirty ? '· Unsaved edits' : 'No unsaved edits'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 sm:gap-2.5">
+              {routeModalStep === 'route' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleRequestCloseRouteModal()}
+                  disabled={isSavingRoute}
+                  className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePrevRouteStep}
+                  disabled={isSavingRoute}
+                  data-testid="route-modal-back-btn"
+                  className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] disabled:opacity-50 cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Back</span>
+                </button>
+              )}
+
+              {routeModalStep !== 'seats' && editingRouteId && (
+                <button
+                  key="route-modal-quick-save-btn"
+                  type="submit"
+                  disabled={isSavingRoute}
+                  data-testid="route-modal-quick-save-btn"
+                  className="hidden sm:inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-accent-soft)] px-4 text-xs font-bold text-[var(--ps-accent)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingRoute && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Save Route</span>
+                </button>
+              )}
+
+              {routeModalStep !== 'seats' ? (
+                <button
+                  key="route-modal-next-btn"
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleNextRouteStep();
+                  }}
+                  disabled={isSavingRoute}
+                  data-testid="route-modal-next-btn"
+                  className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  key="route-modal-submit-btn"
+                  type="submit"
+                  disabled={isSavingRoute}
+                  data-testid="route-modal-submit-btn"
+                  className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingRoute && <Loader2 className="h-4 w-4 animate-spin" />}
+                  <span>{editingRouteId ? 'Save Route' : 'Create Route'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        }
       >
-        <div className="space-y-3.5 text-xs">
-          <div>
-            <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
-              Route Title *
-            </label>
-            <input
-              type="text"
-              required
-              value={routeForm.route_name}
-              onChange={(e) =>
-                setRouteForm((p) => ({ ...p, route_name: e.target.value }))
-              }
-              placeholder="e.g. Lamka Express · Churachandpur → Imphal"
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <CustomSelectModal
-              label="Origin City"
-              value={routeForm.origin_city}
-              onChange={(val) => setRouteForm((p) => ({ ...p, origin_city: val }))}
-              options={ORIGIN_OPTIONS}
-            />
-            <CustomSelectModal
-              label="Destination City"
-              value={routeForm.destination_city}
-              onChange={(val) =>
-                setRouteForm((p) => ({ ...p, destination_city: val }))
-              }
-              options={DESTINATION_OPTIONS}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <CustomSelectModal
-              label="Coach / Vehicle Category"
-              value={routeForm.vehicle_category}
-              onChange={(val) =>
-                setRouteForm((p) => ({
-                  ...p,
-                  vehicle_category: val as BusVehicleCategory,
-                }))
-              }
-              options={VEHICLE_CATEGORY_OPTIONS}
-            />
-            <CustomSelectModal
-              label="Cabin Seat Layout Preset"
-              value={routeForm.seat_layout}
-              onChange={(val) => {
-                const layout = val as BusSeatLayout;
-                if (layout === 'counter_quota') {
-                  setRouteForm((p) => ({
-                    ...p,
-                    seat_layout: layout,
-                    seat_pricing_mode: 'per_person',
-                    total_seats: String(BUS_SEAT_LAYOUT_DEFAULT_COUNTS[layout]),
-                  }));
-                } else {
-                  const built = generatePresetSeatMatrix(
-                    layout as SeatMatrixPresetKey,
-                    Number(routeForm.base_fare_inr || 350)
-                  );
-                  setRouteForm((p) => ({
-                    ...p,
-                    seat_layout: layout,
-                    seat_matrix_rows: built.rows,
-                    seat_matrix_cols: built.cols,
-                    seat_matrix_json: built.cells,
-                    total_seats: String(
-                      built.cells.filter((c) => c.cell_type === 'seat').length
-                    ),
-                  }));
-                }
-              }}
-              options={SEAT_LAYOUT_OPTIONS}
-            />
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            <div>
-              <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
-                Base Fare (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={routeForm.base_fare_inr}
-                onChange={(e) =>
-                  setRouteForm((p) => ({ ...p, base_fare_inr: e.target.value }))
-                }
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
-                Total Seats
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={80}
-                value={routeForm.total_seats}
-                onChange={(e) =>
-                  setRouteForm((p) => ({ ...p, total_seats: e.target.value }))
-                }
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
-                Est. Mins
-              </label>
-              <input
-                type="number"
-                min={15}
-                value={routeForm.estimated_duration_mins}
-                onChange={(e) =>
-                  setRouteForm((p) => ({
-                    ...p,
-                    estimated_duration_mins: e.target.value,
-                  }))
-                }
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
-              />
-            </div>
-          </div>
-
-          {/* 2D Matrix Seat Builder (Per-Seat Custom Pricing vs Per-Person Open Seating) */}
-          <SeatMatrixBuilder
-            pricingMode={routeForm.seat_pricing_mode}
-            onPricingModeChange={(mode) =>
-              setRouteForm((p) => ({
-                ...p,
-                seat_pricing_mode: mode,
-                seat_layout: mode === 'per_person' ? 'counter_quota' : p.seat_layout === 'counter_quota' ? '2x2_32' : p.seat_layout,
-              }))
-            }
-            rows={routeForm.seat_matrix_rows}
-            cols={routeForm.seat_matrix_cols}
-            cells={routeForm.seat_matrix_json}
-            baseFareInr={Number(routeForm.base_fare_inr || 0)}
-            canUseSeatBuilder={effectiveSeatBuilderEnabled}
-            onMatrixChange={(next) =>
-              setRouteForm((p) => ({
-                ...p,
-                seat_matrix_rows: next.rows,
-                seat_matrix_cols: next.cols,
-                seat_matrix_json: next.cells,
-                total_seats: String(next.activeSeatCount),
-                seat_layout: next.presetLayout ?? p.seat_layout,
-              }))
-            }
-          />
-
-          {/* Lamka 2-Level Locality Boarding Points */}
-          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
-            <span className="block font-bold text-[var(--ps-text)]">
-              Lamka Boarding Points (Linked to 2-Level Localities)
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-              <div className="sm:col-span-5">
-                <LocalityTreeSelect
-                  localities={hubLocalities || []}
-                  value={newBoardingLocality}
-                  onChange={setNewBoardingLocality}
-                  valueMode="name"
-                  hubId={hubId || activeHub?.id || null}
-                  hubName={activeHub?.name || 'Churachandpur'}
-                  compact
-                  placeholder="Pick Lamka area / sub-locality"
-                />
-              </div>
-              <div className="sm:col-span-5">
-                <input
-                  type="text"
-                  value={newBoardingLandmark}
-                  onChange={(e) => setNewBoardingLandmark(e.target.value)}
-                  placeholder="Landmark (e.g. Police Station Gate)"
-                  className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <button
-                  type="button"
-                  onClick={handleAddBoardingPoint}
-                  className="inline-flex min-h-[40px] w-full items-center justify-center rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
-                >
-                  + Add
-                </button>
-              </div>
-            </div>
-
-            {routeForm.boarding_points.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {routeForm.boarding_points.map((pt, idx) => (
+        {/* 3-Tab Stepper Header */}
+        <div
+          role="tablist"
+          aria-label="Scheduled route steps"
+          className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1"
+        >
+          {ROUTE_MODAL_STEPS.map((step) => {
+            const active = routeModalStep === step.id;
+            const hasErr =
+              (submitAllRouteAttempted || attemptedRouteSteps[step.id]) &&
+              routeValidation.stepErrors[step.id].length > 0;
+            return (
+              <button
+                key={step.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`route-step-tab-${step.id}`}
+                onClick={() => {
+                  setRouteModalStep(step.id);
+                  routeModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                <span className="sm:hidden truncate">{step.shortLabel}</span>
+                <span className="hidden sm:inline truncate">{step.label}</span>
+                {hasErr && (
                   <span
-                    key={`${pt.name}-${idx}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ps-text)]"
-                  >
-                    <span>
-                      {pt.name}
-                      {pt.landmark ? ` (${pt.landmark})` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRouteForm((p) => ({
-                          ...p,
-                          boarding_points: p.boarding_points.filter((_, i) => i !== idx),
-                        }))
-                      }
-                      aria-label={`Remove ${pt.name}`}
-                      className="text-[var(--ps-text-muted)] hover:text-rose-600 cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
+                    data-testid={`route-step-error-dot-${step.id}`}
+                    aria-label="Has validation errors"
+                    className="h-2 w-2 shrink-0 rounded-full bg-rose-500 ring-2 ring-white/80 dark:ring-slate-900/80"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-          {/* v40y: Ordered Waypoints & Intermediate Stations */}
-          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-[var(--ps-text)] flex items-center gap-1.5">
-                <Route className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                <span>Ordered Waypoints &amp; Intermediate Stations</span>
-              </span>
-              <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                Optional · indexed for corridor search
+        {/* ===================================================== */}
+        {/* STEP 1: ROUTE & FARES                                 */}
+        {/* ===================================================== */}
+        {routeModalStep === 'route' && (
+          <div data-testid="route-step-panel-route" className="space-y-4 text-xs">
+            {/* Read-only Linked Parent Vehicle Banner (single source of truth for category & features) */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bus className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-extrabold text-[var(--ps-text)]">
+                    {parentVehicle?.title || listingTitle}
+                  </p>
+                  <p className="truncate text-[10.5px] text-[var(--ps-text-muted)]">
+                    {BUS_VEHICLE_CATEGORY_LABELS[
+                      parentVehicle?.vehicle_category
+                        ? mapVehicleCategoryToBusCategory(parentVehicle.vehicle_category)
+                        : routeForm.vehicle_category
+                    ]}
+                    {parentVehicle?.stand_locality
+                      ? ` · ${parentVehicle.stand_locality}`
+                      : ''}
+                    {parentVehicle && parentVehicle.features.length > 0
+                      ? ` · Inherits: ${parentVehicle.features.slice(0, 3).join(', ')}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                Linked Vehicle
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-              <div className="sm:col-span-5">
-                <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                  Stop Name
-                </label>
-                <input
-                  type="text"
-                  value={newWaypointName}
-                  onChange={(e) => setNewWaypointName(e.target.value)}
-                  placeholder="e.g. Moirang, Sairang Railway Station"
-                  className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
+            {/* Origin / Swap / Destination */}
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-2.5 items-end">
+              <div>
+                <CustomSelectModal
+                  label="Origin City / Stop *"
+                  value={showCustomOrigin ? CUSTOM_STOP_VALUE : routeForm.origin_city}
+                  onChange={(val) => {
+                    markRouteTouched('originCity');
+                    if (val === CUSTOM_STOP_VALUE) {
+                      setShowCustomOrigin(true);
+                      return;
+                    }
+                    setShowCustomOrigin(false);
+                    setRouteForm((p) => ({
+                      ...p,
+                      origin_city: val,
+                      route_name:
+                        !editingRouteId && val && p.destination_city
+                          ? `${val} → ${p.destination_city}`
+                          : p.route_name,
+                    }));
+                  }}
+                  options={originSelectOptions}
+                  testId="route-origin-select"
                 />
+                {showCustomOrigin && (
+                  <input
+                    type="text"
+                    value={routeForm.origin_city}
+                    onChange={(e) => {
+                      markRouteTouched('originCity');
+                      setRouteForm((p) => ({ ...p, origin_city: e.target.value }));
+                    }}
+                    placeholder="Type origin city, stand, or station…"
+                    className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                  />
+                )}
+                {showRouteFieldError('route', 'originCity') && (
+                  <p
+                    data-field-error="true"
+                    className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                  >
+                    {showRouteFieldError('route', 'originCity')}
+                  </p>
+                )}
               </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                  +Mins
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={newWaypointOffset}
-                  onChange={(e) => setNewWaypointOffset(e.target.value)}
-                  placeholder="60"
-                  className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
+
+              <button
+                type="button"
+                onClick={handleSwapOriginDest}
+                aria-label="Swap Origin and Destination"
+                title="Swap Origin and Destination"
+                data-testid="route-swap-btn"
+                className="inline-flex h-11 w-full sm:w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+              >
+                <ArrowLeftRight className="h-4 w-4" />
+              </button>
+
+              <div>
+                <CustomSelectModal
+                  label="Destination City / Stop *"
+                  value={showCustomDest ? CUSTOM_STOP_VALUE : routeForm.destination_city}
+                  onChange={(val) => {
+                    markRouteTouched('destinationCity');
+                    if (val === CUSTOM_STOP_VALUE) {
+                      setShowCustomDest(true);
+                      return;
+                    }
+                    setShowCustomDest(false);
+                    setRouteForm((p) => ({
+                      ...p,
+                      destination_city: val,
+                      route_name:
+                        !editingRouteId && p.origin_city && val
+                          ? `${p.origin_city} → ${val}`
+                          : p.route_name,
+                    }));
+                  }}
+                  options={destSelectOptions}
+                  testId="route-dest-select"
                 />
+                {showCustomDest && (
+                  <input
+                    type="text"
+                    value={routeForm.destination_city}
+                    onChange={(e) => {
+                      markRouteTouched('destinationCity');
+                      setRouteForm((p) => ({ ...p, destination_city: e.target.value }));
+                    }}
+                    placeholder="Type destination city, airport, or station…"
+                    className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                  />
+                )}
+                {showRouteFieldError('route', 'destinationCity') && (
+                  <p
+                    data-field-error="true"
+                    className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                  >
+                    {showRouteFieldError('route', 'destinationCity')}
+                  </p>
+                )}
               </div>
-              <div className="sm:col-span-3">
-                <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                  Fare from Origin (₹)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={newWaypointFare}
-                  onChange={(e) => setNewWaypointFare(e.target.value)}
-                  placeholder="Optional"
-                  className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <button
-                  type="button"
-                  onClick={handleAddWaypoint}
-                  className="inline-flex min-h-[40px] w-full items-center justify-center rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                Route Title *
+              </label>
+              <input
+                type="text"
+                data-testid="route-title-input"
+                value={routeForm.route_name}
+                onBlur={() => markRouteTouched('routeName')}
+                onChange={(e) => {
+                  markRouteTouched('routeName');
+                  setRouteForm((p) => ({ ...p, route_name: e.target.value }));
+                }}
+                placeholder="e.g. Lamka → Aizawl Morning Express"
+                className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)] ${
+                  showRouteFieldError('route', 'routeName')
+                    ? 'border-rose-500 ring-1 ring-rose-500/30'
+                    : 'border-[var(--ps-border)]'
+                }`}
+              />
+              {showRouteFieldError('route', 'routeName') && (
+                <p
+                  data-field-error="true"
+                  data-testid="route-title-error"
+                  className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
                 >
-                  + Stop
-                </button>
+                  {showRouteFieldError('route', 'routeName')}
+                </p>
+              )}
+            </div>
+
+            {/* Base Fare + Intuitive Hours & Mins Duration (no raw 410 mins!) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  Base Fare (₹) *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  data-testid="route-fare-input"
+                  value={routeForm.base_fare_inr}
+                  onBlur={() => markRouteTouched('baseFareInr')}
+                  onChange={(e) => {
+                    markRouteTouched('baseFareInr');
+                    setRouteForm((p) => ({ ...p, base_fare_inr: e.target.value }));
+                  }}
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                />
+                {showRouteFieldError('route', 'baseFareInr') && (
+                  <p
+                    data-field-error="true"
+                    className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                  >
+                    {showRouteFieldError('route', 'baseFareInr')}
+                  </p>
+                )}
+              </div>
+
+              <div className="sm:col-span-2">
+                <span className="mb-1 block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  Est. Duration *
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={48}
+                      aria-label="Duration hours"
+                      data-testid="route-duration-hours-input"
+                      value={routeForm.duration_hours}
+                      onChange={(e) => {
+                        markRouteTouched('duration');
+                        setRouteForm((p) => ({ ...p, duration_hours: e.target.value }));
+                      }}
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-3 pr-10 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      hrs
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={59}
+                      aria-label="Duration minutes"
+                      data-testid="route-duration-mins-input"
+                      value={routeForm.duration_mins}
+                      onChange={(e) => {
+                        markRouteTouched('duration');
+                        setRouteForm((p) => ({ ...p, duration_mins: e.target.value }));
+                      }}
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-3 pr-10 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                      min
+                    </span>
+                  </div>
+                </div>
+                {showRouteFieldError('route', 'duration') && (
+                  <p
+                    data-field-error="true"
+                    className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                  >
+                    {showRouteFieldError('route', 'duration')}
+                  </p>
+                )}
               </div>
             </div>
 
-            {routeForm.waypoints.length > 0 && (
-              <div className="space-y-1.5">
-                {routeForm.waypoints.map((wp, idx) => (
-                  <div
-                    key={`${wp.stop_name}-${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-2 text-[11px]"
+            {/* Return Leg Link / Auto-Create Toggle */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              {editingRouteRecord?.return_route_id ? (
+                <div className="flex items-center gap-2 text-[11px]">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span className="text-[var(--ps-text)]">
+                    Linked Return Leg:{' '}
+                    <strong>
+                      {routes.find((r) => r.id === editingRouteRecord.return_route_id)
+                        ?.route_name || 'Reverse route active'}
+                    </strong>
+                  </span>
+                </div>
+              ) : editingRouteRecord ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                  <span className="text-[11px] text-[var(--ps-text-muted)]">
+                    No linked return leg yet.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRouteModalOpen(false);
+                      void handleCreateReturnLeg(editingRouteRecord);
+                    }}
+                    className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono text-[10px] font-black text-[var(--ps-accent)]">
-                        #{idx + 1}
+                    + Create Return Leg →
+                  </button>
+                </div>
+              ) : (
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2.5 text-[11px] font-semibold text-[var(--ps-text)]">
+                  <input
+                    type="checkbox"
+                    checked={autoCreateReturnLeg}
+                    onChange={(e) => setAutoCreateReturnLeg(e.target.checked)}
+                    className="h-4 w-4 rounded accent-[var(--ps-accent)]"
+                  />
+                  <span>
+                    Also auto-create reverse return leg ({routeForm.destination_city || 'Dest'} →{' '}
+                    {routeForm.origin_city || 'Origin'})
+                  </span>
+                </label>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ===================================================== */}
+        {/* STEP 2: STOPS & WAYPOINTS                             */}
+        {/* ===================================================== */}
+        {routeModalStep === 'stops' && (
+          <div data-testid="route-step-panel-stops" className="space-y-4 text-xs">
+            {/* Corridor Strip Preview */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px]">
+              <span className="shrink-0 rounded-full bg-[var(--ps-accent)] px-2.5 py-0.5 font-bold text-[var(--ps-accent-fg)]">
+                {routeForm.origin_city || 'Origin'}
+              </span>
+              {routeForm.waypoints.map((wp, idx) => (
+                <React.Fragment key={`${wp.stop_name}-${idx}`}>
+                  <span className="text-[var(--ps-text-muted)]">→</span>
+                  <span className="shrink-0 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
+                    {wp.stop_name} (+{wp.offset_mins}m)
+                  </span>
+                </React.Fragment>
+              ))}
+              <span className="text-[var(--ps-text-muted)]">→</span>
+              <span className="shrink-0 rounded-full bg-[var(--ps-accent)]/15 border border-[var(--ps-accent)]/35 px-2.5 py-0.5 font-bold text-[var(--ps-text)]">
+                {routeForm.destination_city || 'Destination'}
+              </span>
+            </div>
+
+            {/* Dynamic {Origin} Boarding Points */}
+            <div
+              data-testid="route-boarding-section"
+              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+            >
+              <span className="block font-extrabold text-[var(--ps-text)]">
+                {routeForm.origin_city || 'Origin'} Boarding Points
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-5">
+                  {isOriginConfiguredHub ? (
+                    <LocalityTreeSelect
+                      localities={hubLocalities || []}
+                      value={newBoardingLocality}
+                      onChange={setNewBoardingLocality}
+                      valueMode="name"
+                      hubId={hubId || activeHub?.id || null}
+                      hubName={activeHub?.name || routeForm.origin_city}
+                      compact
+                      placeholder={`Pick ${routeForm.origin_city} area`}
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={newBoardingLocality}
+                      onChange={(e) => setNewBoardingLocality(e.target.value)}
+                      placeholder="Counter / Gate / Stand name"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                    />
+                  )}
+                </div>
+                <div className="sm:col-span-5">
+                  <input
+                    type="text"
+                    value={newBoardingLandmark}
+                    onChange={(e) => setNewBoardingLandmark(e.target.value)}
+                    placeholder="Landmark (optional)"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <button
+                    type="button"
+                    onClick={handleAddBoardingPoint}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                  >
+                    + Add
+                  </button>
+                </div>
+              </div>
+
+              {routeForm.boarding_points.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {routeForm.boarding_points.map((pt, idx) => (
+                    <span
+                      key={`${pt.name}-${idx}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ps-text)]"
+                    >
+                      <span>
+                        {pt.name}
+                        {pt.landmark ? ` (${pt.landmark})` : ''}
                       </span>
-                      <span className="font-bold text-[var(--ps-text)] truncate">
-                        {wp.stop_name}
-                      </span>
-                      <span className="text-[10px] text-[var(--ps-text-muted)] tabular-nums">
-                        +{wp.offset_mins}m
-                        {wp.segment_fare_from_origin_inr !== null && wp.segment_fare_from_origin_inr !== undefined
-                          ? ` · ₹${wp.segment_fare_from_origin_inr}`
-                          : ''}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <label className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={wp.boarding_allowed}
-                          onChange={(e) =>
-                            setRouteForm((p) => ({
-                              ...p,
-                              waypoints: p.waypoints.map((item, i) =>
-                                i === idx ? { ...item, boarding_allowed: e.target.checked } : item
-                              ),
-                            }))
-                          }
-                          className="h-3.5 w-3.5 rounded accent-[var(--ps-accent)]"
-                        />
-                        Board
-                      </label>
-                      <label className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={wp.dropping_allowed}
-                          onChange={(e) =>
-                            setRouteForm((p) => ({
-                              ...p,
-                              waypoints: p.waypoints.map((item, i) =>
-                                i === idx ? { ...item, dropping_allowed: e.target.checked } : item
-                              ),
-                            }))
-                          }
-                          className="h-3.5 w-3.5 rounded accent-[var(--ps-accent)]"
-                        />
-                        Drop
-                      </label>
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => handleMoveWaypoint(idx, -1)}
-                        className="rounded border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-bold disabled:opacity-40 cursor-pointer"
-                        aria-label={`Move ${wp.stop_name} up`}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === routeForm.waypoints.length - 1}
-                        onClick={() => handleMoveWaypoint(idx, 1)}
-                        className="rounded border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-bold disabled:opacity-40 cursor-pointer"
-                        aria-label={`Move ${wp.stop_name} down`}
-                      >
-                        ↓
-                      </button>
                       <button
                         type="button"
                         onClick={() =>
                           setRouteForm((p) => ({
                             ...p,
-                            waypoints: p.waypoints.filter((_, i) => i !== idx),
+                            boarding_points: p.boarding_points.filter((_, i) => i !== idx),
                           }))
                         }
-                        aria-label={`Remove waypoint ${wp.stop_name}`}
+                        aria-label={`Remove ${pt.name}`}
                         className="text-[var(--ps-text-muted)] hover:text-rose-600 cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
-                    </div>
-                  </div>
-                ))}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Ordered Waypoints with Inline Editing */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
+                  <Route className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                  <span>Intermediate Waypoints ({routeForm.waypoints.length})</span>
+                </span>
+                <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                  Tap Edit on any stop to update inline
+                </span>
               </div>
-            )}
-          </div>
 
-          <div>
-            <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
-              Dropping Points (Comma-separated)
-            </label>
-            <input
-              type="text"
-              value={routeForm.dropping_points_text}
-              onChange={(e) =>
-                setRouteForm((p) => ({ ...p, dropping_points_text: e.target.value }))
-              }
-              placeholder="ISBT Khuman Lampak, Keishampat, Airport Gate"
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
-            />
-          </div>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-5">
+                  <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                    Stop Name
+                  </label>
+                  <input
+                    type="text"
+                    value={newWaypointName}
+                    onChange={(e) => setNewWaypointName(e.target.value)}
+                    placeholder="e.g. Moirang, Sairang Station"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                    +Mins
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={newWaypointOffset}
+                    onChange={(e) => setNewWaypointOffset(e.target.value)}
+                    placeholder="60"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                    Segment Fare ₹
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newWaypointFare}
+                    onChange={(e) => setNewWaypointFare(e.target.value)}
+                    placeholder="Optional"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <button
+                    type="button"
+                    onClick={handleAddWaypoint}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                  >
+                    + Stop
+                  </button>
+                </div>
+              </div>
 
-          <div className="space-y-1.5">
-            <span className="block font-bold text-[var(--ps-text-muted)]">
-              Amenities
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {AMENITY_PRESETS.map((am) => {
-                const active = routeForm.amenities.includes(am);
+              {routeForm.waypoints.length > 0 && (
+                <div className="space-y-1.5">
+                  {routeForm.waypoints.map((wp, idx) => {
+                    const isEditing = editingWaypointIdx === idx;
+                    const wpErr =
+                      showRouteFieldError('stops', `wp-${idx}-name`) ||
+                      showRouteFieldError('stops', `wp-${idx}-offset`) ||
+                      showRouteFieldError('stops', `wp-${idx}-fare`);
+                    return (
+                      <div
+                        key={`wp-${idx}`}
+                        className={`rounded-xl border bg-[var(--ps-surface)] p-2.5 text-[11px] space-y-2 ${
+                          wpErr ? 'border-rose-500/60' : 'border-[var(--ps-border)]'
+                        }`}
+                      >
+                        {isEditing ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                            <input
+                              type="text"
+                              value={wp.stop_name}
+                              aria-label={`Waypoint ${idx + 1} name`}
+                              onChange={(e) =>
+                                setRouteForm((p) => ({
+                                  ...p,
+                                  waypoints: p.waypoints.map((item, i) =>
+                                    i === idx ? { ...item, stop_name: e.target.value } : item
+                                  ),
+                                }))
+                              }
+                              className="sm:col-span-5 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
+                            />
+                            <input
+                              type="number"
+                              min={1}
+                              value={wp.offset_mins}
+                              aria-label={`Waypoint ${idx + 1} offset minutes`}
+                              onChange={(e) =>
+                                setRouteForm((p) => ({
+                                  ...p,
+                                  waypoints: p.waypoints.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, offset_mins: Number(e.target.value || 0) }
+                                      : item
+                                  ),
+                                }))
+                              }
+                              className="sm:col-span-2 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs font-mono"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={wp.segment_fare_from_origin_inr ?? ''}
+                              aria-label={`Waypoint ${idx + 1} segment fare`}
+                              placeholder="Fare ₹"
+                              onChange={(e) =>
+                                setRouteForm((p) => ({
+                                  ...p,
+                                  waypoints: p.waypoints.map((item, i) =>
+                                    i === idx
+                                      ? {
+                                          ...item,
+                                          segment_fare_from_origin_inr:
+                                            e.target.value.trim() === ''
+                                              ? null
+                                              : Number(e.target.value),
+                                        }
+                                      : item
+                                  ),
+                                }))
+                              }
+                              className="sm:col-span-3 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setEditingWaypointIdx(null)}
+                              className="sm:col-span-2 min-h-[40px] rounded-lg bg-[var(--ps-accent)] px-2.5 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                            >
+                              Done
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono text-[10px] font-black text-[var(--ps-accent)]">
+                                #{idx + 1}
+                              </span>
+                              <span className="font-bold text-[var(--ps-text)] truncate">
+                                {wp.stop_name}
+                              </span>
+                              <span className="text-[10px] text-[var(--ps-text-muted)] tabular-nums">
+                                +{wp.offset_mins}m
+                                {wp.segment_fare_from_origin_inr !== null &&
+                                wp.segment_fare_from_origin_inr !== undefined
+                                  ? ` · ₹${wp.segment_fare_from_origin_inr}`
+                                  : ''}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <label className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={wp.boarding_allowed}
+                                  onChange={(e) =>
+                                    setRouteForm((p) => ({
+                                      ...p,
+                                      waypoints: p.waypoints.map((item, i) =>
+                                        i === idx
+                                          ? { ...item, boarding_allowed: e.target.checked }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  className="h-3.5 w-3.5 rounded accent-[var(--ps-accent)]"
+                                />
+                                Board
+                              </label>
+                              <label className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={wp.dropping_allowed}
+                                  onChange={(e) =>
+                                    setRouteForm((p) => ({
+                                      ...p,
+                                      waypoints: p.waypoints.map((item, i) =>
+                                        i === idx
+                                          ? { ...item, dropping_allowed: e.target.checked }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  className="h-3.5 w-3.5 rounded accent-[var(--ps-accent)]"
+                                />
+                                Drop
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => setEditingWaypointIdx(idx)}
+                                data-testid={`route-wp-edit-${idx}`}
+                                className="inline-flex h-8 items-center rounded-md border border-[var(--ps-border)] px-2 text-[10px] font-bold hover:border-[var(--ps-accent)] cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveWaypoint(idx, -1)}
+                                className="inline-flex h-8 w-7 items-center justify-center rounded-md border border-[var(--ps-border)] text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                                aria-label={`Move ${wp.stop_name} up`}
+                              >
+                                ↑
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === routeForm.waypoints.length - 1}
+                                onClick={() => handleMoveWaypoint(idx, 1)}
+                                className="inline-flex h-8 w-7 items-center justify-center rounded-md border border-[var(--ps-border)] text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                                aria-label={`Move ${wp.stop_name} down`}
+                              >
+                                ↓
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRouteForm((p) => ({
+                                    ...p,
+                                    waypoints: p.waypoints.filter((_, i) => i !== idx),
+                                  }))
+                                }
+                                aria-label={`Remove waypoint ${wp.stop_name}`}
+                                className="inline-flex h-8 w-7 items-center justify-center text-[var(--ps-text-muted)] hover:text-rose-600 cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {wpErr && (
+                          <p
+                            data-field-error="true"
+                            className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                          >
+                            {wpErr}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Structured {Destination} Dropping Points Chip Adder */}
+            <div
+              data-testid="route-dropping-section"
+              className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2.5"
+            >
+              <span className="block font-extrabold text-[var(--ps-text)]">
+                {routeForm.destination_city || 'Destination'} Dropping Points
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-5">
+                  <input
+                    type="text"
+                    value={newDroppingName}
+                    onChange={(e) => setNewDroppingName(e.target.value)}
+                    placeholder="Stop / Stand / Gate name"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                  />
+                </div>
+                <div className="sm:col-span-5">
+                  <input
+                    type="text"
+                    value={newDroppingLandmark}
+                    onChange={(e) => setNewDroppingLandmark(e.target.value)}
+                    placeholder="Landmark (optional)"
+                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <button
+                    type="button"
+                    onClick={handleAddDroppingPoint}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                  >
+                    + Add
+                  </button>
+                </div>
+              </div>
+
+              {routeForm.dropping_points.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {routeForm.dropping_points.map((pt, idx) => (
+                    <span
+                      key={`${pt.name}-${idx}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ps-text)]"
+                    >
+                      <span>
+                        {pt.name}
+                        {pt.landmark ? ` (${pt.landmark})` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRouteForm((p) => ({
+                            ...p,
+                            dropping_points: p.dropping_points.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        aria-label={`Remove ${pt.name}`}
+                        className="text-[var(--ps-text-muted)] hover:text-rose-600 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ===================================================== */}
+        {/* STEP 3: SEATS & PRICING                               */}
+        {/* ===================================================== */}
+        {routeModalStep === 'seats' && (
+          <div data-testid="route-step-panel-seats" className="space-y-4 text-xs">
+            {/* 3-Way Seat Configuration Mode */}
+            <div
+              role="radiogroup"
+              aria-label="Seat configuration mode"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+            >
+              {[
+                {
+                  id: 'inherit_vehicle' as const,
+                  label: 'Use Vehicle Seat Map',
+                  desc: parentVehicle?.seat_layout_json
+                    ? `Inherits ${parentVehicle.seat_layout_json.cells.filter((c) => c.kind === 'seat').length}-seat map`
+                    : 'No map saved on vehicle yet',
+                  disabled: !effectiveSeatBuilderEnabled || !parentVehicle?.seat_layout_json,
+                },
+                {
+                  id: 'custom_matrix' as const,
+                  label: 'Customize Map for Route',
+                  desc: '3-state 2D seat layout & fares',
+                  disabled: !effectiveSeatBuilderEnabled,
+                },
+                {
+                  id: 'per_person' as const,
+                  label: 'Per-Person (Open)',
+                  desc: 'Flat fare · All plans',
+                  disabled: false,
+                },
+              ].map((opt) => {
+                const active = seatConfigMode === opt.id;
                 return (
                   <button
-                    key={am}
+                    key={opt.id}
                     type="button"
-                    onClick={() =>
-                      setRouteForm((p) => ({
-                        ...p,
-                        amenities: active
-                          ? p.amenities.filter((x) => x !== am)
-                          : [...p.amenities, am],
-                      }))
-                    }
-                    className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-bold cursor-pointer ${
-                      active
-                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-text)]'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                    role="radio"
+                    aria-checked={active}
+                    disabled={opt.disabled}
+                    data-testid={`route-seat-mode-${opt.id}`}
+                    onClick={() => {
+                      setSeatConfigMode(opt.id);
+                      if (opt.id === 'per_person') {
+                        setRouteForm((p) => ({
+                          ...p,
+                          seat_pricing_mode: 'per_person',
+                          seat_layout: 'counter_quota',
+                        }));
+                      } else if (opt.id === 'inherit_vehicle') {
+                        const inherited = buildVehicleInheritedMatrix(
+                          Number(routeForm.base_fare_inr || 0)
+                        );
+                        if (inherited) {
+                          setRouteForm((p) => ({
+                            ...p,
+                            seat_pricing_mode: 'per_seat',
+                            seat_matrix_rows: inherited.rows,
+                            seat_matrix_cols: inherited.cols,
+                            seat_matrix_json: inherited.cells,
+                            total_seats: String(
+                              inherited.cells.filter((c) => c.cell_type === 'seat').length
+                            ),
+                          }));
+                        }
+                      } else {
+                        setRouteForm((p) => ({
+                          ...p,
+                          seat_pricing_mode: 'per_seat',
+                          seat_layout: p.seat_layout === 'counter_quota' ? '2x2_32' : p.seat_layout,
+                        }));
+                      }
+                    }}
+                    className={`min-h-[56px] rounded-xl border p-3 text-left transition-colors ${
+                      opt.disabled
+                        ? 'opacity-50 cursor-not-allowed border-[var(--ps-border)] bg-[var(--ps-surface-alt)]'
+                        : active
+                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 cursor-pointer'
+                          : 'border-[var(--ps-border)] bg-[var(--ps-bg)] hover:bg-[var(--ps-surface-alt)] cursor-pointer'
                     }`}
                   >
-                    {am}
+                    <span className="block font-extrabold text-[var(--ps-text)]">
+                      {opt.label}
+                    </span>
+                    <span className="block text-[10.5px] text-[var(--ps-text-muted)]">
+                      {opt.desc}
+                    </span>
                   </button>
                 );
               })}
             </div>
+
+            {seatConfigMode === 'per_person' || !effectiveSeatBuilderEnabled ? (
+              <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-4 space-y-2">
+                <label className="block text-[11px] font-bold text-[var(--ps-text-muted)]">
+                  Total Passenger Capacity *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={80}
+                  data-testid="route-open-total-seats-input"
+                  value={routeForm.total_seats}
+                  onChange={(e) => {
+                    markRouteTouched('totalSeats');
+                    setRouteForm((p) => ({ ...p, total_seats: e.target.value }));
+                  }}
+                  className="min-h-[44px] w-36 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                />
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Passengers book seats by count at ₹{routeForm.base_fare_inr || 0} per person.
+                </p>
+                {showRouteFieldError('seats', 'totalSeats') && (
+                  <p
+                    data-field-error="true"
+                    className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                  >
+                    {showRouteFieldError('seats', 'totalSeats')}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {seatConfigMode === 'inherit_vehicle' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 px-3 py-2 text-[11px]">
+                    <span className="text-[var(--ps-text)]">
+                      Using <strong>{parentVehicle?.title}</strong> seat map. Adjust fares anytime below.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleApplyRouteBaseFareToSeats}
+                      className="rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                    >
+                      ₹ Apply Base Fare (₹{routeForm.base_fare_inr || 0})
+                    </button>
+                  </div>
+                )}
+
+                <SeatMatrixBuilder
+                  mode="vehicle"
+                  pricingMode="per_seat"
+                  onPricingModeChange={() => {}}
+                  rows={routeForm.seat_matrix_rows}
+                  cols={routeForm.seat_matrix_cols}
+                  cells={routeForm.seat_matrix_json}
+                  baseFareInr={Number(routeForm.base_fare_inr || 0)}
+                  canUseSeatBuilder={effectiveSeatBuilderEnabled}
+                  hideModeSwitcher
+                  showPerSeatPrice
+                  externalError={
+                    routeMatrixDupes.length > 0
+                      ? `Duplicate seat name(s): ${routeMatrixDupes.join(', ')}`
+                      : showRouteFieldError('seats', 'seatMatrix')
+                  }
+                  onMatrixChange={(next) => {
+                    if (seatConfigMode === 'inherit_vehicle') {
+                      setSeatConfigMode('custom_matrix');
+                    }
+                    setRouteForm((p) => ({
+                      ...p,
+                      seat_matrix_rows: next.rows,
+                      seat_matrix_cols: next.cols,
+                      seat_matrix_json: next.cells,
+                      total_seats: String(next.activeSeatCount),
+                      seat_layout: next.presetLayout ?? p.seat_layout,
+                    }));
+                    markRouteTouched('seatMatrix');
+                  }}
+                />
+              </div>
+            )}
           </div>
-        </div>
+        )}
       </FormModal>
 
       {/* PUBLISH DAILY SCHEDULE MODAL */}

@@ -887,7 +887,12 @@ function AppProviderInner({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    root.setAttribute('data-theme-preset', themePreset);
+    const hasManagedPreset =
+      typeof window !== 'undefined' &&
+      Boolean(window.localStorage.getItem('theme_preset_id'));
+    if (!hasManagedPreset) {
+      root.setAttribute('data-theme-preset', themePreset);
+    }
 
     const syncMapVariantToTheme = (isDarkTheme: boolean) => {
       const nextVariant: MapAppearanceVariant = isDarkTheme ? 'dark' : 'light';

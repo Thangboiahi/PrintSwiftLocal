@@ -846,18 +846,18 @@ export function RouteRenderer({
           data-testid="set-starting-point-banner"
           role="region"
           aria-label="Set Starting Point for Directions"
-          className="pointer-events-auto absolute top-[120px] left-1/2 z-20 flex -translate-x-1/2 flex-col gap-2.5 rounded-2xl border border-sky-500/50 bg-slate-950/95 px-4 py-3 text-xs text-white shadow-2xl backdrop-blur-md w-[min(92vw,440px)] cursor-grab active:cursor-grabbing"
+          className="pointer-events-auto absolute top-[120px] left-1/2 z-20 flex -translate-x-1/2 flex-col gap-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 px-4 py-3 text-xs text-[var(--ps-text)] shadow-2xl backdrop-blur-md w-[min(92vw,440px)] cursor-grab active:cursor-grabbing"
         >
-          <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-2" />
+          <div className="w-10 h-1.5 bg-[var(--ps-border)] rounded-full mx-auto mb-2" />
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-400">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
               <Crosshair className="h-4 w-4" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="font-bold text-white leading-tight">
+              <div className="font-bold text-[var(--ps-text)] leading-tight">
                 Set Starting Point
               </div>
-              <div className="text-[10px] text-slate-300 truncate">
+              <div className="text-[10px] text-[var(--ps-text-muted)] truncate">
                 Pan map, click to drop pin, or type custom route to{' '}
                 {effectiveDestinationTitle}
               </div>
@@ -867,7 +867,7 @@ export function RouteRenderer({
                 type="button"
                 onClick={handleConfirmCentralOrigin}
                 data-testid="set-origin-here-btn"
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 whitespace-nowrap"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-theme-primary px-3 py-1.5 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] shadow-sm transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] whitespace-nowrap"
               >
                 <Navigation className="h-3 w-3" />
                 <span>Set Origin Here</span>
@@ -885,7 +885,7 @@ export function RouteRenderer({
                 aria-label="Cancel setting starting point"
                 title="Cancel"
                 data-testid="cancel-starting-point-btn"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-300 hover:bg-white/10 hover:text-white"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -912,27 +912,27 @@ export function RouteRenderer({
       onPointerDown={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
       data-testid="active-route-summary-banner"
-      className="pointer-events-auto absolute top-[120px] left-1/2 z-20 flex -translate-x-1/2 flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-950/95 p-4 text-xs text-white shadow-2xl backdrop-blur-md w-[min(92vw,440px)] cursor-grab active:cursor-grabbing"
+      className="pointer-events-auto absolute top-[120px] left-1/2 z-20 flex -translate-x-1/2 flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 p-4 text-xs text-[var(--ps-text)] shadow-2xl backdrop-blur-md w-[min(92vw,440px)] cursor-grab active:cursor-grabbing"
     >
-      <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-2" />
+      <div className="w-10 h-1.5 bg-[var(--ps-border)] rounded-full mx-auto mb-2" />
       {/* Top Row: Modern Distance & Time Estimates + Controls */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 border border-sky-500/30 text-sky-400 shadow-inner">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent-soft)] border border-[var(--ps-border)] text-[var(--ps-accent)] shadow-inner">
             <RouteIcon className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 border border-sky-500/30 px-2.5 py-1 text-xs font-extrabold tracking-tight text-sky-300 tabular-nums">
-                <Navigation className="h-3.5 w-3.5 text-sky-400" />
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] px-2.5 py-1 text-xs font-extrabold tracking-tight text-[var(--ps-text)] tabular-nums">
+                <Navigation className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                 {routeSummary.distanceText}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-extrabold tracking-tight text-emerald-300 tabular-nums">
-                <Clock className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ps-accent-soft)] border border-[var(--ps-border)] px-2.5 py-1 text-xs font-extrabold tracking-tight text-[var(--ps-accent)] tabular-nums">
+                <Clock className="h-3.5 w-3.5" />
                 {routeSummary.durationText}
               </span>
             </div>
-            <div className="mt-1 truncate text-[11px] font-medium text-slate-300">
+            <div className="mt-1 truncate text-[11px] font-medium text-[var(--ps-text-muted)]">
               {formattedOriginDisplay} → {routeSummary.destinationTitle}
             </div>
           </div>
@@ -944,9 +944,9 @@ export function RouteRenderer({
             onClick={() => setIsEditingOrigin((prev) => !prev)}
             data-testid="edit-route-origin-btn"
             title="Toggle custom origin and destination inputs"
-            className="inline-flex items-center gap-1 rounded-xl border border-sky-400/35 bg-sky-500/15 px-2.5 py-1.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/25 transition-colors"
+            className="inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 py-1.5 text-[10px] font-bold text-[var(--ps-text)] hover:border-theme-primary/50 transition-colors"
           >
-            <MapPin className="h-3 w-3 shrink-0 text-sky-400" />
+            <MapPin className="h-3 w-3 shrink-0 text-[var(--ps-accent)]" />
             <span>{isEditingOrigin ? 'Hide Inputs' : 'Customize'}</span>
           </button>
 
@@ -967,7 +967,7 @@ export function RouteRenderer({
               aria-label="Clear active route"
               title="Clear route"
               data-testid="clear-route-btn"
-              className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+              className="rounded-xl p-1.5 text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] transition-colors"
             >
               <X className="h-4 w-4" />
             </button>
@@ -977,15 +977,15 @@ export function RouteRenderer({
 
       {/* v42c: Compact Travel Mode + Start Live Navigation + Google Maps Fallback */}
       <div className="flex items-center gap-2 flex-wrap">
-        <div className="inline-flex rounded-xl border border-slate-700/80 bg-slate-900 p-0.5 shrink-0">
+        <div className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5 shrink-0">
           <button
             type="button"
             onClick={() => setTravelMode('DRIVING')}
             data-testid="route-mode-drive-btn"
             className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
               travelMode === 'DRIVING'
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
+                ? 'bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs border border-[var(--ps-border)]'
+                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
             }`}
           >
             <Car className="w-3.5 h-3.5 shrink-0" />
@@ -997,8 +997,8 @@ export function RouteRenderer({
             data-testid="route-mode-walk-btn"
             className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
               travelMode === 'WALKING'
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
+                ? 'bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs border border-[var(--ps-border)]'
+                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
             }`}
           >
             <Footprints className="w-3.5 h-3.5 shrink-0" />
@@ -1034,7 +1034,7 @@ export function RouteRenderer({
                 totalDurationSeconds: durationSeconds,
               });
             }}
-            className="flex-1 min-w-[148px] min-h-[44px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-md transition-colors flex items-center justify-center gap-1.5"
+            className="flex-1 min-w-[148px] min-h-[44px] px-3.5 rounded-xl bg-theme-primary hover:opacity-90 text-[hsl(var(--color-primary-foreground))] text-xs font-extrabold shadow-md transition-opacity flex items-center justify-center gap-1.5"
           >
             <Navigation className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Start Navigation</span>
@@ -1051,7 +1051,7 @@ export function RouteRenderer({
           rel="noopener noreferrer"
           data-testid="route-gmaps-external-link"
           title="Open in Google Maps"
-          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 text-[11px] font-bold text-slate-200 transition-colors shrink-0"
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-3 text-[11px] font-bold text-[var(--ps-text)] transition-colors shrink-0"
         >
           <span>Google Maps</span>
           <ExternalLink className="w-3 h-3 shrink-0" />
@@ -1077,7 +1077,7 @@ export function RouteRenderer({
               }
             )
           }
-          className="w-full min-h-[40px] px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-bold shadow-sm transition-colors flex items-center justify-center gap-2"
+          className="w-full min-h-[40px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-accent-soft)] hover:opacity-90 text-[var(--ps-accent)] text-xs font-bold shadow-sm transition-opacity flex items-center justify-center gap-2"
         >
           <Truck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Book Pick N Drop for This Route →</span>
@@ -1088,12 +1088,12 @@ export function RouteRenderer({
       {isEditingOrigin && (
         <div
           data-testid="route-origin-editor"
-          className="space-y-2.5 border-t border-slate-800/90 pt-2.5"
+          className="space-y-2.5 border-t border-[var(--ps-border)] pt-2.5"
         >
           <form onSubmit={handleRouteFormSubmit} className="space-y-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div className="relative flex items-center">
-                <MapPin className="w-3.5 h-3.5 text-sky-400 absolute left-2.5 pointer-events-none" />
+                <MapPin className="w-3.5 h-3.5 text-[var(--ps-accent)] absolute left-2.5 pointer-events-none" />
                 <input
                   type="text"
                   value={originQuery}
@@ -1105,11 +1105,11 @@ export function RouteRenderer({
                   placeholder={`Origin: ${formattedOriginDisplay}`}
                   aria-label="Custom origin address or landmark"
                   data-testid="route-origin-autocomplete-input"
-                  className="w-full min-h-[34px] rounded-xl border border-slate-700 bg-slate-900 pl-8 pr-2.5 py-1 text-[11px] text-white placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
+                  className="w-full min-h-[34px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] pl-8 pr-2.5 py-1 text-[11px] text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-theme-primary focus:outline-none"
                 />
               </div>
               <div className="relative flex items-center">
-                <Navigation className="w-3.5 h-3.5 text-emerald-400 absolute left-2.5 pointer-events-none" />
+                <Navigation className="w-3.5 h-3.5 text-[var(--ps-accent)] absolute left-2.5 pointer-events-none" />
                 <input
                   type="text"
                   value={destinationQuery}
@@ -1121,7 +1121,7 @@ export function RouteRenderer({
                   placeholder={`Dest: ${effectiveDestinationTitle}`}
                   aria-label="Custom destination address or landmark"
                   data-testid="route-destination-autocomplete-input"
-                  className="w-full min-h-[34px] rounded-xl border border-slate-700 bg-slate-900 pl-8 pr-2.5 py-1 text-[11px] text-white placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none"
+                  className="w-full min-h-[34px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] pl-8 pr-2.5 py-1 text-[11px] text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-theme-primary focus:outline-none"
                 />
               </div>
             </div>
@@ -1135,7 +1135,7 @@ export function RouteRenderer({
                     setIsDropPinMode(true);
                   }}
                   data-testid="route-origin-drop-pin-btn"
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-[10px] font-semibold text-sky-300 whitespace-nowrap transition-colors"
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-2.5 py-1.5 text-[10px] font-semibold text-[var(--ps-text)] whitespace-nowrap transition-colors"
                 >
                   <Crosshair className="h-3 w-3" />
                   <span>Drop Pin on Map</span>
@@ -1144,7 +1144,7 @@ export function RouteRenderer({
               <button
                 type="submit"
                 data-testid="apply-origin-query-btn"
-                className="rounded-xl bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-[11px] font-bold text-white whitespace-nowrap shadow-xs transition-colors"
+                className="rounded-xl bg-theme-primary hover:opacity-90 px-3 py-1.5 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] whitespace-nowrap shadow-xs transition-opacity"
               >
                 Update Route
               </button>
@@ -1161,9 +1161,9 @@ export function RouteRenderer({
                   key={item.id}
                   type="button"
                   onClick={() => handleSelectPlaceSuggestion(item)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 hover:bg-slate-800 px-2 py-1 text-left text-[10px] font-semibold text-slate-200 transition-colors"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-2 py-1 text-left text-[10px] font-semibold text-[var(--ps-text)] transition-colors"
                 >
-                  <MapPin className="h-2.5 w-2.5 text-sky-400 shrink-0" />
+                  <MapPin className="h-2.5 w-2.5 text-[var(--ps-accent)] shrink-0" />
                   <span className="truncate max-w-[140px]">{item.label}</span>
                 </button>
               ))}

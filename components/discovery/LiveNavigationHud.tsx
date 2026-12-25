@@ -594,13 +594,13 @@ export function LiveNavigationHud({
           exit={{ y: -24, opacity: 0 }}
           transition={{ duration: 0.22 }}
           data-testid="live-nav-maneuver-card"
-          className="pointer-events-auto w-full max-w-[520px] rounded-2xl border border-emerald-400/40 bg-emerald-700/95 dark:bg-emerald-800/95 text-white shadow-2xl backdrop-blur-md px-3.5 py-3"
+          className="pointer-events-auto w-full max-w-[520px] rounded-2xl border border-black/10 dark:border-white/15 bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-2xl backdrop-blur-md px-3.5 py-3"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white/15 border border-white/25">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-black/10 dark:bg-white/15 border border-current/15">
               <ManeuverIcon
                 kind={metrics.arrived ? 'arrive' : metrics.curStep?.maneuver || 'depart'}
-                className="w-7 h-7 text-white"
+                className="w-7 h-7"
               />
             </div>
             <div className="min-w-0 flex-1">
@@ -613,11 +613,11 @@ export function LiveNavigationHud({
                     ? 'Arrived'
                     : formatDistanceShort(metrics.distToStepEnd)}
                 </span>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-100/90 tabular-nums">
+                <span className="text-[10px] font-bold uppercase tracking-wider opacity-85 tabular-nums">
                   {headingUp ? 'Heading Up' : 'North Up'} · {bearingToNext}°
                 </span>
               </div>
-              <p className="mt-1 text-sm font-bold leading-snug text-white truncate">
+              <p className="mt-1 text-sm font-bold leading-snug truncate">
                 {metrics.arrived
                   ? `You have reached ${session.destinationTitle}`
                   : metrics.curStep?.instruction || `Head toward ${session.destinationTitle}`}
@@ -626,7 +626,7 @@ export function LiveNavigationHud({
           </div>
 
           {!metrics.arrived && metrics.nextStep && (
-            <div className="mt-2 pt-2 border-t border-white/15 flex items-center justify-between gap-2 text-[11px] font-semibold text-emerald-50">
+            <div className="mt-2 pt-2 border-t border-current/15 flex items-center justify-between gap-2 text-[11px] font-semibold opacity-95">
               <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
                 <span className="opacity-75">Then:</span>
                 <ManeuverIcon kind={metrics.nextStep.maneuver} className="w-3.5 h-3.5 shrink-0" />
@@ -635,7 +635,7 @@ export function LiveNavigationHud({
               {session.pndOrderId && (
                 <Link
                   href="/workspace/driver"
-                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/20 hover:bg-white/30 px-2.5 py-0.5 text-[10px] font-bold text-white transition-colors"
+                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-black/15 dark:bg-white/20 hover:opacity-90 px-2.5 py-0.5 text-[10px] font-bold transition-opacity"
                 >
                   <span>Driver Desk</span>
                 </Link>
@@ -651,9 +651,9 @@ export function LiveNavigationHud({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               data-testid="live-nav-recalculating-pill"
-              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-slate-950/90 px-3.5 py-1.5 text-xs font-bold text-sky-200 shadow-lg backdrop-blur-md"
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 px-3.5 py-1.5 text-xs font-bold text-[var(--ps-text)] shadow-lg backdrop-blur-md"
             >
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-theme-primary" />
               <span>Recalculating route…</span>
             </motion.div>
           )}
@@ -662,9 +662,9 @@ export function LiveNavigationHud({
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-slate-950/90 px-3 py-1 text-[11px] font-semibold text-amber-200 shadow-lg backdrop-blur-md"
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 px-3 py-1 text-[11px] font-semibold text-[var(--ps-text)] shadow-lg backdrop-blur-md"
             >
-              <Navigation className="w-3 h-3 text-amber-400" />
+              <Navigation className="w-3 h-3 text-theme-primary" />
               <span>{gpsWarning}</span>
             </motion.div>
           )}

@@ -2248,7 +2248,7 @@ export default function BulletinPage() {
                                 )
                               }
                               data-testid={`bulletin-quick-book-btn-${item.id}`}
-                              className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-3 text-xs font-bold text-white shadow-2xs transition cursor-pointer whitespace-nowrap"
+                              className="inline-flex min-h-[44px] h-11 items-center gap-1 rounded-xl bg-theme-primary hover:opacity-90 px-3 text-xs font-bold text-[hsl(var(--color-primary-foreground))] shadow-2xs transition cursor-pointer whitespace-nowrap"
                             >
                               <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               <span>Book Now →</span>

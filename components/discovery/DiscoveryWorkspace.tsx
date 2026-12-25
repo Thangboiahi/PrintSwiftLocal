@@ -10939,7 +10939,7 @@ export function DiscoveryWorkspace({
                         }
                         handleSetHeaderVisible(true, true);
                       }}
-                      className="h-9 min-w-9 p-0.5 rounded-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md text-[var(--ps-text)] hover:scale-105 transition-all"
+                      className="h-9 min-w-9 p-0.5 rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-md text-[var(--ps-text)] hover:scale-105 transition-all"
                     />
                   </div>
 
@@ -10963,7 +10963,7 @@ export function DiscoveryWorkspace({
                         ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
                         : undefined
                     }
-                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-8 px-3 rounded-full bg-slate-950/90 text-white border border-slate-700/80 shadow-lg backdrop-blur-md text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-slate-900"
+                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-128px)] h-8 px-3 rounded-full bg-[var(--ps-surface)]/95 text-[var(--ps-text)] border border-[var(--ps-border)] shadow-lg backdrop-blur-md text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:bg-[var(--ps-surface-alt)]"
                   >
                     <span className="tabular-nums">
                       {pndRouteMetrics.distanceKm.toFixed(1)} km · ~
@@ -10978,14 +10978,10 @@ export function DiscoveryWorkspace({
                         ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
                         : undefined
                     }
-                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-112px)] flex items-center gap-2 rounded-full border border-emerald-500/50 bg-slate-950/90 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md whitespace-nowrap"
+                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-112px)] flex items-center gap-2 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 px-3 py-1.5 text-[11px] font-semibold text-[var(--ps-text)] shadow-xl backdrop-blur-md whitespace-nowrap"
                   >
                     <span
-                      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-extrabold ${
-                        pndPinTarget === 'pickup'
-                          ? 'bg-emerald-500'
-                          : 'bg-indigo-500'
-                      }`}
+                      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-extrabold text-[hsl(var(--color-primary-foreground))] bg-theme-primary`}
                     >
                       {pndPinTarget === 'pickup' ? 'A' : 'B'}
                     </span>
@@ -11001,7 +10997,7 @@ export function DiscoveryWorkspace({
                           setMobileSheetState('expanded');
                         }
                       }}
-                      className="ml-0.5 rounded-full bg-white/15 px-2 py-0.5 text-[10px] hover:bg-white/25 shrink-0 cursor-pointer"
+                      className="ml-0.5 rounded-full bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] hover:opacity-80 shrink-0 cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -11028,7 +11024,7 @@ export function DiscoveryWorkspace({
                         ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
                         : undefined
                     }
-                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-116px)] h-9 sm:h-8 rounded-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md flex items-center overflow-hidden"
+                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-116px)] h-9 sm:h-8 rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-md flex items-center overflow-hidden"
                   >
                     {/* Left Segment: 1-tap Civic Quick Toggle */}
                     <button
@@ -11311,7 +11307,7 @@ export function DiscoveryWorkspace({
               }
               className={`pointer-events-auto absolute left-2.5 sm:left-3 ${
                 isHidden || isFullscreenMap ? 'top-14' : 'top-2.5 sm:top-3'
-              } z-[28] w-11 sm:w-10 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md flex flex-col items-center divide-y divide-black/10 dark:divide-white/10 overflow-hidden transition-[top] duration-300 ease-out`}
+              } z-[28] w-11 sm:w-10 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-md flex flex-col items-center divide-y divide-[var(--ps-border)] overflow-hidden transition-[top] duration-300 ease-out`}
             >
               {/* 1. Fullscreen / Exit Fullscreen */}
               <button
@@ -13024,7 +13020,7 @@ export function DiscoveryWorkspace({
                 locationToastTopPx !== null
                   ? 'max-w-[min(24rem,calc(100vw-88px))]'
                   : 'bottom-20 lg:bottom-6 max-w-xs sm:max-w-sm'
-              } left-4 z-40 rounded-2xl border border-slate-200 dark:border-slate-700 bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-xl p-3.5 text-xs flex items-start gap-2.5`}
+              } left-4 z-40 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-xl p-3.5 text-xs flex items-start gap-2.5`}
             >
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:text-blue-400">
                 <Compass className="h-4 w-4" />

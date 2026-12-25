@@ -465,14 +465,14 @@ export function LiveTrackingOverlay({
         {/* Top Row: Title, Live Pulse, Close */}
         <div className="flex items-start justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent-soft)] border border-[var(--ps-border)] text-[var(--ps-accent)]">
               <VehicleIcon vehicleType={meta?.vehicle_type} className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 {data?.is_live && !data.ended ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-accent-soft)] border border-[var(--ps-border)] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--ps-accent)] animate-pulse" />
                     Live
                   </span>
                 ) : data?.ended ? (

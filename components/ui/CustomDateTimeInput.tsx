@@ -208,6 +208,7 @@ export function CustomDateTimeInput({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setIsOpen(false);
         triggerRef.current?.focus();
       }

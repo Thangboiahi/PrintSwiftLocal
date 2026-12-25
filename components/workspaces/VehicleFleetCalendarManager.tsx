@@ -2467,10 +2467,11 @@ export function VehicleFleetCalendarManager({
 
                   {modalStep !== 'media' && selectedListingId !== 'new' && (
                     <button
+                      key="vehicle-modal-quick-save-btn"
                       type="submit"
                       disabled={busyKey === 'save-listing'}
                       data-testid="vehicle-modal-quick-save-btn"
-                      className="hidden sm:inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-4 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/18 disabled:opacity-50 cursor-pointer"
+                      className="hidden sm:inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-accent-soft)] px-4 text-xs font-bold text-[var(--ps-accent)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
                     >
                       {busyKey === 'save-listing' && (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2481,8 +2482,12 @@ export function VehicleFleetCalendarManager({
 
                   {modalStep !== 'media' ? (
                     <button
+                      key="vehicle-modal-next-btn"
                       type="button"
-                      onClick={handleNextStep}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleNextStep();
+                      }}
                       disabled={busyKey === 'save-listing'}
                       data-testid="vehicle-modal-next-btn"
                       className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-5 text-xs font-bold text-[var(--ps-accent-fg)] shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
@@ -2492,6 +2497,7 @@ export function VehicleFleetCalendarManager({
                     </button>
                   ) : (
                     <button
+                      key="vehicle-modal-submit-btn"
                       type="submit"
                       disabled={busyKey === 'save-listing'}
                       data-testid="vehicle-modal-submit-btn"

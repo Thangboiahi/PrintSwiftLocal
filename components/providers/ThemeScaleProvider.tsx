@@ -498,8 +498,17 @@ export function applyScaleMatrixAndColorsToDom(
     root.style.setProperty('--ps-accent-soft', isDark ? '#292929' : '#ebebeb');
     root.style.setProperty('--ps-ring', isDark ? '#b8b8b8' : '#404040');
   } else {
-    root.style.removeProperty('--ps-accent-soft');
-    root.style.removeProperty('--ps-ring');
+    const parsedPrimary = parseHslTriplet(resolved.primary);
+    if (parsedPrimary) {
+      const h = Number(parsedPrimary.h.toFixed(1));
+      const softS = Math.min(48, Math.max(12, parsedPrimary.s * 0.65));
+      const softL = isDark ? 18 : 94;
+      root.style.setProperty('--ps-accent-soft', `hsl(${h} ${softS.toFixed(1)}% ${softL}%)`);
+      root.style.setProperty('--ps-ring', `hsl(${resolved.primary})`);
+    } else {
+      root.style.removeProperty('--ps-accent-soft');
+      root.style.removeProperty('--ps-ring');
+    }
   }
 
   root.dataset.uiScale = deriveUiScalePresetFromMatrix(matrix);

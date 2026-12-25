@@ -2112,7 +2112,7 @@ export function PickNDropPanel({
                   type="submit"
                   disabled={isSubmittingUtr}
                   data-testid="pnd-submit-utr-btn"
-                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-theme-primary px-3.5 text-xs font-bold text-[hsl(var(--color-primary-foreground))] hover:opacity-90 disabled:opacity-60 cursor-pointer"
                 >
                   {isSubmittingUtr ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

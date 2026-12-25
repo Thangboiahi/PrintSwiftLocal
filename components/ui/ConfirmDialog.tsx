@@ -87,6 +87,7 @@ export function ConfirmDialog({
       if (e.key === 'Escape' && !loading) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onCancel();
       }
     };

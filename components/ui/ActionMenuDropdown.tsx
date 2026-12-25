@@ -43,7 +43,12 @@ export function ActionMenuDropdown({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setOpen(false);
+      }
     };
     const onClickOutside = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -56,10 +61,10 @@ export function ActionMenuDropdown({
         setOpen(false);
       }
     };
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, { capture: true });
     document.addEventListener('mousedown', onClickOutside);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, { capture: true });
       document.removeEventListener('mousedown', onClickOutside);
     };
   }, [open]);
@@ -172,7 +177,7 @@ export function ActionMenuDropdown({
             exit={{ opacity: 0, y: 4, scale: 0.97 }}
             transition={{ duration: 0.14 }}
             data-testid={`${testId}-menu`}
-            className={`hidden sm:block absolute top-full mt-1.5 z-[90] w-60 max-h-[65vh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1.5 shadow-xl ${
+            className={`hidden sm:block absolute top-full mt-1.5 z-[116] w-60 max-h-[65vh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1.5 shadow-xl ${
               align === 'right' ? 'right-0' : 'left-0'
             }`}
           >
@@ -187,7 +192,7 @@ export function ActionMenuDropdown({
           <AnimatePresence>
             {open && (
               <div
-                className="sm:hidden fixed inset-0 z-[95] flex items-end"
+                className="sm:hidden fixed inset-0 z-[116] flex items-end"
                 role="dialog"
                 aria-modal="true"
                 aria-label={triggerLabel}

@@ -83,11 +83,14 @@ export function ShareSheetModal({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         handleClose();
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
   }, [isOpen, handleClose]);
 
   const handleCopyLink = useCallback(async () => {
@@ -242,7 +245,8 @@ export function ShareSheetModal({
     <AnimatePresence>
       {isOpen && payload && (
         <div
-          className="fixed inset-0 z-[92] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          data-testid="share-sheet-modal"
+          className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="share-sheet-modal-title"

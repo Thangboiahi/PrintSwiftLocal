@@ -246,7 +246,7 @@ export function FormModal({
       <AnimatePresence>
         {isOpen && (
           <div
-            className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4 overscroll-none"
+            className="fixed inset-0 z-[95] flex items-end justify-center p-0 sm:items-center sm:p-4 overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}

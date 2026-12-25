@@ -437,7 +437,7 @@ function ResilientThumb({
 
   return (
     <div
-      className={`relative overflow-hidden bg-slate-100 dark:bg-slate-800 ${className}`}
+      className={`relative overflow-hidden bg-[var(--ps-surface-alt)] ${className}`}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
@@ -1251,11 +1251,11 @@ export default function LandingClient({
   ];
 
   return (
-    <div className="w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="w-full overflow-x-clip bg-[var(--ps-surface-alt)] text-slate-900 dark:text-slate-100">
       {/* ================================================================= */}
       {/* 1. HERO SECTION (ABOVE THE FOLD)                                   */}
       {/* ================================================================= */}
-      <section className="relative z-30 overflow-visible border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950">
+      <section className="relative z-30 overflow-visible border-b border-[var(--ps-border)] bg-[var(--ps-surface)]">
         {/* Subtle low-opacity ambient radial mesh glow — never a solid color wall */}
         <div
           aria-hidden="true"
@@ -1303,7 +1303,7 @@ export default function LandingClient({
             >
               <div
                 data-testid="landing-hub-pulse-badge"
-                className="inline-flex items-center gap-2 rounded-full border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900 px-3 py-1 text-[11px] font-semibold text-slate-800 dark:text-slate-200 shadow-xs"
+                className="inline-flex items-center gap-2 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-1 text-[11px] font-semibold text-[var(--ps-text)] shadow-xs"
               >
                 <span className="relative flex h-2 w-2">
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
@@ -1317,7 +1317,7 @@ export default function LandingClient({
             <motion.h1
               variants={ITEM_VARIANTS}
               data-testid="landing-hero-headline"
-              className="text-balance text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-5xl sm:leading-[1.08]"
+              className="text-balance text-3xl font-extrabold tracking-tight text-[var(--ps-text)] sm:text-5xl sm:leading-[1.08]"
             >
               Discover, trade, and move across{' '}
               <span className="text-theme-primary">{activeHubName}</span>.
@@ -1325,7 +1325,7 @@ export default function LandingClient({
 
             <motion.p
               variants={ITEM_VARIANTS}
-              className="mx-auto mt-2.5 max-w-2xl text-pretty text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:text-sm"
+              className="mx-auto mt-2.5 max-w-2xl text-pretty text-xs leading-relaxed text-[var(--ps-text-muted)] sm:text-sm"
             >
               {identity.tagline &&
               identity.tagline !==
@@ -1385,13 +1385,13 @@ export default function LandingClient({
                 <motion.div key={stat.label} variants={ITEM_VARIANTS}>
                   <Link
                     href={stat.href}
-                    className="group flex min-h-[44px] items-center justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/80 px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-sm transition-all hover:border-theme-primary/40"
+                    className="group flex min-h-[44px] items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-sm transition-all hover:border-theme-primary/40"
                   >
                     <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                      <p className="text-[11px] font-medium text-[var(--ps-text-muted)] truncate">
                         {stat.label}
                       </p>
-                      <p className="mt-0.5 text-base font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-white sm:text-xl">
+                      <p className="mt-0.5 text-base font-extrabold tracking-tight tabular-nums text-[var(--ps-text)] sm:text-xl">
                         {stat.value.toLocaleString('en-IN')}
                         {stat.suffix}
                       </p>
@@ -1468,17 +1468,17 @@ export default function LandingClient({
                 <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
                   Files auto-deleted after 48h
                 </p>
-                <h2 className="mt-0.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+                <h2 className="mt-0.5 text-xl font-bold tracking-tight text-[var(--ps-text)] sm:text-2xl">
                   Print &amp; Digital Hub in {activeHubName}
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
                   Upload PDFs or phone photos, see instant prices, and collect
                   with a pickup code or Pick N Drop delivery.
                 </p>
               </div>
               <Link
                 href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&vertical=print_digital`}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary sm:self-auto"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary sm:self-auto"
               >
                 <Printer className="h-3.5 w-3.5 text-theme-primary" />
                 <span>All Print Shops</span>
@@ -1509,12 +1509,12 @@ export default function LandingClient({
                   <motion.div
                     variants={ITEM_VARIANTS}
                     data-testid="landing-official-printswift-card"
-                    className="overflow-hidden rounded-2xl border-2 border-theme-primary/45 bg-white dark:bg-slate-900 shadow-sm"
+                    className="overflow-hidden rounded-2xl border-2 border-theme-primary/45 bg-[var(--ps-surface)] shadow-sm"
                   >
                     <div className="flex flex-col justify-between gap-4 p-4 sm:p-5 lg:flex-row lg:items-center">
                       <div className="space-y-2.5 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-theme-primary/25 bg-slate-50 dark:bg-slate-950">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-theme-primary/25 bg-[var(--ps-surface-alt)]">
                             <DDoodleLogo variant="mark" size={22} />
                           </div>
                           <span className="inline-flex items-center gap-1 rounded-md bg-theme-primary px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[hsl(var(--color-primary-foreground))]">
@@ -1541,10 +1541,10 @@ export default function LandingClient({
                         </div>
 
                         <div>
-                          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                          <h3 className="text-base font-bold text-[var(--ps-text)]">
                             {official.title}
                           </h3>
-                          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                          <p className="mt-0.5 text-xs text-[var(--ps-text-muted)]">
                             {official.locality}
                             {rateSummary ? ` • ${rateSummary}` : ''}
                           </p>
@@ -1555,7 +1555,7 @@ export default function LandingClient({
                             {caps.slice(0, 6).map((c) => (
                               <span
                                 key={c}
-                                className="rounded-md border border-theme-primary/20 bg-theme-primary/8 px-2 py-0.5 text-[10px] font-semibold text-slate-800 dark:text-slate-200"
+                                className="rounded-md border border-theme-primary/20 bg-theme-primary/8 px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]"
                               >
                                 {c}
                               </span>
@@ -1582,7 +1582,7 @@ export default function LandingClient({
                             </span>
                             <Link
                               href={`/listing/${encodeURIComponent(official.listingId)}`}
-                              className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-theme-primary hover:text-theme-primary"
+                              className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:border-theme-primary hover:text-theme-primary"
                             >
                               <span>Preview</span>
                               <ArrowRight className="h-3.5 w-3.5" />
@@ -1615,7 +1615,7 @@ export default function LandingClient({
                     <motion.div
                       key={shop.listingId}
                       variants={ITEM_VARIANTS}
-                      className="flex w-[248px] shrink-0 snap-start md:w-auto flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm transition-colors hover:border-theme-primary/45"
+                      className="flex w-[248px] shrink-0 snap-start md:w-auto flex-col justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 shadow-sm transition-colors hover:border-theme-primary/45"
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
@@ -1632,16 +1632,16 @@ export default function LandingClient({
                         </div>
 
                         <div>
-                          <h3 className="text-sm font-bold text-slate-900 dark:text-white line-clamp-1">
+                          <h3 className="text-sm font-bold text-[var(--ps-text)] line-clamp-1">
                             {shop.title}
                           </h3>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                             {shop.locality}
                           </p>
                         </div>
 
                         {rateSummary && (
-                          <p className="text-[11px] font-semibold tabular-nums text-slate-700 dark:text-slate-300">
+                          <p className="text-[11px] font-semibold tabular-nums text-[var(--ps-text)]">
                             {rateSummary}
                           </p>
                         )}
@@ -1651,7 +1651,7 @@ export default function LandingClient({
                             {chips.slice(0, 4).map((chip) => (
                               <span
                                 key={chip}
-                                className="rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:text-slate-300"
+                                className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ps-text)]"
                               >
                                 {chip}
                               </span>
@@ -1663,7 +1663,7 @@ export default function LandingClient({
                       <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2.5">
                         <Link
                           href={`/listing/${encodeURIComponent(shop.listingId)}`}
-                          className="inline-flex min-h-[44px] items-center text-[11px] font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                          className="inline-flex min-h-[44px] items-center text-[11px] font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[var(--ps-text)]"
                         >
                           Shop Details
                         </Link>
@@ -1687,7 +1687,7 @@ export default function LandingClient({
       {/* ================================================================= */}
       {/* 3. INTERACTIVE PICK N DROP MODE SHOWCASE                           */}
       {/* ================================================================= */}
-      <section className="border-y border-slate-200/70 dark:border-slate-800/70 bg-white dark:bg-slate-900/40">
+      <section className="border-y border-[var(--ps-border)] bg-[var(--ps-bg)]">
         <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10 lg:px-8">
           <motion.div
             initial="hidden"
@@ -1703,10 +1703,10 @@ export default function LandingClient({
                 <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
                   Deliveries &amp; Rides
                 </p>
-                <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+                <h2 className="mt-0.5 text-lg font-bold tracking-tight text-[var(--ps-text)] sm:text-2xl">
                   Pick N Drop — Clear Local Fares
                 </h2>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                <p className="mt-1 text-xs text-[var(--ps-text-muted)]">
                   {activeModeMeta.shortDesc}
                 </p>
               </div>
@@ -1715,7 +1715,7 @@ export default function LandingClient({
               <div
                 role="tablist"
                 aria-label="Pick N Drop Service Modes"
-                className="inline-flex rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900 p-1 shadow-xs"
+                className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-1 shadow-xs"
               >
                 {PICK_N_DROP_MODES.map((mode) => {
                   const Icon = mode.icon;
@@ -1730,7 +1730,7 @@ export default function LandingClient({
                       className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all cursor-pointer ${
                         isActive
                           ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                       }`}
                     >
                       <Icon className="h-3.5 w-3.5" />
@@ -1759,16 +1759,16 @@ export default function LandingClient({
                         <Link
                           key={vehicle.id}
                           href={`/explore?hub=${encodeURIComponent(activeHubSlug)}&mode=pick_n_drop&serviceType=${encodeURIComponent(activePndMode)}`}
-                          className="flex shrink-0 snap-start items-center gap-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2.5 shadow-2xs"
+                          className="flex shrink-0 snap-start items-center gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2.5 shadow-2xs"
                         >
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
                             {renderVehicleIcon(vehicle.slug, 'h-4 w-4')}
                           </div>
                           <div className="whitespace-nowrap">
-                            <p className="text-xs font-bold text-slate-900 dark:text-white">
+                            <p className="text-xs font-bold text-[var(--ps-text)]">
                               {vehicle.name}
                             </p>
-                            <p className="text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-400">
+                            <p className="text-[11px] font-semibold tabular-nums text-[var(--ps-text-muted)]">
                               {oneWayStart > 0 || Number(vehicle.per_km_rate_inr) > 0
                                 ? `₹${oneWayStart} base · ₹${vehicle.per_km_rate_inr}/km`
                                 : 'Fixed Route Fare'}
@@ -1789,7 +1789,7 @@ export default function LandingClient({
                       return (
                         <div
                           key={vehicle.id}
-                          className="flex flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm transition-colors hover:border-theme-primary/40"
+                          className="flex flex-col justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-sm transition-colors hover:border-theme-primary/40"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-center gap-2.5">
@@ -1797,28 +1797,28 @@ export default function LandingClient({
                                 {renderVehicleIcon(vehicle.slug, 'h-4 w-4')}
                               </div>
                               <div>
-                                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                                <h3 className="text-sm font-semibold text-[var(--ps-text)]">
                                   {vehicle.name}
                                 </h3>
-                                <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                                <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
                                   Up to {vehicle.max_weight_kg} kg • ₹
                                   {vehicle.per_km_rate_inr}/km
                                 </p>
                               </div>
                             </div>
                             {vehicle.max_dimensions && (
-                              <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:text-slate-300">
+                              <span className="rounded-md bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ps-text)]">
                                 {vehicle.max_dimensions}
                               </span>
                             )}
                           </div>
 
-                          <div className="mt-3.5 grid grid-cols-2 gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-3">
-                            <div className="rounded-lg bg-slate-100/90 dark:bg-slate-800/80 px-2.5 py-1.5">
-                              <p className="text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          <div className="mt-3.5 grid grid-cols-2 gap-2 border-t border-[var(--ps-border)] pt-3">
+                            <div className="rounded-lg bg-[var(--ps-surface-alt)] px-2.5 py-1.5">
+                              <p className="text-[10px] font-medium uppercase tracking-wide text-[var(--ps-text-muted)]">
                                 One-Way Base
                               </p>
-                              <p className="mt-0.5 text-sm font-extrabold tabular-nums text-slate-900 dark:text-white">
+                              <p className="mt-0.5 text-sm font-extrabold tabular-nums text-[var(--ps-text)]">
                                 ₹{oneWayStart}
                               </p>
                             </div>
@@ -1841,9 +1841,9 @@ export default function LandingClient({
 
             <motion.div
               variants={ITEM_VARIANTS}
-              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3.5 py-2.5 sm:px-4 sm:py-3"
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3.5 py-2.5 sm:px-4 sm:py-3"
             >
-              <p className="text-xs text-slate-600 dark:text-slate-400">
+              <p className="text-xs text-[var(--ps-text-muted)]">
                 Drop Pickup &amp; Dropoff pins on the map for instant fare calculation.
               </p>
               <Link
@@ -1877,7 +1877,7 @@ export default function LandingClient({
               <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
                 Live Directory
               </p>
-              <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+              <h2 className="text-lg font-bold tracking-tight text-[var(--ps-text)] sm:text-xl">
                 Featured Places
               </h2>
             </div>
@@ -1977,7 +1977,7 @@ export default function LandingClient({
                       : `Get Featured in ${activeHubName}`}
                   </span>
                 </span>
-                <p className="text-xs text-slate-700 dark:text-slate-300">
+                <p className="text-xs text-[var(--ps-text)]">
                   {liveSnapshot.counts.listings === 0
                     ? `Be one of the first places locals discover in ${activeHubName}. Listing is free to start.`
                     : `Spotlight your verified business right at the top of the ${activeHubName} homepage.`}
@@ -2024,7 +2024,7 @@ export default function LandingClient({
               <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
                 Local Shops &amp; Menus
               </p>
-              <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+              <h2 className="text-lg font-bold tracking-tight text-[var(--ps-text)] sm:text-xl">
                 Fresh on Marketplace
               </h2>
             </div>
@@ -2142,7 +2142,7 @@ export default function LandingClient({
                   <Sparkles className="w-3 h-3" />
                   <span>Feature Your Products in {activeHubName}</span>
                 </span>
-                <p className="text-xs text-slate-700 dark:text-slate-300">
+                <p className="text-xs text-[var(--ps-text)]">
                   Put your best-selling shop items or menu dishes on the{' '}
                   {activeHubName} homepage spotlight.
                 </p>
@@ -2177,7 +2177,7 @@ export default function LandingClient({
               <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
                 Community Notices
               </p>
-              <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+              <h2 className="text-lg font-bold tracking-tight text-[var(--ps-text)] sm:text-xl">
                 Latest Bulletins
               </h2>
             </div>
@@ -2200,7 +2200,7 @@ export default function LandingClient({
                 >
                   <Link
                     href={`/bulletin?hub=${encodeURIComponent(activeHubSlug)}&post=${encodeURIComponent(bulletin.id)}`}
-                    className="group flex h-full flex-col justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm transition-colors hover:border-theme-primary/40"
+                    className="group flex h-full flex-col justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-sm transition-colors hover:border-theme-primary/40"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
@@ -2211,7 +2211,7 @@ export default function LandingClient({
                               Pinned
                             </span>
                           )}
-                          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ps-text-muted)]">
                             {formatCategoryLabel(bulletin.category)}
                           </span>
                         </div>
@@ -2223,11 +2223,11 @@ export default function LandingClient({
                         )}
                       </div>
 
-                      <h3 className="mt-2 line-clamp-2 text-sm font-semibold text-slate-900 dark:text-white group-hover:text-theme-primary transition-colors">
+                      <h3 className="mt-2 line-clamp-2 text-sm font-semibold text-[var(--ps-text)] group-hover:text-theme-primary transition-colors">
                         {bulletin.title}
                       </h3>
                       {bulletin.excerpt && (
-                        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--ps-text-muted)]">
                           {bulletin.excerpt}
                         </p>
                       )}
@@ -2244,7 +2244,7 @@ export default function LandingClient({
                       )}
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between border-t border-slate-200/70 dark:border-slate-800 pt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="mt-3 flex items-center justify-between border-t border-[var(--ps-border)] pt-2.5 text-[11px] text-[var(--ps-text-muted)]">
                       <span className="truncate font-medium">
                         {bulletin.authorName}
                       </span>
@@ -2257,7 +2257,7 @@ export default function LandingClient({
               ))}
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 text-center text-xs text-slate-600 dark:text-slate-400">
+            <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
               Stay updated with verified job posts, district events, and
               official announcements on the Bulletin board.
             </div>
@@ -2280,10 +2280,10 @@ export default function LandingClient({
               <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
                 Scheduled Vehicles &amp; Charters
               </p>
-              <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-xl">
+              <h2 className="mt-0.5 text-lg font-bold tracking-tight text-[var(--ps-text)] sm:text-xl">
                 Book verified taxis, SUVs &amp; inter-hub seats
                 {(liveSnapshot.counts.vehicleListings ?? 0) > 0 && (
-                  <span className="ml-2 text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                  <span className="ml-2 text-xs font-semibold tabular-nums text-[var(--ps-text-muted)]">
                     ({liveSnapshot.counts.vehicleListings} active)
                   </span>
                 )}
@@ -2291,7 +2291,7 @@ export default function LandingClient({
             </div>
             <Link
               href="/bookings?tab=vehicles"
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary"
             >
               <span>Browse All Vehicles</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -2320,7 +2320,7 @@ export default function LandingClient({
                   >
                     <Link
                       href={buildVehicleDetailRoute(vehicle.id)}
-                      className="group flex h-full flex-col overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-theme-primary/40 hover:shadow-md"
+                      className="group flex h-full flex-col overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-theme-primary/40 hover:shadow-md"
                     >
                       <div className="relative">
                         <ResilientThumb
@@ -2337,7 +2337,7 @@ export default function LandingClient({
                         </span>
                       </div>
                       <div className="flex flex-1 flex-col p-3">
-                        <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-[var(--ps-text-muted)]">
                           <span className="inline-flex items-center gap-1 truncate">
                             <MapPin className="h-3 w-3 shrink-0 text-theme-primary" />
                             <span className="truncate">{vehicle.standLocality}</span>
@@ -2357,14 +2357,14 @@ export default function LandingClient({
                             </span>
                           </div>
                         )}
-                        <h3 className="mt-1 line-clamp-1 text-sm font-semibold text-slate-900 dark:text-white group-hover:text-theme-primary transition-colors">
+                        <h3 className="mt-1 line-clamp-1 text-sm font-semibold text-[var(--ps-text)] group-hover:text-theme-primary transition-colors">
                           {vehicle.title}
                         </h3>
                         <div className="mt-auto flex items-center justify-between pt-2.5 text-xs">
                           {vehicle.startingPriceInr > 0 ? (
-                            <span className="font-extrabold tabular-nums text-slate-900 dark:text-white">
+                            <span className="font-extrabold tabular-nums text-[var(--ps-text)]">
                               ₹{vehicle.startingPriceInr.toLocaleString('en-IN')}
-                              <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                              <span className="text-[10px] font-medium text-[var(--ps-text-muted)]">
                                 {vehicle.startingPriceUnit}
                               </span>
                             </span>
@@ -2384,7 +2384,7 @@ export default function LandingClient({
               })}
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 text-xs text-slate-600 dark:text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 text-xs text-[var(--ps-text-muted)]">
               <span>
                 Reserve verified local taxis, Bolero charters, and inter-hub
                 seats with instant calendar locks.
@@ -2404,7 +2404,7 @@ export default function LandingClient({
       {/* ================================================================= */}
       {/* 5. TRUST & SAFETY BADGE STRIP                                      */}
       {/* ================================================================= */}
-      <section className="border-y border-slate-200/70 dark:border-slate-800/70 bg-white dark:bg-slate-900/40">
+      <section className="border-y border-[var(--ps-border)] bg-[var(--ps-bg)]">
         <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
           <motion.div
             initial="hidden"
@@ -2416,7 +2416,7 @@ export default function LandingClient({
               <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
                 Trust &amp; Safety
               </p>
-              <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+              <h2 className="mt-0.5 text-lg font-bold tracking-tight text-[var(--ps-text)] sm:text-2xl">
                 Verified handovers and protected local payments
               </h2>
             </motion.div>
@@ -2449,15 +2449,15 @@ export default function LandingClient({
                   <motion.div
                     key={pillar.title}
                     variants={ITEM_VARIANTS}
-                    className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 shadow-sm"
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 sm:p-4 shadow-sm"
                   >
                     <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
                       <Icon className="h-4 w-4" />
                     </div>
-                    <h3 className="mt-2 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white leading-snug">
+                    <h3 className="mt-2 text-xs sm:text-sm font-semibold text-[var(--ps-text)] leading-snug">
                       {pillar.title}
                     </h3>
-                    <p className="mt-1 text-[11px] sm:text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    <p className="mt-1 text-[11px] sm:text-xs leading-relaxed text-[var(--ps-text-muted)]">
                       {pillar.desc}
                     </p>
                   </motion.div>
@@ -2487,7 +2487,7 @@ export default function LandingClient({
             <p className="text-[11px] font-bold uppercase tracking-wider text-theme-primary">
               Partner With DD oodle
             </p>
-            <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+            <h2 className="mt-0.5 text-lg font-bold tracking-tight text-[var(--ps-text)] sm:text-2xl">
               Built for every local role
             </h2>
           </motion.div>
@@ -2513,8 +2513,8 @@ export default function LandingClient({
 
             return (
               <div className="space-y-3 md:hidden">
-                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm space-y-2.5">
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 shadow-sm space-y-2.5">
+                  <p className="text-xs text-[var(--ps-text-muted)]">
                     Grow your shop, drive locally, or post community notices in {activeHubName}.
                   </p>
                   <div className="grid grid-cols-3 gap-2">
@@ -2527,14 +2527,14 @@ export default function LandingClient({
                     </Link>
                     <Link
                       href={driverHref}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 text-center"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-xs font-bold text-[var(--ps-text)] text-center"
                     >
                       <Truck className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
                       <span className="truncate">Drive</span>
                     </Link>
                     <Link
                       href={bulletinHref}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 text-center"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-xs font-bold text-[var(--ps-text)] text-center"
                     >
                       <Megaphone className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
                       <span className="truncate">Post Notice</span>
@@ -2550,10 +2550,10 @@ export default function LandingClient({
                       className="flex items-center justify-between gap-3 rounded-2xl border border-theme-primary/25 bg-theme-primary/5 px-3.5 py-3"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                        <p className="text-xs font-bold text-[var(--ps-text)]">
                           Business Plans
                         </p>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        <p className="text-[11px] text-[var(--ps-text-muted)]">
                           Start free · Paid plans from ₹{lowestPaidPlanPrice.toLocaleString('en-IN')}/mo
                         </p>
                       </div>
@@ -2664,21 +2664,21 @@ export default function LandingClient({
                   variants={ITEM_VARIANTS}
                   whileHover={{ y: -2 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm transition-colors hover:border-theme-primary/40"
+                  className="flex flex-col justify-between rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-sm transition-colors hover:border-theme-primary/40"
                 >
                   <div>
                     <div className="flex items-center justify-between">
                       <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-theme-primary/10 text-theme-primary">
                         <Icon className="h-4 w-4" />
                       </div>
-                      <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
+                      <span className="rounded-md bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ps-text)]">
                         {role.badge}
                       </span>
                     </div>
-                    <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white">
+                    <h3 className="mt-3 text-base font-semibold text-[var(--ps-text)]">
                       {role.title}
                     </h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--ps-text-muted)]">
                       {role.desc}
                     </p>
                   </div>
@@ -2694,7 +2694,7 @@ export default function LandingClient({
                     {role.secondaryLabel && role.secondaryHref && (
                       <Link
                         href={role.secondaryHref}
-                        className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
+                        className="inline-flex min-h-[44px] items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary"
                       >
                         {role.secondaryLabel}
                       </Link>
@@ -3178,7 +3178,7 @@ export default function LandingClient({
           whileInView="visible"
           viewport={SECTION_VIEWPORT}
           variants={ITEM_VARIANTS}
-          className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm"
+          className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 shadow-sm"
         >
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="max-w-xl">
@@ -3186,23 +3186,23 @@ export default function LandingClient({
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Made for Everyday Comfort</span>
               </div>
-              <h2 className="mt-1 text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+              <h2 className="mt-1 text-lg font-bold tracking-tight text-[var(--ps-text)]">
                 Your language, theme, and text size
               </h2>
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <div className="flex items-center gap-2 text-xs text-[var(--ps-text-muted)]">
                   <Languages className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
                   <span>English, Paite &amp; Mizo interface support</span>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <div className="flex items-center gap-2 text-xs text-[var(--ps-text-muted)]">
                   <Palette className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
                   <span>Custom color themes &amp; dark mode</span>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <div className="flex items-center gap-2 text-xs text-[var(--ps-text-muted)]">
                   <Sliders className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
                   <span>Adjustable text size for comfortable reading</span>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <div className="flex items-center gap-2 text-xs text-[var(--ps-text-muted)]">
                   <Wifi className="h-3.5 w-3.5 shrink-0 text-theme-primary" />
                   <span>Fast on mobile networks</span>
                 </div>
@@ -3212,7 +3212,7 @@ export default function LandingClient({
             <div className="flex shrink-0 items-center gap-2">
               <Link
                 href="/settings"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors hover:border-theme-primary hover:text-theme-primary"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-4 text-xs font-semibold text-[var(--ps-text)] transition-colors hover:border-theme-primary hover:text-theme-primary"
               >
                 <Palette className="h-3.5 w-3.5 text-theme-primary" />
                 <span>Customize in Settings</span>
@@ -3225,18 +3225,18 @@ export default function LandingClient({
       {/* ================================================================= */}
       {/* 8. COMMERCIAL DISTRICT FOOTER                                      */}
       {/* ================================================================= */}
-      <footer className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 pt-7 pb-20 sm:pt-10 landscape:pb-8 lg:pb-10">
+      <footer className="border-t border-[var(--ps-border)] bg-[var(--ps-surface)] pt-7 pb-20 sm:pt-10 landscape:pb-8 lg:pb-10">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
             {/* Brand Block */}
             <div className="md:col-span-5">
               <DDoodleLogo variant="full" size={32} />
-              <p className="mt-2.5 max-w-sm text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              <p className="mt-2.5 max-w-sm text-xs leading-relaxed text-[var(--ps-text-muted)]">
                 {identity.tagline ||
                   'Your local app for nearby places, shop & food orders, community notices, and Pick N Drop delivery.'}
               </p>
               {(office.address || office.phone) && (
-                <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="mt-2 text-[11px] text-[var(--ps-text-muted)]">
                   {[office.address, office.phone]
                     .filter(Boolean)
                     .join(' • ')}
@@ -3255,10 +3255,10 @@ export default function LandingClient({
 
             {/* Quick Navigation */}
             <div className="md:col-span-4">
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text)]">
                 Explore
               </h3>
-              <ul className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+              <ul className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-[var(--ps-text-muted)]">
                 {[
                   { label: 'Explore Map', href: '/explore' },
                   { label: 'Marketplace', href: '/marketplace' },
@@ -3285,10 +3285,10 @@ export default function LandingClient({
 
             {/* Legal & Support */}
             <div className="md:col-span-3">
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--ps-text)]">
                 Company &amp; Policies
               </h3>
-              <ul className="mt-2.5 space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+              <ul className="mt-2.5 space-y-1.5 text-xs text-[var(--ps-text-muted)]">
                 {[
                   { label: 'About Us', href: '/about' },
                   { label: 'Contact Support', href: '/contact' },
@@ -3312,12 +3312,12 @@ export default function LandingClient({
             </div>
           </div>
 
-          <div className="mt-6 flex flex-col gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-4 text-[11px] text-slate-500 dark:text-slate-400 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mt-6 flex flex-col gap-2 border-t border-[var(--ps-border)] pt-4 text-[11px] text-[var(--ps-text-muted)] sm:flex-row sm:items-center sm:justify-between">
             <p>
               © {currentYear} {identity.app_name || 'DD oodle'} • {activeHubName} Hub,{' '}
               {activeHubState}
             </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-[var(--ps-text-muted)]">
               Built for {activeHubName}
             </p>
           </div>

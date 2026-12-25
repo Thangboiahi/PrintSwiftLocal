@@ -883,13 +883,13 @@ export function FloatingMapToolbar({
             }
             aria-expanded={false}
             data-testid="map-toolbar-expand-btn"
-            className="w-11 h-11 min-w-[44px] min-h-[44px] relative flex items-center justify-center shrink-0 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all cursor-pointer"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] relative flex items-center justify-center shrink-0 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-md text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all cursor-pointer"
           >
             <Layers className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
             {drawnShapesCount > 0 && (
               <span
                 data-testid="map-toolbar-collapsed-draw-count-badge"
-                className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center"
+                className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-theme-primary text-[hsl(var(--color-primary-foreground))] text-[9px] font-bold flex items-center justify-center"
               >
                 {drawnShapesCount}
               </span>
@@ -911,7 +911,7 @@ export function FloatingMapToolbar({
                   : 'Open filters'
               }
               data-testid="map-floating-filter-btn"
-              className="w-11 h-11 min-w-[44px] min-h-[44px] relative flex items-center justify-center shrink-0 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all cursor-pointer"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] relative flex items-center justify-center shrink-0 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-md text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:border-[var(--ps-accent)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] transition-all cursor-pointer"
             >
               <Sliders className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
               {activeFilterCount > 0 && (
@@ -937,16 +937,16 @@ export function FloatingMapToolbar({
               : forceCompactMobileRow
                 ? 'flex-row flex-nowrap lg:flex-col items-center min-w-0 max-w-full lg:min-h-0 lg:max-h-[65dvh] overflow-hidden'
                 : 'flex-col items-center min-h-0 max-h-[65dvh] overflow-hidden'
-          } p-1 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-black/10 dark:border-white/10 shadow-md`}
+          } p-1 rounded-2xl bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-md`}
         >
           {/* ZONE 1: Pinned Drag Handle (fixed outside scrollable region) */}
           <div
             className={`shrink-0 flex items-center justify-center ${
               isHorizontalLayout
-                ? 'pr-1 border-r border-slate-200/80 dark:border-slate-700/80'
+                ? 'pr-1 border-r border-[var(--ps-border)]'
                 : forceCompactMobileRow
-                  ? 'pr-1 border-r lg:pr-0 lg:border-r-0 lg:pb-1 lg:border-b border-slate-200/80 dark:border-slate-700/80'
-                  : 'pb-1 border-b border-slate-200/80 dark:border-slate-700/80'
+                  ? 'pr-1 border-r lg:pr-0 lg:border-r-0 lg:pb-1 lg:border-b border-[var(--ps-border)]'
+                  : 'pb-1 border-b border-[var(--ps-border)]'
             }`}
           >
             <button
@@ -1012,7 +1012,7 @@ export function FloatingMapToolbar({
                 {drawnShapesCount > 0 && (
                   <span
                     data-testid="map-toolbar-draw-count-badge"
-                    className="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full bg-emerald-600 text-white text-[8px] font-bold flex items-center justify-center"
+                    className="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full bg-theme-primary text-[hsl(var(--color-primary-foreground))] text-[8px] font-bold flex items-center justify-center"
                   >
                     {drawnShapesCount}
                   </span>
@@ -1128,10 +1128,10 @@ export function FloatingMapToolbar({
           <div
             className={`shrink-0 flex items-center justify-center ${
               isHorizontalLayout
-                ? 'border-l border-slate-200/80 dark:border-slate-700/80 pl-1'
+                ? 'border-l border-[var(--ps-border)] pl-1'
                 : forceCompactMobileRow
-                  ? 'border-l pl-1 lg:border-l-0 lg:pl-0 lg:border-t lg:pt-1 border-slate-200/80 dark:border-slate-700/80'
-                  : 'border-t border-slate-200/80 dark:border-slate-700/80 pt-1'
+                  ? 'border-l pl-1 lg:border-l-0 lg:pl-0 lg:border-t lg:pt-1 border-[var(--ps-border)]'
+                  : 'border-t border-[var(--ps-border)] pt-1'
             }`}
           >
             <button
@@ -1382,8 +1382,8 @@ export function FloatingMapToolbar({
                     aria-hidden="true"
                     className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                       showCivicOnMap
-                        ? 'bg-emerald-600 dark:bg-emerald-500'
-                        : 'bg-slate-300 dark:bg-slate-600'
+                        ? 'bg-theme-primary'
+                        : 'bg-[var(--ps-border)]'
                     }`}
                   >
                     <span
@@ -1412,8 +1412,8 @@ export function FloatingMapToolbar({
                     aria-hidden="true"
                     className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                       showCivicInList
-                        ? 'bg-emerald-600 dark:bg-emerald-500'
-                        : 'bg-slate-300 dark:bg-slate-600'
+                        ? 'bg-theme-primary'
+                        : 'bg-[var(--ps-border)]'
                     }`}
                   >
                     <span

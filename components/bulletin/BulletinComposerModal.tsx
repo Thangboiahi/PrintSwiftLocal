@@ -2459,7 +2459,7 @@ export function BulletinComposerModal({
         typeof document !== 'undefined' &&
         createPortal(
           <AnimatePresence>
-            <div className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5">
+            <div className="fixed inset-0 z-[95] flex items-center justify-center p-3 sm:p-5">
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}

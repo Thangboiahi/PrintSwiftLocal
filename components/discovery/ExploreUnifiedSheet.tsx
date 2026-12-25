@@ -72,7 +72,7 @@ export function ExploreSheetSizeToggle({
   const btnClass = (active: boolean) =>
     `relative inline-flex h-7 w-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-ring)] cursor-pointer ${
       active
-        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+        ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-sm'
         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
     }`;
 
@@ -84,7 +84,7 @@ export function ExploreSheetSizeToggle({
       onClick={stopProp}
       onPointerDown={stopProp}
       onMouseDown={stopProp}
-      className="inline-flex items-center p-0.5 rounded-full bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shrink-0"
+      className="inline-flex items-center p-0.5 rounded-full bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] shrink-0"
     >
       <button
         type="button"
@@ -582,7 +582,7 @@ export function ExploreUnifiedSheet({
       }`}
     >
       {presentation === 'drawer' && (
-        <div className="h-1 w-9 bg-gray-300 dark:bg-gray-600 rounded-full mx-auto mb-1" />
+        <div className="h-1 w-9 bg-[var(--ps-border)] rounded-full mx-auto mb-1" />
       )}
 
       {/* Single-row unified header across list / pnd / action */}
@@ -616,7 +616,7 @@ export function ExploreUnifiedSheet({
               onPointerDown={stopProp}
               className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
             >
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-theme-primary text-[hsl(var(--color-primary-foreground))]">
                 <Package className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
               <div className="min-w-0 flex-1">
