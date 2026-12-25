@@ -12,8 +12,8 @@ import { formatArea } from '@/lib/rules';
 import {
   formatEdgeLength,
   polygonEdgeLengths,
-  polygonVisualCenter,
 } from '@/lib/maps/plot-snap';
+import { getPolygonVisualCenter } from '@/lib/map/polygon-center';
 import { isSatelliteMapType } from '@/lib/maps/layer-mode';
 import type { AreaUnit, LatLngPoint, Listing } from '@/lib/types';
 
@@ -557,7 +557,7 @@ export function RealEstateZoomPolygonsLayer({
         listing,
         ring,
         ringKey: buildRingKey(ring),
-        centroid: polygonVisualCenter(ring) ?? computePolygonCentroid(ring),
+        centroid: getPolygonVisualCenter(ring, listing.coordinates),
         priceText,
         areaText,
         isBoosted: isRealEstateBoostActive(summary),
@@ -982,9 +982,9 @@ export function RealEstateZoomPolygonsLayer({
                 ? Math.max(0, maxX - minX)
                 : 0;
 
-            // Cross-fade OUT floating pill
+            // Cross-fade OUT floating pill (centered strictly on visual center)
             node.pillWrap.style.opacity = '0';
-            node.pillWrap.style.transform = 'translate(-50%, -100%) scale(0.88)';
+            node.pillWrap.style.transform = 'translate(-50%, -50%) scale(0.88)';
             node.pillWrap.style.pointerEvents = 'none';
 
             // Cross-fade IN embedded polygon typography bounded cleanly inside the polygon
@@ -1006,9 +1006,9 @@ export function RealEstateZoomPolygonsLayer({
                   polyPixelWidth >= MIN_POLY_WIDTH_FOR_AREA_PX);
             node.embedLine2.style.display = showSecondLine ? 'block' : 'none';
           } else {
-            // Low / Mid zoom (< 17.5): show compact price-only pill, fade out embedded text
+            // Low / Mid zoom (< 17.5): show compact price-only pill centered dead-center on parcel
             node.pillWrap.style.opacity = '1';
-            node.pillWrap.style.transform = 'translate(-50%, -100%) scale(1)';
+            node.pillWrap.style.transform = 'translate(-50%, -50%) scale(1)';
             node.pillWrap.style.pointerEvents = 'auto';
 
             node.embedWrap.style.opacity = '0';

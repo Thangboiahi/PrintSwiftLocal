@@ -1,6 +1,7 @@
 'use client';
 
 import * as turf from '@turf/turf';
+import { getPolygonVisualCenter } from '@/lib/map/polygon-center';
 import { SQFT_PER_SANGAM } from '@/lib/real-estate/helpers';
 import type { LatLngPoint } from '@/lib/types';
 
@@ -201,8 +202,7 @@ export function computePolygonGeometry(
     const perimeterMeters = Number(
       (turf.length(turf.lineString(ring), { units: 'kilometers' }) * 1000).toFixed(1)
     );
-    const centerFeat = turf.centroid(poly);
-    const [cLng, cLat] = centerFeat.geometry.coordinates;
+    const visCenter = getPolygonVisualCenter(points, fallbackCenter);
 
     return {
       areaSqm,
@@ -211,8 +211,8 @@ export function computePolygonGeometry(
       areaSangam,
       perimeterMeters,
       centroid: {
-        lat: roundCoord(cLat, 6),
-        lng: roundCoord(cLng, 6),
+        lat: roundCoord(visCenter.lat, 6),
+        lng: roundCoord(visCenter.lng, 6),
       },
       isValid: areaSqm > 0,
     };

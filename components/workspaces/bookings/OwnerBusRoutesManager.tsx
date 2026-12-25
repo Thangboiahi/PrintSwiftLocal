@@ -31,7 +31,6 @@ import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
-import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -40,7 +39,11 @@ import { FormModal } from '@/components/ui/FormModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
 import { toast } from '@/components/ui/ToastProvider';
-import { BulkScheduleGeneratorModal } from '@/components/vehicles/BulkScheduleGeneratorModal';
+import {
+  PublishDepartureModal,
+  type DelegatedDriverOption,
+  type PublishDepartureMode,
+} from '@/components/workspaces/bookings/PublishDepartureModal';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
 import { LiveTripBroadcastButton } from '@/components/workspaces/shared/LiveTripBroadcastButton';
 import {
@@ -135,15 +138,6 @@ function mapVehicleCategoryToBusCategory(raw?: string | null): BusVehicleCategor
   return 'ac_bus';
 }
 
-const CLOCK_TIME_OPTIONS: CustomSelectOption[] = Array.from({ length: 48 }).map(
-  (_, idx) => {
-    const h = Math.floor(idx / 2);
-    const m = idx % 2 === 0 ? 0 : 30;
-    const val = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-    return { value: val, label: formatClockTime12h(val) };
-  }
-);
-
 function getTicketStatusPill(status: string): { label: string; cls: string } {
   switch (status) {
     case 'confirmed':
@@ -198,15 +192,21 @@ export function OwnerBusRoutesManager({
   const [parentVehicle, setParentVehicle] = useState<{
     id: string;
     title: string;
+    vehicle_reg_no: string | null;
     vehicle_category: string | null;
     stand_locality: string | null;
     features: string[];
     seat_layout_json: SeatLayout | null;
     total_seats: number;
   } | null>(null);
+  const [delegatedDrivers, setDelegatedDrivers] = useState<DelegatedDriverOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [migrationMissing, setMigrationMissing] = useState(false);
-  const [bulkRouteTarget, setBulkRouteTarget] = useState<BusRouteRecord | null>(null);
+  const [publishModalState, setPublishModalState] = useState<{
+    open: boolean;
+    mode: PublishDepartureMode;
+    routeId?: string;
+  }>({ open: false, mode: 'single' });
   const [counterPay, setCounterPay] = useState<OfflinePaymentValue>({
     method: 'cash',
     amountPaid: '',
@@ -296,31 +296,6 @@ export function OwnerBusRoutesManager({
   const [newDroppingLandmark, setNewDroppingLandmark] = useState('');
   const [isSavingRoute, setIsSavingRoute] = useState(false);
 
-  // Schedule Modal State
-  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
-  const [schedForm, setSchedForm] = useState<{
-    route_id: string;
-    travel_date: string;
-    departure_time: string;
-    arrival_time: string;
-    fare_inr: string;
-    vehicle_reg_no: string;
-    driver_name: string;
-    driver_phone: string;
-    notes: string;
-  }>({
-    route_id: '',
-    travel_date: todayYmd,
-    departure_time: '06:30',
-    arrival_time: '09:00',
-    fare_inr: '350',
-    vehicle_reg_no: '',
-    driver_name: '',
-    driver_phone: '',
-    notes: '',
-  });
-  const [isSavingSchedule, setIsSavingSchedule] = useState(false);
-
   // Counter Seat Block / Walk-In Modal State (ref-counted useModalLock)
   const [counterModalSchedule, setCounterModalSchedule] =
     useState<BusScheduleRecord | null>(null);
@@ -368,7 +343,7 @@ export function OwnerBusRoutesManager({
     setIsLoading(true);
     setMigrationMissing(false);
     try {
-      const [routesRes, schedRes, ticketsRes, parentVehRes] = await Promise.all([
+      const [routesRes, schedRes, ticketsRes, parentVehRes, delegRes] = await Promise.all([
         supabase
           .from('bus_routes')
           .select('*')
@@ -391,17 +366,38 @@ export function OwnerBusRoutesManager({
         vehicleListingId
           ? supabase
               .from('vehicle_listings')
-              .select('id, title, vehicle_category, stand_locality, features, seat_layout_json, total_seats')
+              .select('id, title, vehicle_reg_no, vehicle_category, stand_locality, features, seat_layout_json, total_seats')
               .eq('id', vehicleListingId)
               .maybeSingle()
           : Promise.resolve({ data: null }),
+        vehicleListingId || listingId
+          ? supabase
+              .from('staff_delegations')
+              .select('staff_id, staff_name, staff_email, status')
+              .eq(vehicleListingId ? 'vehicle_listing_id' : 'listing_id', vehicleListingId || listingId || '')
+              .in('status', ['active', 'accepted'])
+          : Promise.resolve({ data: [] }),
       ]);
+
+      const delegRows = Array.isArray(delegRes?.data)
+        ? (delegRes.data as Array<{ staff_id?: string | null; staff_name?: string | null; staff_email?: string | null }>)
+        : [];
+      setDelegatedDrivers(
+        delegRows
+          .filter((d) => Boolean(d.staff_id))
+          .map((d) => ({
+            id: String(d.staff_id),
+            name: String(d.staff_name || d.staff_email || 'Assigned Staff'),
+            email: d.staff_email ? String(d.staff_email) : null,
+          }))
+      );
 
       if (parentVehRes?.data) {
         const pv = parentVehRes.data as Record<string, unknown>;
         setParentVehicle({
           id: String(pv.id),
           title: String(pv.title || listingTitle),
+          vehicle_reg_no: pv.vehicle_reg_no ? String(pv.vehicle_reg_no) : null,
           vehicle_category: pv.vehicle_category ? String(pv.vehicle_category) : null,
           stand_locality: pv.stand_locality ? String(pv.stand_locality) : null,
           features: Array.isArray(pv.features) ? pv.features.map(String) : [],
@@ -565,7 +561,7 @@ export function OwnerBusRoutesManager({
     } finally {
       setIsLoading(false);
     }
-  }, [ownerFilterCol, ownerFilterVal, todayYmd, emitNotice]);
+  }, [ownerFilterCol, ownerFilterVal, todayYmd, emitNotice, listingId, listingTitle, vehicleListingId]);
 
   useEffect(() => {
     void loadBusOperations();
@@ -1329,89 +1325,16 @@ export function OwnerBusRoutesManager({
     }
   };
 
-  const openScheduleModal = (preselectedRoute?: BusRouteRecord) => {
+  const openPublishModal = (
+    mode: PublishDepartureMode = 'single',
+    preselectedRoute?: BusRouteRecord
+  ) => {
     const rt = preselectedRoute || routes[0];
-    setSchedForm({
-      route_id: rt?.id || '',
-      travel_date: todayYmd,
-      departure_time: '06:30',
-      arrival_time: '09:00',
-      fare_inr: rt ? String(rt.base_fare_inr) : '350',
-      vehicle_reg_no: '',
-      driver_name: '',
-      driver_phone: '',
-      notes: '',
+    setPublishModalState({
+      open: true,
+      mode,
+      routeId: rt?.id,
     });
-    setIsScheduleModalOpen(true);
-  };
-
-  const handleSaveSchedule = async () => {
-    const rt = routes.find((r) => r.id === schedForm.route_id);
-    if (!rt) {
-      emitNotice('error', 'Select a bus route first.');
-      return;
-    }
-    if (!schedForm.travel_date) {
-      emitNotice('error', 'Select a travel date.');
-      return;
-    }
-    setIsSavingSchedule(true);
-    try {
-      const resolvedSchedHubId = isRealHubUuid(rt.hub_id)
-        ? rt.hub_id
-        : isRealHubUuid(hubId)
-          ? hubId
-          : isRealHubUuid(activeHub?.id)
-            ? activeHub!.id
-            : null;
-
-      const baseSchedPayload = {
-        route_id: rt.id,
-        listing_id: rt.listing_id ?? listingId ?? null,
-        vehicle_listing_id: rt.vehicle_listing_id ?? vehicleListingId ?? null,
-        hub_id: resolvedSchedHubId,
-        travel_date: schedForm.travel_date,
-        departure_time: `${schedForm.departure_time}:00`,
-        arrival_time: schedForm.arrival_time ? `${schedForm.arrival_time}:00` : null,
-        fare_inr: Math.max(0, Number(schedForm.fare_inr || rt.base_fare_inr || 0)),
-        total_seats: rt.total_seats,
-        vehicle_reg_no: schedForm.vehicle_reg_no.trim() || null,
-        driver_name: schedForm.driver_name.trim() || null,
-        driver_phone: schedForm.driver_phone.trim() || null,
-        notes: schedForm.notes.trim() || null,
-        status: 'scheduled',
-      };
-      const fullSchedPayload = {
-        ...baseSchedPayload,
-        seat_pricing_mode: rt.seat_pricing_mode || 'per_seat',
-        seat_matrix_snapshot:
-          rt.seat_pricing_mode === 'per_person'
-            ? []
-            : rt.seat_matrix_json || [],
-      };
-      let { error } = await supabase.from('bus_schedules').insert(fullSchedPayload);
-      if (
-        error &&
-        /seat_pricing_mode|seat_matrix_snapshot/i.test(error.message || '')
-      ) {
-        const retry = await supabase.from('bus_schedules').insert(baseSchedPayload);
-        error = retry.error;
-      }
-      if (error) throw error;
-      emitNotice(
-        'success',
-        `Published trip for ${schedForm.travel_date} at ${formatClockTime12h(schedForm.departure_time)}.`
-      );
-      setIsScheduleModalOpen(false);
-      await loadBusOperations();
-    } catch (err) {
-      emitNotice(
-        'error',
-        err instanceof Error ? err.message : 'Failed to publish schedule.'
-      );
-    } finally {
-      setIsSavingSchedule(false);
-    }
   };
 
   const openCounterSeatModal = async (
@@ -1605,16 +1528,6 @@ export function OwnerBusRoutesManager({
     }
   };
 
-  const routeSelectOptions = useMemo<CustomSelectOption[]>(
-    () =>
-      routes.map((r) => ({
-        value: r.id,
-        label: r.route_name,
-        description: `${r.origin_city} → ${r.destination_city} · ₹${r.base_fare_inr}`,
-      })),
-    [routes]
-  );
-
   const counterCustomMatrix = useMemo(() => {
     if (!counterModalSchedule) return null;
     const rawCells =
@@ -1747,12 +1660,12 @@ export function OwnerBusRoutesManager({
           <button
             type="button"
             disabled={routes.length === 0}
-            onClick={() => openScheduleModal()}
+            onClick={() => openPublishModal('single')}
             data-testid="bus-publish-schedule-btn"
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] disabled:opacity-45 cursor-pointer"
           >
             <CalendarDays className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-            <span>Publish Trip</span>
+            <span>Publish Departure</span>
           </button>
           <button
             type="button"
@@ -1897,7 +1810,8 @@ export function OwnerBusRoutesManager({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <button
                     type="button"
-                    onClick={() => openScheduleModal(rt)}
+                    onClick={() => openPublishModal('single', rt)}
+                    data-testid={`publish-departure-btn-${rt.id}`}
                     className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -1906,8 +1820,8 @@ export function OwnerBusRoutesManager({
                   <button
                     type="button"
                     data-testid={`bulk-generate-btn-${rt.id}`}
-                    onClick={() => setBulkRouteTarget(rt)}
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/18 cursor-pointer"
+                    onClick={() => openPublishModal('bulk', rt)}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:opacity-90 cursor-pointer"
                   >
                     <CalendarDays className="h-3.5 w-3.5" />
                     <span>Bulk Generate</span>
@@ -3190,122 +3104,6 @@ export function OwnerBusRoutesManager({
         )}
       </FormModal>
 
-      {/* PUBLISH DAILY SCHEDULE MODAL */}
-      <FormModal
-        isOpen={isScheduleModalOpen}
-        onClose={() => {
-          if (!isSavingSchedule) setIsScheduleModalOpen(false);
-        }}
-        title="Publish Bus Departure Schedule"
-        subtitle="Make seats live on /bookings for online booking & counter sync."
-        isDirty={Boolean(schedForm.route_id || schedForm.travel_date)}
-        isValid={Boolean(schedForm.route_id && schedForm.travel_date && schedForm.departure_time)}
-        validationSummary={
-          !schedForm.route_id
-            ? ['Select a bus route first.']
-            : !schedForm.travel_date
-              ? ['Select a travel date.']
-              : []
-        }
-        onSubmit={handleSaveSchedule}
-        submitLabel="Publish Schedule"
-        isSubmitting={isSavingSchedule}
-        maxWidthClassName="max-w-lg"
-      >
-        <div className="space-y-3.5 text-xs">
-          <CustomSelectModal
-            label="Select Route *"
-            value={schedForm.route_id}
-            onChange={(val) => {
-              const rt = routes.find((r) => r.id === val);
-              setSchedForm((p) => ({
-                ...p,
-                route_id: val,
-                fare_inr: rt ? String(rt.base_fare_inr) : p.fare_inr,
-              }));
-            }}
-            options={routeSelectOptions}
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <CustomDateTimeInput
-              label="Travel Date *"
-              mode="date"
-              value={schedForm.travel_date}
-              onChange={(val) =>
-                setSchedForm((p) => ({ ...p, travel_date: val || todayYmd }))
-              }
-              clearable={false}
-            />
-            <div>
-              <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
-                Seat Fare (₹) *
-              </label>
-              <input
-                type="number"
-                min={0}
-                required
-                value={schedForm.fare_inr}
-                onChange={(e) =>
-                  setSchedForm((p) => ({ ...p, fare_inr: e.target.value }))
-                }
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <CustomSelectModal
-              label="Departure Time *"
-              value={schedForm.departure_time}
-              onChange={(val) =>
-                setSchedForm((p) => ({ ...p, departure_time: val }))
-              }
-              options={CLOCK_TIME_OPTIONS}
-            />
-            <CustomSelectModal
-              label="Est. Arrival Time"
-              value={schedForm.arrival_time}
-              onChange={(val) =>
-                setSchedForm((p) => ({ ...p, arrival_time: val }))
-              }
-              options={CLOCK_TIME_OPTIONS}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
-                Vehicle Reg. No.
-              </label>
-              <input
-                type="text"
-                value={schedForm.vehicle_reg_no}
-                onChange={(e) =>
-                  setSchedForm((p) => ({ ...p, vehicle_reg_no: e.target.value }))
-                }
-                placeholder="MN-02A-4421"
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
-                Driver Name
-              </label>
-              <input
-                type="text"
-                value={schedForm.driver_name}
-                onChange={(e) =>
-                  setSchedForm((p) => ({ ...p, driver_name: e.target.value }))
-                }
-                placeholder="e.g. Paokhomang"
-                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs"
-              />
-            </div>
-          </div>
-        </div>
-      </FormModal>
-
       {/* REF-COUNTED useModalLock COUNTER SEAT BLOCK / WALK-IN TICKET MODAL */}
       {isHydrated &&
         counterModalSchedule &&
@@ -3758,14 +3556,22 @@ export function OwnerBusRoutesManager({
         )}
 
       {confirmDialog}
-      <BulkScheduleGeneratorModal
-        open={Boolean(bulkRouteTarget)}
-        routeId={bulkRouteTarget?.id || ''}
-        routeName={bulkRouteTarget?.route_name || ''}
-        hasReturnRoute={Boolean(bulkRouteTarget?.return_route_id)}
-        defaultFareInr={bulkRouteTarget?.base_fare_inr ?? null}
-        onClose={() => setBulkRouteTarget(null)}
-        onGenerated={() => void loadBusOperations()}
+      <PublishDepartureModal
+        isOpen={publishModalState.open}
+        onClose={() => setPublishModalState((prev) => ({ ...prev, open: false }))}
+        initialMode={publishModalState.mode}
+        initialRouteId={publishModalState.routeId}
+        routes={routes}
+        schedules={schedules}
+        parentVehicle={parentVehicle}
+        delegatedDrivers={delegatedDrivers}
+        hubId={isRealHubUuid(hubId) ? hubId : isRealHubUuid(activeHub?.id) ? activeHub!.id : null}
+        listingId={listingId}
+        vehicleListingId={vehicleListingId}
+        todayYmd={todayYmd}
+        isRealHubUuid={isRealHubUuid}
+        onNotify={emitNotice}
+        onPublished={() => void loadBusOperations()}
       />
     </div>
   );

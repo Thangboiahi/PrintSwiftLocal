@@ -43,6 +43,7 @@ import {
   type PayPerAreaUnit,
 } from '@/lib/monetization/pay-per';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
+import { getPolygonVisualCenter } from '@/lib/map/polygon-center';
 import {
   formatIndianPropertyPrice,
   getFreshnessState,
@@ -689,6 +690,21 @@ export function OwnerRealEstateManager({
           boundary_geojson: boundaryGeoJson,
         })
         .eq('listing_id', selectedListing.id).select(), 'Listing real estate profiles');
+
+      if (!error && boundaryPolygonDraft.length >= 3) {
+        const visCenter = getPolygonVisualCenter(boundaryPolygonDraft);
+        await guardWrite(
+          supabase
+            .from('listings')
+            .update({
+              lat: Number(visCenter.lat.toFixed(6)),
+              lng: Number(visCenter.lng.toFixed(6)),
+            })
+            .eq('id', selectedListing.id)
+            .select('id'),
+          'Listings coordinates'
+        );
+      }
 
       if (
         error &&

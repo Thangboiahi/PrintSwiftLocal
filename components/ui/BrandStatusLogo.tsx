@@ -95,9 +95,19 @@ function BrandStatusLogoInner({
     return () => clearTimeout(timer);
   }, [pathname]);
 
-  // Intercept internal link clicks to provide instant route transition feedback
+  // Safety auto-clear so header subtitle can NEVER remain stuck on "Loading"
+  useEffect(() => {
+    if (!isRouteLoading) return;
+    const safety = setTimeout(() => {
+      setIsRouteLoading(false);
+    }, 2200);
+    return () => clearTimeout(safety);
+  }, [isRouteLoading]);
+
+  // Intercept internal link clicks for brief route transition feedback (skip prevented / same-path links)
   useEffect(() => {
     const handleLinkClick = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
       const target = (e.target as HTMLElement).closest('a');
       if (
         target &&
@@ -105,10 +115,13 @@ function BrandStatusLogoInner({
         target.href.startsWith(window.location.origin) &&
         target.target !== '_blank'
       ) {
-        const currentUrl = window.location.href.split('#')[0];
-        const targetUrl = target.href.split('#')[0];
-        if (currentUrl !== targetUrl) {
-          setIsRouteLoading(true);
+        try {
+          const nextUrl = new URL(target.href);
+          if (nextUrl.pathname !== window.location.pathname) {
+            setIsRouteLoading(true);
+          }
+        } catch {
+          // ignore malformed URLs
         }
       }
     };

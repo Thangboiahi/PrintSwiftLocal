@@ -58,6 +58,7 @@ import {
   SHOW_POLYGON_ZOOM,
 } from '@/components/discovery/RealEstateZoomPolygonsLayer';
 import { DEEP_LINK_ZOOM_MAX, DEEP_LINK_ZOOM_MIN } from '@/lib/maps/deep-link-zoom';
+import { getPolygonVisualCenter } from '@/lib/map/polygon-center';
 
 const CATEGORY_COLORS: Record<
   ListingCategory,
@@ -143,6 +144,8 @@ interface InteractiveVectorMapProps {
   liveNavHeading?: number;
   liveNavCameraMode?: 'follow_heading' | 'overview' | 'free_camera';
   onUserPanStart?: () => void;
+  /** v42h: subtly dim unrelated directory pills during route preview */
+  isRoutePreview?: boolean;
 }
 
 export function InteractiveVectorMap({
@@ -187,6 +190,7 @@ export function InteractiveVectorMap({
   liveNavHeading = 0,
   liveNavCameraMode = 'follow_heading',
   onUserPanStart,
+  isRoutePreview = false,
 }: InteractiveVectorMapProps) {
   const isHydrated = useHydrated();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -582,14 +586,7 @@ export function InteractiveVectorMap({
       if (!boundary || boundary.length < 3) continue;
 
       seen.add(item.id);
-      const sum = boundary.reduce(
-        (acc, pt) => ({ lat: acc.lat + pt.lat, lng: acc.lng + pt.lng }),
-        { lat: 0, lng: 0 }
-      );
-      const centroid = {
-        lat: sum.lat / boundary.length,
-        lng: sum.lng / boundary.length,
-      };
+      const centroid = getPolygonVisualCenter(boundary, item.coordinates);
       const formattedPrice = formatListingPrice(item, { compact: true });
       const priceText =
         formattedPrice === PRICE_ON_REQUEST_LABEL ? null : formattedPrice;
@@ -1047,7 +1044,13 @@ export function InteractiveVectorMap({
 
       {/* Interactive Prominent Listing Pin & Cluster Layer (hidden during active live navigation) */}
       {!isNavigating && (
-      <div className="absolute inset-0 pointer-events-none">
+      <div
+        className={`absolute inset-0 pointer-events-none transition-opacity duration-200 ${
+          isRoutePreview
+            ? '[&_[data-selected=false]]:opacity-35 [&_[data-cluster-pin=true]]:opacity-35 [&_[data-zillow-price-bubble=true][data-selected=false]]:opacity-35'
+            : ''
+        }`}
+      >
         {/* Unified Clickable Real Estate Polygon Badges (Price · Area at Centroid) */}
         {activeRealEstatePolygons.map(({ item, centroid, priceText, areaText }) => {
           const pos = latLngToSvg(centroid);

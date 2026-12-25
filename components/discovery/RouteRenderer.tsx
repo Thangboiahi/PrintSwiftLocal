@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Footprints,
   List,
+  LocateFixed,
   MapPin,
   Navigation,
   Play,
@@ -241,14 +242,14 @@ interface OriginPlaceSuggestion {
 const LAMKA_ORIGIN_LANDMARKS: OriginPlaceSuggestion[] = [
   {
     id: 'lamka-new-bazar',
-    label: 'New Bazar Bus Parking',
-    sublabel: 'Central Lamka, Tedim Road',
+    label: 'Central Lamka (New Bazar)',
+    sublabel: 'New Bazar Bus Parking, Tedim Road',
     coords: { lat: 24.3335, lng: 93.6978 },
   },
   {
     id: 'lamka-tuibong',
-    label: 'Tuibong Mini Secretariat',
-    sublabel: 'Tuibong, NH-2 North Corridor',
+    label: 'Tuibong Stand',
+    sublabel: 'Tuibong Mini Secretariat, NH-2 North Corridor',
     coords: { lat: 24.3472, lng: 93.7018 },
   },
   {
@@ -333,7 +334,21 @@ export function RouteRenderer({
     useState<LatLngPoint | null>(null);
   const [internalManualDestination, setInternalManualDestination] =
     useState<LatLngPoint | null>(null);
-  const [originLabel, setOriginLabel] = useState<string>('');
+  const [originLabel, setOriginLabel] = useState<string>(
+    origin ? 'Your Location' : ''
+  );
+  const [originSource, setOriginSource] = useState<
+    'gps' | 'manual' | 'fallback_pending'
+  >(origin ? 'gps' : 'fallback_pending');
+  const originSourceRef = useRef<'gps' | 'manual' | 'fallback_pending'>(
+    origin ? 'gps' : 'fallback_pending'
+  );
+  useEffect(() => {
+    originSourceRef.current = originSource;
+  }, [originSource]);
+  const [originStatus, setOriginStatus] = useState<
+    'locating' | 'ready' | 'needs_origin'
+  >(origin ? 'ready' : 'locating');
   const [customDestinationLabel, setCustomDestinationLabel] =
     useState<string>('');
   const [liveMapCenter, setLiveMapCenter] = useState<LatLngPoint | null>(null);
@@ -350,11 +365,87 @@ export function RouteRenderer({
     OriginPlaceSuggestion[]
   >(LAMKA_ORIGIN_LANDMARKS.slice(0, 4));
 
-  // Phase 40: Never force navigator.geolocation — fall back cleanly to Central Lamka or custom typed origin
+  const requestGpsOrigin = React.useCallback(
+    (forceOverrideManual = false) => {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.geolocation ||
+        typeof navigator.geolocation.getCurrentPosition !== 'function'
+      ) {
+        setOriginStatus('needs_origin');
+        setOriginSource('fallback_pending');
+        setIsEditingOrigin(true);
+        return;
+      }
+      if (!forceOverrideManual && originSourceRef.current === 'manual') return;
+      setOriginStatus('locating');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!forceOverrideManual && originSourceRef.current === 'manual') {
+            return;
+          }
+          const pt: LatLngPoint = {
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+          };
+          originSourceRef.current = 'gps';
+          setOriginSource('gps');
+          setOriginStatus('ready');
+          setInternalManualOrigin(pt);
+          setOriginLabel('Your Location');
+          setIsEditingOrigin(false);
+          onSetOriginHere?.(pt);
+        },
+        () => {
+          if (!forceOverrideManual && originSourceRef.current === 'manual') {
+            return;
+          }
+          setOriginStatus('needs_origin');
+          setOriginSource('fallback_pending');
+          setIsEditingOrigin(true);
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
+      );
+    },
+    [onSetOriginHere]
+  );
+
+  // Sync parent GPS location or auto-locate once on open (NEVER overwrite manual selection)
+  const hasAutoLocatedRef = useRef(false);
+  useEffect(() => {
+    if (origin && originSourceRef.current !== 'manual') {
+      originSourceRef.current = 'gps';
+      setOriginSource('gps');
+      setOriginStatus('ready');
+      setOriginLabel((prev) => prev || 'Your Location');
+      return;
+    }
+    if (!origin && !internalManualOrigin && !hasAutoLocatedRef.current) {
+      hasAutoLocatedRef.current = true;
+      requestGpsOrigin(false);
+    }
+  }, [origin, internalManualOrigin, requestGpsOrigin]);
+
+  // Capture-phase Escape closes the origin picker sheet cleanly
+  useEffect(() => {
+    if (!isEditingOrigin) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setIsEditingOrigin(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
+  }, [isEditingOrigin]);
+
+  // Strict v42h: NEVER silently substitute New Bazar as user's GPS route origin
   const effectiveOrigin =
     isSettingOrigin || isDropPinMode
       ? null
-      : internalManualOrigin || origin || CHURACHANDPUR_SAMPLE_CENTER;
+      : internalManualOrigin || origin || null;
 
   const effectiveDestination = internalManualDestination || destination;
   const effectiveDestinationTitle =
@@ -677,9 +768,13 @@ export function RouteRenderer({
 
   const applyNewOrigin = (coords: LatLngPoint, labelText: string) => {
     setInternalManualOrigin(coords);
+    originSourceRef.current = 'manual';
+    setOriginSource('manual');
+    setOriginStatus('ready');
     setOriginLabel(labelText);
     setOriginQuery(labelText);
     setIsDropPinMode(false);
+    setIsEditingOrigin(false);
     onSetOriginHere?.(coords);
   };
 
@@ -816,10 +911,16 @@ export function RouteRenderer({
   };
 
   const formattedOriginDisplay =
-    originLabel ||
-    (origin
-      ? `${origin.lat.toFixed(4)}°, ${origin.lng.toFixed(4)}°`
-      : 'New Bazar, Central Lamka');
+    originStatus === 'locating' && !effectiveOrigin
+      ? 'Locating your position…'
+      : originStatus === 'needs_origin' && !effectiveOrigin
+        ? 'Choose starting point (GPS off)'
+        : originLabel ||
+          (originSource === 'gps' && effectiveOrigin
+            ? 'Your Location'
+            : effectiveOrigin
+              ? `${effectiveOrigin.lat.toFixed(4)}°, ${effectiveOrigin.lng.toFixed(4)}°`
+              : 'Choose starting point');
 
   // Drop-Pin Mode UI: Fixed center crosshair/pin + "Set Origin Here"
   if (showManualOriginPicker && effectiveDestination) {
@@ -907,7 +1008,9 @@ export function RouteRenderer({
     );
   }
 
-  if (!effectiveOrigin || !effectiveDestination || !routeSummary) {
+  const hasPendingOrigin = !effectiveOrigin && Boolean(effectiveDestination);
+
+  if (!effectiveDestination || (!hasPendingOrigin && (!effectiveOrigin || !routeSummary))) {
     return hasApiProvider ? (
       <GoogleMapsRouteBridge onBridgeReady={setGmBridge} />
     ) : null;
@@ -919,6 +1022,9 @@ export function RouteRenderer({
     const prevDest = effectiveDestination;
     const prevOriginLabel = formattedOriginDisplay;
     const prevDestLabel = effectiveDestinationTitle;
+    originSourceRef.current = 'manual';
+    setOriginSource('manual');
+    setOriginStatus('ready');
     setInternalManualOrigin(prevDest);
     setOriginLabel(prevDestLabel);
     setOriginQuery(prevDestLabel);
@@ -936,6 +1042,10 @@ export function RouteRenderer({
     setInternalManualDestination(null);
     setOriginLabel('');
     setCustomDestinationLabel('');
+    originSourceRef.current = 'fallback_pending';
+    setOriginSource('fallback_pending');
+    setOriginStatus('locating');
+    hasAutoLocatedRef.current = false;
     setRouteSummary(null);
     onRouteCalculatedRef.current?.(null);
     onClearRoute?.();
@@ -963,22 +1073,24 @@ export function RouteRenderer({
     }
   };
 
-  const previewSteps =
-    computedRouteRef.current && computedRouteRef.current.path.length >= 2
+  const previewSteps = !effectiveOrigin
+    ? []
+    : computedRouteRef.current && computedRouteRef.current.path.length >= 2
       ? buildStepsFromPath(computedRouteRef.current.path, effectiveDestinationTitle)
       : buildStepsFromPath(
           buildLamkaRoadRoutePath(effectiveOrigin, effectiveDestination),
           effectiveDestinationTitle
         );
-  const previewDurationSecs =
-    computedRouteRef.current?.durationSeconds ??
-    estimateEtaSeconds(
-      computedRouteRef.current?.distanceMeters ??
-        calculatePathDistanceMeters(
-          buildLamkaRoadRoutePath(effectiveOrigin, effectiveDestination)
-        ),
-      travelMode
-    );
+  const previewDurationSecs = !effectiveOrigin
+    ? 0
+    : computedRouteRef.current?.durationSeconds ??
+      estimateEtaSeconds(
+        computedRouteRef.current?.distanceMeters ??
+          calculatePathDistanceMeters(
+            buildLamkaRoadRoutePath(effectiveOrigin, effectiveDestination)
+          ),
+        travelMode
+      );
   const gmapsExternalUrl = buildGoogleMapsDirectionsUrl({
     lat: effectiveDestination.lat,
     lng: effectiveDestination.lng,
@@ -1016,26 +1128,48 @@ export function RouteRenderer({
             onClick={() => setIsEditingOrigin((prev) => !prev)}
             data-testid="edit-route-origin-btn"
             aria-expanded={isEditingOrigin}
-            className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-1.5 text-left hover:border-[var(--ps-accent)]/45 transition-colors cursor-pointer"
+            className={`flex-1 min-w-0 min-h-[44px] rounded-xl border px-3 py-1.5 text-left transition-colors cursor-pointer ${
+              hasPendingOrigin && originStatus === 'needs_origin'
+                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)]'
+                : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/45'
+            }`}
           >
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ps-text)] truncate">
-              <span className="h-2 w-2 rounded-full bg-theme-primary shrink-0" aria-hidden="true" />
-              <span className="truncate">{formattedOriginDisplay}</span>
+              <span
+                className={`h-2 w-2 rounded-full shrink-0 ${
+                  originStatus === 'locating' && hasPendingOrigin
+                    ? 'bg-[var(--ps-accent)] animate-pulse'
+                    : originSource === 'gps' && effectiveOrigin
+                      ? 'bg-emerald-500'
+                      : 'bg-theme-primary'
+                }`}
+                aria-hidden="true"
+              />
+              <span data-testid="route-origin-label" className="truncate">
+                {formattedOriginDisplay}
+              </span>
               <span className="text-[var(--ps-text-muted)] shrink-0">→</span>
               <span className="truncate">{effectiveDestinationTitle}</span>
             </div>
             <div className="text-[10px] text-[var(--ps-text-muted)] truncate mt-0.5">
-              {isEditingOrigin ? 'Tap to hide route inputs' : 'Tap to edit starting point or destination'}
+              {originStatus === 'locating' && hasPendingOrigin
+                ? 'Checking device GPS — or tap to choose a start point'
+                : originStatus === 'needs_origin' && hasPendingOrigin
+                  ? 'GPS off — pick a starting point below'
+                  : isEditingOrigin
+                    ? 'Tap to hide route inputs'
+                    : 'Tap to edit starting point or destination'}
             </div>
           </button>
 
           <button
             type="button"
             onClick={handleSwapRouteEndpoints}
+            disabled={hasPendingOrigin}
             aria-label="Swap starting point and destination"
             title="Swap endpoints"
             data-testid="route-swap-btn"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 disabled:opacity-40 transition-colors cursor-pointer"
           >
             <ArrowUpDown className="h-4 w-4" />
           </button>
@@ -1072,11 +1206,35 @@ export function RouteRenderer({
         </div>
 
         {/* Expandable Inline Search / Pin Customizer */}
-        {isEditingOrigin && (
+        {(isEditingOrigin || (hasPendingOrigin && originStatus === 'needs_origin')) && (
           <div
             data-testid="route-origin-editor"
-            className="mx-auto w-full max-w-4xl mt-2 pt-2 border-t border-[var(--ps-border)] space-y-2"
+            className="mx-auto w-full max-w-4xl mt-2 pt-2 border-t border-[var(--ps-border)] space-y-2 max-h-[55dvh] overflow-y-auto overscroll-contain"
           >
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => requestGpsOrigin(true)}
+                data-testid="route-use-gps-btn"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-theme-primary/12 border border-[var(--ps-accent)]/35 px-3 text-[11px] font-bold text-[var(--ps-accent)] hover:bg-theme-primary/20 transition-colors cursor-pointer"
+              >
+                <LocateFixed className="h-3.5 w-3.5 shrink-0" />
+                <span>Use My GPS Location</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditingOrigin(false);
+                  setIsDropPinMode(true);
+                }}
+                data-testid="route-origin-drop-pin-btn"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-[11px] font-semibold text-[var(--ps-text)] whitespace-nowrap transition-colors cursor-pointer"
+              >
+                <Crosshair className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Pick on Map</span>
+              </button>
+            </div>
+
             <form onSubmit={handleRouteFormSubmit} className="space-y-2">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="relative flex items-center">
@@ -1113,20 +1271,8 @@ export function RouteRenderer({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsEditingOrigin(false);
-                    setIsDropPinMode(true);
-                  }}
-                  data-testid="route-origin-drop-pin-btn"
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-[11px] font-semibold text-[var(--ps-text)] whitespace-nowrap transition-colors cursor-pointer"
-                >
-                  <Crosshair className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                  <span>Drop Pin on Map</span>
-                </button>
-                <div className="flex items-center gap-2">
+              <div className="flex items-center justify-end gap-2">
+                {!hasPendingOrigin && (
                   <button
                     type="button"
                     onClick={() => setIsEditingOrigin(false)}
@@ -1134,33 +1280,38 @@ export function RouteRenderer({
                   >
                     Done
                   </button>
-                  <button
-                    type="submit"
-                    data-testid="apply-origin-query-btn"
-                    className="inline-flex min-h-[38px] items-center rounded-xl bg-theme-primary hover:opacity-90 px-3.5 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] whitespace-nowrap shadow-xs transition-opacity cursor-pointer"
-                  >
-                    Update Route
-                  </button>
-                </div>
+                )}
+                <button
+                  type="submit"
+                  data-testid="apply-origin-query-btn"
+                  className="inline-flex min-h-[38px] items-center rounded-xl bg-theme-primary hover:opacity-90 px-3.5 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] whitespace-nowrap shadow-xs transition-opacity cursor-pointer"
+                >
+                  Update Route
+                </button>
               </div>
             </form>
 
             {placeSuggestions.length > 0 && (
-              <div
-                data-testid="route-origin-suggestions"
-                className="flex flex-wrap gap-1.5 pt-0.5"
-              >
-                {placeSuggestions.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectPlaceSuggestion(item)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-2.5 py-1.5 text-left text-[11px] font-semibold text-[var(--ps-text)] transition-colors cursor-pointer"
-                  >
-                    <MapPin className="h-3 w-3 text-[var(--ps-accent)] shrink-0" />
-                    <span className="truncate max-w-[160px]">{item.label}</span>
-                  </button>
-                ))}
+              <div className="space-y-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Stand &amp; Hub Shortcuts
+                </div>
+                <div
+                  data-testid="route-origin-suggestions"
+                  className="flex flex-wrap gap-1.5 pt-0.5"
+                >
+                  {placeSuggestions.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectPlaceSuggestion(item)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-2.5 py-1.5 text-left text-[11px] font-semibold text-[var(--ps-text)] transition-colors cursor-pointer"
+                    >
+                      <MapPin className="h-3 w-3 text-[var(--ps-accent)] shrink-0" />
+                      <span className="truncate max-w-[160px]">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -1168,6 +1319,7 @@ export function RouteRenderer({
       </motion.div>
 
       {/* 2. Bottom-Docked Compact Route Summary Card (Unobstructed Center Map) */}
+      {!hasPendingOrigin && routeSummary && effectiveOrigin && (
       <motion.div
         initial={{ y: 24, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
@@ -1343,6 +1495,7 @@ export function RouteRenderer({
           </div>
         </div>
       </motion.div>
+      )}
     </>
   );
 }

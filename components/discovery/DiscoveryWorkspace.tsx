@@ -12179,6 +12179,7 @@ export function DiscoveryWorkspace({
                   hideBuiltInControls={true}
                   defaultCenter={effectiveDefaultCenter}
                   isNavigating={Boolean(activeLiveNav)}
+                  isRoutePreview={Boolean(activeRouteTarget && !activeLiveNav)}
                   liveNavPath={activeLiveNav?.path ?? []}
                   liveNavPosition={liveNavPosition}
                   liveNavDestination={activeLiveNav?.destination ?? null}
