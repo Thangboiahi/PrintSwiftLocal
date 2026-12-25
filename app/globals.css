@@ -15,6 +15,7 @@
   --ps-bg: #fafafa;
   --ps-surface: #ffffff;
   --ps-surface-alt: #f4f4f5;
+  --ps-surface-muted: #f4f4f5;
   --ps-border: #e5e7eb;
   --ps-text: #0f172a;
   --ps-text-muted: #64748b;
@@ -28,6 +29,7 @@
   --ps-bg: #090d16;
   --ps-surface: #111827;
   --ps-surface-alt: #1f2937;
+  --ps-surface-muted: #1f2937;
   --ps-border: #1f2937;
   --ps-text: #f8fafc;
   --ps-text-muted: #94a3b8;
@@ -336,6 +338,23 @@ h1, h2, h3, h4 {
 [data-theme-preset="grayscale"] .dd-accent-card {
   background-color: var(--ps-surface) !important;
   border-color: var(--ps-border) !important;
+}
+/* Distraction-free Live Navigation & Route Preview chrome rules (inside @layer utilities to beat Tailwind !grid) */
+@layer utilities {
+  body.dd-live-nav-active header,
+  body.dd-live-nav-active .nav-bottom-responsive,
+  body.dd-live-nav-active [data-testid="bottom-nav"],
+  body.dd-live-nav-active [data-testid="mobile-bottom-nav"],
+  body.dd-live-nav-active [data-testid="assistant-widget-fab"],
+  body.dd-live-nav-active [data-testid="assistant-widget-root"],
+  body.dd-route-preview-active [data-testid="assistant-widget-fab"],
+  body.dd-route-preview-active [data-testid="assistant-widget-root"],
+  body.dd-map-popover-open [data-testid="explore-set-location-toast"] {
+    display: none !important;
+  }
+  body.dd-live-nav-active .nav-main-padding-responsive {
+    padding-bottom: 0 !important;
+  }
 }
 
 /* ===============================================================

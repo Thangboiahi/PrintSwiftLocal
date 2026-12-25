@@ -4,26 +4,34 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { APIProviderContext, useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
+  ArrowLeft,
+  ArrowUpDown,
   Car,
-  Clock,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   ExternalLink,
   Footprints,
+  List,
   MapPin,
   Navigation,
-  Route as RouteIcon,
+  Play,
+  Share2,
   Truck,
   X,
 } from 'lucide-react';
 import { calculateDistanceMeters } from '@/lib/rules';
 import { CHURACHANDPUR_SAMPLE_CENTER } from '@/lib/seed-data';
-import { buildGoogleMapsDirectionsUrl } from '@/lib/map/directions';
+import { buildGoogleMapsDirectionsUrl, buildInAppDirectionsUrl } from '@/lib/map/directions';
 import {
   buildStepsFromPath,
   estimateEtaSeconds,
+  formatArrivalClock,
+  formatDistanceShort,
   type ActiveNavigationSession,
   type NavigationTravelMode,
 } from '@/lib/map/live-navigation';
+import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
 import type { LatLngPoint } from '@/lib/types';
 
 export interface RouteEstimateSummary {
@@ -330,6 +338,8 @@ export function RouteRenderer({
     useState<string>('');
   const [liveMapCenter, setLiveMapCenter] = useState<LatLngPoint | null>(null);
   const [isEditingOrigin, setIsEditingOrigin] = useState(false);
+  const [showStepsPreview, setShowStepsPreview] = useState(false);
+  const [routeShared, setRouteShared] = useState(false);
   const [isDropPinMode, setIsDropPinMode] = useState(false);
   const [originQuery, setOriginQuery] = useState('');
   const [destinationQuery, setDestinationQuery] = useState('');
@@ -555,12 +565,13 @@ export function RouteRenderer({
 
       activePolylinesRef.current = [casingPolyline, primaryPolyline];
 
+      const routeBoundsPadding = { top: 118, right: 44, bottom: 196, left: 44 };
       if (viewport) {
-        map.fitBounds(viewport, 56);
+        map.fitBounds(viewport, routeBoundsPadding);
       } else {
         const bounds = new google.maps.LatLngBounds();
         pathPoints.forEach((pt) => bounds.extend(pt));
-        map.fitBounds(bounds, 56);
+        map.fitBounds(bounds, routeBoundsPadding);
       }
     };
 
@@ -902,232 +913,207 @@ export function RouteRenderer({
     ) : null;
   }
 
+  const handleSwapRouteEndpoints = () => {
+    if (!effectiveOrigin || !effectiveDestination) return;
+    const prevOrigin = effectiveOrigin;
+    const prevDest = effectiveDestination;
+    const prevOriginLabel = formattedOriginDisplay;
+    const prevDestLabel = effectiveDestinationTitle;
+    setInternalManualOrigin(prevDest);
+    setOriginLabel(prevDestLabel);
+    setOriginQuery(prevDestLabel);
+    setInternalManualDestination(prevOrigin);
+    setCustomDestinationLabel(prevOriginLabel);
+    setDestinationQuery(prevOriginLabel);
+    onSetOriginHere?.(prevDest);
+  };
+
+  const handleClearAllRoute = () => {
+    setIsEditingOrigin(false);
+    setShowStepsPreview(false);
+    setIsDropPinMode(false);
+    setInternalManualOrigin(null);
+    setInternalManualDestination(null);
+    setOriginLabel('');
+    setCustomDestinationLabel('');
+    setRouteSummary(null);
+    onRouteCalculatedRef.current?.(null);
+    onClearRoute?.();
+  };
+
+  const handleShareRoute = async () => {
+    if (!effectiveDestination) return;
+    const url =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${buildInAppDirectionsUrl({
+            lat: effectiveDestination.lat,
+            lng: effectiveDestination.lng,
+            label: effectiveDestinationTitle,
+          })}`
+        : '';
+    if (!url) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setRouteShared(true);
+        window.setTimeout(() => setRouteShared(false), 2200);
+      }
+    } catch {
+      // Ignore clipboard failures gracefully
+    }
+  };
+
+  const previewSteps =
+    computedRouteRef.current && computedRouteRef.current.path.length >= 2
+      ? buildStepsFromPath(computedRouteRef.current.path, effectiveDestinationTitle)
+      : buildStepsFromPath(
+          buildLamkaRoadRoutePath(effectiveOrigin, effectiveDestination),
+          effectiveDestinationTitle
+        );
+  const previewDurationSecs =
+    computedRouteRef.current?.durationSeconds ??
+    estimateEtaSeconds(
+      computedRouteRef.current?.distanceMeters ??
+        calculatePathDistanceMeters(
+          buildLamkaRoadRoutePath(effectiveOrigin, effectiveDestination)
+        ),
+      travelMode
+    );
+  const gmapsExternalUrl = buildGoogleMapsDirectionsUrl({
+    lat: effectiveDestination.lat,
+    lng: effectiveDestination.lng,
+    label: effectiveDestinationTitle,
+  });
+
   return (
     <>
       {hasApiProvider && <GoogleMapsRouteBridge onBridgeReady={setGmBridge} />}
-      <motion.div
-      drag
-      dragMomentum={false}
-      whileDrag={{ scale: 1.02 }}
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchMove={(e) => e.stopPropagation()}
-      data-testid="active-route-summary-banner"
-      className="pointer-events-auto absolute top-[120px] left-1/2 z-20 flex -translate-x-1/2 flex-col gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 p-4 text-xs text-[var(--ps-text)] shadow-2xl backdrop-blur-md w-[min(92vw,440px)] cursor-grab active:cursor-grabbing"
-    >
-      <div className="w-10 h-1.5 bg-[var(--ps-border)] rounded-full mx-auto mb-2" />
-      {/* Top Row: Modern Distance & Time Estimates + Controls */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent-soft)] border border-[var(--ps-border)] text-[var(--ps-accent)] shadow-inner">
-            <RouteIcon className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] px-2.5 py-1 text-xs font-extrabold tracking-tight text-[var(--ps-text)] tabular-nums">
-                <Navigation className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                {routeSummary.distanceText}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ps-accent-soft)] border border-[var(--ps-border)] px-2.5 py-1 text-xs font-extrabold tracking-tight text-[var(--ps-accent)] tabular-nums">
-                <Clock className="h-3.5 w-3.5" />
-                {routeSummary.durationText}
-              </span>
-            </div>
-            <div className="mt-1 truncate text-[11px] font-medium text-[var(--ps-text-muted)]">
-              {formattedOriginDisplay} → {routeSummary.destinationTitle}
-            </div>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+      {/* 1. Sleek Top Route Header Bar (replaces Explore search bar) */}
+      <motion.div
+        initial={{ y: -18, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ duration: 0.2 }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        data-testid="route-top-header-bar"
+        className="pointer-events-auto fixed top-0 inset-x-0 z-[52] border-b border-[var(--ps-border)] bg-[var(--ps-surface)]/95 text-[var(--ps-text)] shadow-sm backdrop-blur-md px-2.5 sm:px-4 py-2"
+      >
+        <div className="mx-auto w-full max-w-4xl flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleClearAllRoute}
+            aria-label="Exit directions back to Explore"
+            data-testid="clear-route-btn"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+
+          {/* Compact From -> To Pill */}
           <button
             type="button"
             onClick={() => setIsEditingOrigin((prev) => !prev)}
             data-testid="edit-route-origin-btn"
-            title="Toggle custom origin and destination inputs"
-            className="inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 py-1.5 text-[10px] font-bold text-[var(--ps-text)] hover:border-theme-primary/50 transition-colors"
+            aria-expanded={isEditingOrigin}
+            className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 py-1.5 text-left hover:border-[var(--ps-accent)]/45 transition-colors cursor-pointer"
           >
-            <MapPin className="h-3 w-3 shrink-0 text-[var(--ps-accent)]" />
-            <span>{isEditingOrigin ? 'Hide Inputs' : 'Customize'}</span>
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ps-text)] truncate">
+              <span className="h-2 w-2 rounded-full bg-theme-primary shrink-0" aria-hidden="true" />
+              <span className="truncate">{formattedOriginDisplay}</span>
+              <span className="text-[var(--ps-text-muted)] shrink-0">→</span>
+              <span className="truncate">{effectiveDestinationTitle}</span>
+            </div>
+            <div className="text-[10px] text-[var(--ps-text-muted)] truncate mt-0.5">
+              {isEditingOrigin ? 'Tap to hide route inputs' : 'Tap to edit starting point or destination'}
+            </div>
           </button>
 
-          {onClearRoute && (
+          <button
+            type="button"
+            onClick={handleSwapRouteEndpoints}
+            aria-label="Swap starting point and destination"
+            title="Swap endpoints"
+            data-testid="route-swap-btn"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50 transition-colors cursor-pointer"
+          >
+            <ArrowUpDown className="h-4 w-4" />
+          </button>
+
+          {/* Compact Travel Mode Toggle */}
+          <div className="hidden sm:inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setIsEditingOrigin(false);
-                setIsDropPinMode(false);
-                setInternalManualOrigin(null);
-                setInternalManualDestination(null);
-                setOriginLabel('');
-                setCustomDestinationLabel('');
-                setRouteSummary(null);
-                onRouteCalculatedRef.current?.(null);
-                onClearRoute();
-              }}
-              aria-label="Clear active route"
-              title="Clear route"
-              data-testid="clear-route-btn"
-              className="rounded-xl p-1.5 text-[var(--ps-text-muted)] hover:bg-[var(--ps-surface-alt)] hover:text-[var(--ps-text)] transition-colors"
+              onClick={() => setTravelMode('DRIVING')}
+              data-testid="route-mode-drive-btn"
+              className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                travelMode === 'DRIVING'
+                  ? 'bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs border border-[var(--ps-border)]'
+                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
             >
-              <X className="h-4 w-4" />
+              <Car className="w-3.5 h-3.5 shrink-0" />
+              <span>Drive</span>
             </button>
-          )}
-        </div>
-      </div>
-
-      {/* v42c: Compact Travel Mode + Start Live Navigation + Google Maps Fallback */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setTravelMode('DRIVING')}
-            data-testid="route-mode-drive-btn"
-            className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
-              travelMode === 'DRIVING'
-                ? 'bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs border border-[var(--ps-border)]'
-                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-            }`}
-          >
-            <Car className="w-3.5 h-3.5 shrink-0" />
-            <span>Drive / 2W</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTravelMode('WALKING')}
-            data-testid="route-mode-walk-btn"
-            className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
-              travelMode === 'WALKING'
-                ? 'bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs border border-[var(--ps-border)]'
-                : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-            }`}
-          >
-            <Footprints className="w-3.5 h-3.5 shrink-0" />
-            <span>Walk</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setTravelMode('WALKING')}
+              data-testid="route-mode-walk-btn"
+              className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                travelMode === 'WALKING'
+                  ? 'bg-[var(--ps-surface)] text-[var(--ps-text)] shadow-xs border border-[var(--ps-border)]'
+                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              <Footprints className="w-3.5 h-3.5 shrink-0" />
+              <span>Walk</span>
+            </button>
+          </div>
         </div>
 
-        {enableLiveNavigation && onStartNavigation && (
-          <button
-            type="button"
-            data-testid="start-live-navigation-btn"
-            onClick={() => {
-              const cached = computedRouteRef.current;
-              const fallbackPath = buildLamkaRoadRoutePath(
-                effectiveOrigin,
-                effectiveDestination
-              );
-              const path =
-                cached && cached.path.length >= 2 ? cached.path : fallbackPath;
-              const distanceMeters =
-                cached?.distanceMeters ?? calculatePathDistanceMeters(path);
-              const durationSeconds =
-                cached?.durationSeconds ?? estimateEtaSeconds(distanceMeters, travelMode);
-              onStartNavigation({
-                origin: effectiveOrigin,
-                destination: effectiveDestination,
-                originLabel: formattedOriginDisplay,
-                destinationTitle: effectiveDestinationTitle,
-                travelMode,
-                path,
-                steps: buildStepsFromPath(path, effectiveDestinationTitle),
-                totalDistanceMeters: distanceMeters,
-                totalDurationSeconds: durationSeconds,
-              });
-            }}
-            className="flex-1 min-w-[148px] min-h-[44px] px-3.5 rounded-xl bg-theme-primary hover:opacity-90 text-[hsl(var(--color-primary-foreground))] text-xs font-extrabold shadow-md transition-opacity flex items-center justify-center gap-1.5"
+        {/* Expandable Inline Search / Pin Customizer */}
+        {isEditingOrigin && (
+          <div
+            data-testid="route-origin-editor"
+            className="mx-auto w-full max-w-4xl mt-2 pt-2 border-t border-[var(--ps-border)] space-y-2"
           >
-            <Navigation className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Start Navigation</span>
-          </button>
-        )}
-
-        <a
-          href={buildGoogleMapsDirectionsUrl({
-            lat: effectiveDestination.lat,
-            lng: effectiveDestination.lng,
-            label: effectiveDestinationTitle,
-          })}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="route-gmaps-external-link"
-          title="Open in Google Maps"
-          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-3 text-[11px] font-bold text-[var(--ps-text)] transition-colors shrink-0"
-        >
-          <span>Google Maps</span>
-          <ExternalLink className="w-3 h-3 shrink-0" />
-        </a>
-      </div>
-
-      {/* Pass V3-B: 1-tap Book Pick N Drop handoff directly from active route */}
-      {onBookPickNDropForRoute && (
-        <button
-          type="button"
-          data-testid="route-book-pick-n-drop-btn"
-          onClick={() =>
-            onBookPickNDropForRoute(
-              {
-                lat: effectiveOrigin.lat,
-                lng: effectiveOrigin.lng,
-                label: formattedOriginDisplay,
-              },
-              {
-                lat: effectiveDestination.lat,
-                lng: effectiveDestination.lng,
-                label: effectiveDestinationTitle,
-              }
-            )
-          }
-          className="w-full min-h-[40px] px-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-accent-soft)] hover:opacity-90 text-[var(--ps-accent)] text-xs font-bold shadow-sm transition-opacity flex items-center justify-center gap-2"
-        >
-          <Truck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Book Pick N Drop for This Route →</span>
-        </button>
-      )}
-
-      {/* Phase 40: Customizable Origin & Destination Inputs (No Forced Geolocation) */}
-      {isEditingOrigin && (
-        <div
-          data-testid="route-origin-editor"
-          className="space-y-2.5 border-t border-[var(--ps-border)] pt-2.5"
-        >
-          <form onSubmit={handleRouteFormSubmit} className="space-y-2">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div className="relative flex items-center">
-                <MapPin className="w-3.5 h-3.5 text-[var(--ps-accent)] absolute left-2.5 pointer-events-none" />
-                <input
-                  type="text"
-                  value={originQuery}
-                  onFocus={() => setActiveInputField('origin')}
-                  onChange={(e) => {
-                    setActiveInputField('origin');
-                    setOriginQuery(e.target.value);
-                  }}
-                  placeholder={`Origin: ${formattedOriginDisplay}`}
-                  aria-label="Custom origin address or landmark"
-                  data-testid="route-origin-autocomplete-input"
-                  className="w-full min-h-[34px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] pl-8 pr-2.5 py-1 text-[11px] text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-theme-primary focus:outline-none"
-                />
+            <form onSubmit={handleRouteFormSubmit} className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="relative flex items-center">
+                  <MapPin className="w-3.5 h-3.5 text-[var(--ps-accent)] absolute left-3 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={originQuery}
+                    onFocus={() => setActiveInputField('origin')}
+                    onChange={(e) => {
+                      setActiveInputField('origin');
+                      setOriginQuery(e.target.value);
+                    }}
+                    placeholder={`From: ${formattedOriginDisplay}`}
+                    aria-label="Custom origin address or landmark"
+                    data-testid="route-origin-autocomplete-input"
+                    className="w-full min-h-[42px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-theme-primary focus:outline-none"
+                  />
+                </div>
+                <div className="relative flex items-center">
+                  <Navigation className="w-3.5 h-3.5 text-[var(--ps-accent)] absolute left-3 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={destinationQuery}
+                    onFocus={() => setActiveInputField('destination')}
+                    onChange={(e) => {
+                      setActiveInputField('destination');
+                      setDestinationQuery(e.target.value);
+                    }}
+                    placeholder={`To: ${effectiveDestinationTitle}`}
+                    aria-label="Custom destination address or landmark"
+                    data-testid="route-destination-autocomplete-input"
+                    className="w-full min-h-[42px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-9 pr-3 text-xs text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-theme-primary focus:outline-none"
+                  />
+                </div>
               </div>
-              <div className="relative flex items-center">
-                <Navigation className="w-3.5 h-3.5 text-[var(--ps-accent)] absolute left-2.5 pointer-events-none" />
-                <input
-                  type="text"
-                  value={destinationQuery}
-                  onFocus={() => setActiveInputField('destination')}
-                  onChange={(e) => {
-                    setActiveInputField('destination');
-                    setDestinationQuery(e.target.value);
-                  }}
-                  placeholder={`Dest: ${effectiveDestinationTitle}`}
-                  aria-label="Custom destination address or landmark"
-                  data-testid="route-destination-autocomplete-input"
-                  className="w-full min-h-[34px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] pl-8 pr-2.5 py-1 text-[11px] text-[var(--ps-text)] placeholder:text-[var(--ps-text-muted)] focus:border-theme-primary focus:outline-none"
-                />
-              </div>
-            </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={() => {
@@ -1135,43 +1121,228 @@ export function RouteRenderer({
                     setIsDropPinMode(true);
                   }}
                   data-testid="route-origin-drop-pin-btn"
-                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-2.5 py-1.5 text-[10px] font-semibold text-[var(--ps-text)] whitespace-nowrap transition-colors"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-3 text-[11px] font-semibold text-[var(--ps-text)] whitespace-nowrap transition-colors cursor-pointer"
                 >
-                  <Crosshair className="h-3 w-3" />
+                  <Crosshair className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
                   <span>Drop Pin on Map</span>
                 </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingOrigin(false)}
+                    className="inline-flex min-h-[38px] items-center rounded-xl border border-[var(--ps-border)] px-3 text-[11px] font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+                  >
+                    Done
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="apply-origin-query-btn"
+                    className="inline-flex min-h-[38px] items-center rounded-xl bg-theme-primary hover:opacity-90 px-3.5 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] whitespace-nowrap shadow-xs transition-opacity cursor-pointer"
+                  >
+                    Update Route
+                  </button>
+                </div>
               </div>
-              <button
-                type="submit"
-                data-testid="apply-origin-query-btn"
-                className="rounded-xl bg-theme-primary hover:opacity-90 px-3 py-1.5 text-[11px] font-bold text-[hsl(var(--color-primary-foreground))] whitespace-nowrap shadow-xs transition-opacity"
-              >
-                Update Route
-              </button>
-            </div>
-          </form>
+            </form>
 
-          {placeSuggestions.length > 0 && (
-            <div
-              data-testid="route-origin-suggestions"
-              className="flex flex-wrap gap-1.5 pt-0.5"
+            {placeSuggestions.length > 0 && (
+              <div
+                data-testid="route-origin-suggestions"
+                className="flex flex-wrap gap-1.5 pt-0.5"
+              >
+                {placeSuggestions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectPlaceSuggestion(item)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-2.5 py-1.5 text-left text-[11px] font-semibold text-[var(--ps-text)] transition-colors cursor-pointer"
+                  >
+                    <MapPin className="h-3 w-3 text-[var(--ps-accent)] shrink-0" />
+                    <span className="truncate max-w-[160px]">{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </motion.div>
+
+      {/* 2. Bottom-Docked Compact Route Summary Card (Unobstructed Center Map) */}
+      <motion.div
+        initial={{ y: 24, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ duration: 0.22 }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        data-testid="active-route-summary-banner"
+        className="pointer-events-auto fixed z-[48] inset-x-0 bottom-[60px] px-2.5 pb-1.5 sm:px-4 lg:inset-x-auto lg:bottom-5 lg:left-5 lg:w-[410px] lg:p-0"
+      >
+        <div className="mx-auto w-full max-w-[520px] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/96 text-[var(--ps-text)] shadow-2xl backdrop-blur-md p-3 sm:p-3.5 space-y-2.5">
+          {/* Mobile-only compact Drive / Walk pills inside top of card if narrow */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span className="text-xl font-black tracking-tight text-theme-primary tabular-nums leading-none">
+                  {routeSummary.durationText}
+                </span>
+                <span className="text-xs font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                  {routeSummary.distanceText} · Arrive {formatArrivalClock(previewDurationSecs)}
+                </span>
+              </div>
+              {routeShared && (
+                <p className="mt-0.5 text-[11px] font-bold text-theme-primary">
+                  Route link copied!
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowStepsPreview((prev) => !prev)}
+              data-testid="route-preview-steps-toggle"
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/45 transition-colors cursor-pointer"
             >
-              {placeSuggestions.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelectPlaceSuggestion(item)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-theme-primary/40 px-2 py-1 text-left text-[10px] font-semibold text-[var(--ps-text)] transition-colors"
-                >
-                  <MapPin className="h-2.5 w-2.5 text-[var(--ps-accent)] shrink-0" />
-                  <span className="truncate max-w-[140px]">{item.label}</span>
-                </button>
+              <List className="h-3.5 w-3.5" />
+              <span>Steps</span>
+              {showStepsPreview ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronUp className="h-3 w-3" />
+              )}
+            </button>
+          </div>
+
+          {/* Mobile mode pill switcher (since desktop shows in top header bar) */}
+          <div className="flex sm:hidden items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTravelMode('DRIVING')}
+              className={`flex-1 min-h-[36px] inline-flex items-center justify-center gap-1 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                travelMode === 'DRIVING'
+                  ? 'bg-[var(--ps-accent-soft)] border-[var(--ps-border)] text-[var(--ps-accent)]'
+                  : 'bg-[var(--ps-surface-alt)] border-[var(--ps-border)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              <Car className="w-3.5 h-3.5" />
+              <span>Drive / 2W</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTravelMode('WALKING')}
+              className={`flex-1 min-h-[36px] inline-flex items-center justify-center gap-1 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                travelMode === 'WALKING'
+                  ? 'bg-[var(--ps-accent-soft)] border-[var(--ps-border)] text-[var(--ps-accent)]'
+                  : 'bg-[var(--ps-surface-alt)] border-[var(--ps-border)] text-[var(--ps-text-muted)]'
+              }`}
+            >
+              <Footprints className="w-3.5 h-3.5" />
+              <span>Walk</span>
+            </button>
+          </div>
+
+          {/* Optional expandable preview steps */}
+          {showStepsPreview && (
+            <div className="max-h-40 overflow-y-auto overscroll-contain rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] divide-y divide-[var(--ps-border)] px-3 py-1">
+              {previewSteps.map((st, idx) => (
+                <div key={st.id} className="py-2 flex items-start justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[var(--ps-text)] leading-snug">
+                    {idx + 1}. {st.instruction}
+                  </span>
+                  <span className="text-[11px] text-[var(--ps-text-muted)] tabular-nums shrink-0">
+                    {st.maneuver === 'arrive' ? 'End' : formatDistanceShort(st.distanceMeters)}
+                  </span>
+                </div>
               ))}
             </div>
           )}
+
+          {/* Row 2: Single Balanced Action Row (Start | Pick N Drop | More Menu) */}
+          <div className="flex items-center gap-2">
+            {enableLiveNavigation && onStartNavigation && (
+              <button
+                type="button"
+                data-testid="start-live-navigation-btn"
+                onClick={() => {
+                  const cached = computedRouteRef.current;
+                  const fallbackPath = buildLamkaRoadRoutePath(
+                    effectiveOrigin,
+                    effectiveDestination
+                  );
+                  const path =
+                    cached && cached.path.length >= 2 ? cached.path : fallbackPath;
+                  const distanceMeters =
+                    cached?.distanceMeters ?? calculatePathDistanceMeters(path);
+                  const durationSeconds =
+                    cached?.durationSeconds ?? estimateEtaSeconds(distanceMeters, travelMode);
+                  onStartNavigation({
+                    origin: effectiveOrigin,
+                    destination: effectiveDestination,
+                    originLabel: formattedOriginDisplay,
+                    destinationTitle: effectiveDestinationTitle,
+                    travelMode,
+                    path,
+                    steps: buildStepsFromPath(path, effectiveDestinationTitle),
+                    totalDistanceMeters: distanceMeters,
+                    totalDurationSeconds: durationSeconds,
+                  });
+                }}
+                className="flex-1 min-h-[44px] px-4 rounded-xl bg-theme-primary hover:opacity-90 text-[hsl(var(--color-primary-foreground))] text-xs font-extrabold shadow-sm transition-opacity inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current shrink-0" aria-hidden="true" />
+                <span>Start</span>
+              </button>
+            )}
+
+            {onBookPickNDropForRoute && (
+              <button
+                type="button"
+                data-testid="route-book-pick-n-drop-btn"
+                onClick={() =>
+                  onBookPickNDropForRoute(
+                    {
+                      lat: effectiveOrigin.lat,
+                      lng: effectiveOrigin.lng,
+                      label: formattedOriginDisplay,
+                    },
+                    {
+                      lat: effectiveDestination.lat,
+                      lng: effectiveDestination.lng,
+                      label: effectiveDestinationTitle,
+                    }
+                  )
+                }
+                className="min-h-[44px] px-3.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/45 text-[var(--ps-text)] text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Truck className="w-3.5 h-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                <span>Pick N Drop</span>
+              </button>
+            )}
+
+            <ActionMenuDropdown
+              showDotsOnly
+              align="right"
+              testId="route-more-actions-menu"
+              items={[
+                {
+                  id: 'gmaps',
+                  label: 'Google Maps',
+                  description: 'Open route in Google Maps app',
+                  icon: <ExternalLink className="h-4 w-4" />,
+                  href: gmapsExternalUrl,
+                  external: true,
+                },
+                {
+                  id: 'share',
+                  label: 'Share Route',
+                  description: 'Copy in-app directions link',
+                  icon: <Share2 className="h-4 w-4" />,
+                  onClick: () => void handleShareRoute(),
+                },
+              ]}
+            />
+          </div>
         </div>
-      )}
-    </motion.div>
+      </motion.div>
     </>
   );
 }

@@ -14,8 +14,10 @@ import {
   ExternalLink,
   Flag,
   Footprints,
+  Layers,
   List,
   LocateFixed,
+  Map as MapIcon,
   Navigation,
   RefreshCw,
   RotateCcw,
@@ -27,7 +29,6 @@ import Link from 'next/link';
 import { buildGoogleMapsDirectionsUrl } from '@/lib/map/directions';
 import {
   buildStepsFromPath,
-  computeBearingDegrees,
   estimateEtaSeconds,
   formatArrivalClock,
   formatDistanceShort,
@@ -46,9 +47,11 @@ import { buildLamkaRoadRoutePath } from '@/components/discovery/RouteRenderer';
 import { useModalLock } from '@/hooks/useModalLock';
 import type { LatLngPoint } from '@/lib/types';
 
+export type NavigationCameraMode = 'follow_heading' | 'overview' | 'free_camera';
+
 function ManeuverIcon({
   kind,
-  className = 'w-7 h-7',
+  className = 'w-6 h-6',
 }: {
   kind: ManeuverKind;
   className?: string;
@@ -85,33 +88,31 @@ export interface LiveNavTelemetrySnapshot {
 
 /**
  * Rendered INSIDE `<Map>` (Google Maps) during active turn-by-turn navigation.
- * Manages:
- *   - Route polyline (outer casing + crisp sky-blue inner line)
- *   - Destination arrival pin
- *   - 60fps interpolated directional chevron navigation puck + accuracy halo
- *   - Auto-follow camera + Heading-Up rotation + user pan detection
- *   - Throttled off-route recalculation via Routes API (with offline Lamka fallback)
+ * Implements the v42f 3-Mode Camera Controller:
+ *   - follow_heading: lower-third forward look-ahead, zoom ~18, tilt 45, native Vector auto-rotate
+ *   - overview: North-Up fitBounds framing remaining route + user puck + destination pin
+ *   - free_camera: yields instantly to user drag/zoom without fighting touch gestures
  */
 export function LiveNavigationMapLayer({
   session,
   livePosition,
   liveHeading,
   accuracyMeters,
-  followMode,
-  headingUp,
+  cameraMode,
   onUserPanAway,
   onSessionUpdate,
   onRerouteStateChange,
+  onVectorRotateSupportChange,
 }: {
   session: ActiveNavigationSession;
   livePosition: LatLngPoint;
   liveHeading: number;
   accuracyMeters: number | null;
-  followMode: boolean;
-  headingUp: boolean;
+  cameraMode: NavigationCameraMode;
   onUserPanAway: () => void;
   onSessionUpdate: (next: ActiveNavigationSession) => void;
   onRerouteStateChange: (recalculating: boolean) => void;
+  onVectorRotateSupportChange?: (supported: boolean) => void;
 }) {
   const map = useMap();
   const routesLibrary = useMapsLibrary('routes');
@@ -119,6 +120,7 @@ export function LiveNavigationMapLayer({
   const destMarkerRef = useRef<google.maps.Marker | null>(null);
   const puckMarkerRef = useRef<google.maps.Marker | null>(null);
   const haloCircleRef = useRef<google.maps.Circle | null>(null);
+  const ringMarkerRef = useRef<google.maps.Marker | null>(null);
   const animatedPosRef = useRef<LatLngPoint>(livePosition);
   const animatedHeadingRef = useRef<number>(liveHeading);
   const targetPosRef = useRef<LatLngPoint>(livePosition);
@@ -126,14 +128,31 @@ export function LiveNavigationMapLayer({
   const lastRerouteAtRef = useRef<number>(0);
   const isProgrammaticPanRef = useRef(false);
   const sessionRef = useRef(session);
+  const cameraModeRef = useRef<NavigationCameraMode>(cameraMode);
+  const lastOverviewKeyRef = useRef<string>('');
 
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
 
   useEffect(() => {
-    targetPosRef.current = livePosition;
-  }, [livePosition]);
+    cameraModeRef.current = cameraMode;
+  }, [cameraMode]);
+
+  // Road-snap puck when GPS is within 20m of the active polyline
+  const snappedPosition = useMemo<LatLngPoint>(() => {
+    if (session.path.length >= 2) {
+      const proj = projectPointOntoPolyline(livePosition, session.path);
+      if (proj.distanceMeters <= 20 && proj.projected) {
+        return proj.projected;
+      }
+    }
+    return livePosition;
+  }, [livePosition, session.path]);
+
+  useEffect(() => {
+    targetPosRef.current = snappedPosition;
+  }, [snappedPosition]);
 
   useEffect(() => {
     targetHeadingRef.current = liveHeading;
@@ -154,7 +173,7 @@ export function LiveNavigationMapLayer({
       path,
       geodesic: false,
       strokeColor: '#0c4a6e',
-      strokeOpacity: 0.9,
+      strokeOpacity: 0.92,
       strokeWeight: 10,
       zIndex: 940,
       map,
@@ -195,36 +214,60 @@ export function LiveNavigationMapLayer({
     };
   }, [map, session.path, session.origin, session.destination, session.destinationTitle]);
 
-  // Detect user manual pan/drag to pause follow mode (shows Recenter pill)
+  // Detect user manual drag/zoom gestures to disengage camera lock cleanly
   useEffect(() => {
     if (!map) return;
-    const listener = map.addListener('dragstart', () => {
+    const dragListener = map.addListener('dragstart', () => {
       if (!isProgrammaticPanRef.current) {
         onUserPanAway();
       }
     });
+    const zoomListener = map.addListener('zoom_changed', () => {
+      if (!isProgrammaticPanRef.current && cameraModeRef.current === 'follow_heading') {
+        onUserPanAway();
+      }
+    });
     return () => {
-      listener.remove();
+      dragListener.remove();
+      zoomListener.remove();
     };
   }, [map, onUserPanAway]);
 
-  // 60fps interpolated directional chevron puck + accuracy halo
+  // 60fps interpolated circular badge + directional navigation arrow + accuracy halo
   useEffect(() => {
     if (!map || typeof google === 'undefined' || !google.maps) return;
 
-    const chevronPath = 'M 0 -14 L 10 10 L 0 4 L -10 10 Z';
+    const chevronPath = 'M 0 -10 L 7 7 L 0 3 L -7 7 Z';
+    const ringMarker = new google.maps.Marker({
+      position: animatedPosRef.current,
+      map,
+      zIndex: 995,
+      clickable: false,
+      optimized: false,
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 15,
+        fillColor: '#ffffff',
+        fillOpacity: 1,
+        strokeColor: '#0284c7',
+        strokeWeight: 3,
+      },
+    });
+    ringMarkerRef.current = ringMarker;
+
     const puck = new google.maps.Marker({
       position: animatedPosRef.current,
       map,
       zIndex: 1000,
+      clickable: false,
       optimized: false,
       icon: {
         path: chevronPath,
         fillColor: '#0284c7',
         fillOpacity: 1,
-        strokeColor: '#ffffff',
-        strokeWeight: 2.5,
-        scale: 1.15,
+        strokeColor: '#0284c7',
+        strokeWeight: 1,
+        scale: 1.05,
         rotation: animatedHeadingRef.current,
         anchor: new google.maps.Point(0, 0),
       },
@@ -236,9 +279,9 @@ export function LiveNavigationMapLayer({
       radius: Math.max(12, Math.min(accuracyMeters ?? 22, 120)),
       map,
       fillColor: '#0ea5e9',
-      fillOpacity: 0.16,
+      fillOpacity: 0.14,
       strokeColor: '#0ea5e9',
-      strokeOpacity: 0.45,
+      strokeOpacity: 0.4,
       strokeWeight: 1,
       clickable: false,
       zIndex: 930,
@@ -250,24 +293,32 @@ export function LiveNavigationMapLayer({
       const cur = animatedPosRef.current;
       const tgt = targetPosRef.current;
       const dist = haversineDistanceMeters(cur, tgt);
-      const nextPos = dist < 0.35 ? tgt : lerpLatLng(cur, tgt, 0.18);
+      const nextPos = dist < 0.35 ? tgt : lerpLatLng(cur, tgt, 0.2);
       const nextHeading = lerpHeadingDegrees(
         animatedHeadingRef.current,
         targetHeadingRef.current,
-        0.2
+        0.22
       );
       animatedPosRef.current = nextPos;
       animatedHeadingRef.current = nextHeading;
 
+      ringMarker.setPosition(nextPos);
       puck.setPosition(nextPos);
+      // When native vector map rotates to liveHeading, arrow points straight up relative to screen
+      const mapHeadingNow =
+        typeof map.getHeading === 'function' ? Number(map.getHeading() || 0) : 0;
+      const screenRelativeHeading =
+        cameraModeRef.current === 'follow_heading'
+          ? (nextHeading - mapHeadingNow + 360) % 360
+          : nextHeading;
       puck.setIcon({
         path: chevronPath,
         fillColor: '#0284c7',
         fillOpacity: 1,
-        strokeColor: '#ffffff',
-        strokeWeight: 2.5,
-        scale: 1.15,
-        rotation: nextHeading,
+        strokeColor: '#0284c7',
+        strokeWeight: 1,
+        scale: 1.05,
+        rotation: screenRelativeHeading,
         anchor: new google.maps.Point(0, 0),
       });
       halo.setCenter(nextPos);
@@ -278,38 +329,84 @@ export function LiveNavigationMapLayer({
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      ringMarker.setMap(null);
       puck.setMap(null);
       halo.setMap(null);
+      ringMarkerRef.current = null;
       puckMarkerRef.current = null;
       haloCircleRef.current = null;
     };
   }, [map, accuracyMeters]);
 
-  // Smooth camera follow + Heading-Up mode
+  // 3-Mode Camera Controller: follow_heading | overview | free_camera
   useEffect(() => {
-    if (!map || !followMode) return;
-    isProgrammaticPanRef.current = true;
-    map.panTo(livePosition);
-    if ((map.getZoom() ?? 14) < 16) {
-      map.setZoom(17);
-    }
+    if (!map) return;
+
+    // Report whether true native Vector rotation is supported
     try {
-      if (headingUp && typeof map.setHeading === 'function') {
-        map.setHeading(liveHeading);
-      } else if (!headingUp && typeof map.setHeading === 'function') {
-        map.setHeading(0);
-      }
-      if (typeof map.setTilt === 'function') {
-        map.setTilt(headingUp ? 35 : 0);
-      }
+      const rt =
+        typeof (map as unknown as { getRenderingType?: () => string }).getRenderingType === 'function'
+          ? (map as unknown as { getRenderingType: () => string }).getRenderingType()
+          : 'UNINITIALIZED';
+      onVectorRotateSupportChange?.(rt === 'VECTOR');
     } catch {
-      // Raster/fallback maps ignore heading/tilt safely
+      onVectorRotateSupportChange?.(false);
     }
+
+    if (cameraMode === 'free_camera') return;
+
+    isProgrammaticPanRef.current = true;
+    if (cameraMode === 'follow_heading') {
+      lastOverviewKeyRef.current = '';
+      map.panTo(snappedPosition);
+      if ((map.getZoom() ?? 14) < 17) {
+        map.setZoom(18);
+      }
+      // Offset puck to lower third (~68% down viewport) so ~70% shows the road ahead
+      try {
+        const div = map.getDiv?.();
+        const vh = div ? div.clientHeight : window.innerHeight;
+        if (vh > 200 && typeof map.panBy === 'function') {
+          map.panBy(0, -Math.round(vh * 0.18));
+        }
+      } catch {
+        // Ignore panBy errors on unmounted map
+      }
+      try {
+        if (typeof map.setHeading === 'function') {
+          map.setHeading(liveHeading);
+        }
+        if (typeof map.setTilt === 'function') {
+          map.setTilt(45);
+        }
+      } catch {
+        // Raster maps gracefully ignore heading/tilt
+      }
+    } else if (cameraMode === 'overview') {
+      const key = `${session.path.length}:${session.destination.lat.toFixed(4)}:${session.destination.lng.toFixed(4)}`;
+      if (lastOverviewKeyRef.current !== key) {
+        lastOverviewKeyRef.current = key;
+        try {
+          if (typeof map.setHeading === 'function') map.setHeading(0);
+          if (typeof map.setTilt === 'function') map.setTilt(0);
+        } catch {
+          // ignore
+        }
+        if (typeof google !== 'undefined' && google.maps?.LatLngBounds) {
+          const bounds = new google.maps.LatLngBounds();
+          bounds.extend(snappedPosition);
+          bounds.extend(session.destination);
+          session.path.forEach((pt) => bounds.extend(pt));
+          map.fitBounds(bounds, { top: 132, right: 56, bottom: 136, left: 56 });
+        }
+      }
+    }
+
     const timer = window.setTimeout(() => {
       isProgrammaticPanRef.current = false;
-    }, 180);
+    }, 320);
     return () => window.clearTimeout(timer);
-  }, [map, livePosition, liveHeading, followMode, headingUp]);
+  }, [map, snappedPosition, liveHeading, cameraMode, session.path, session.destination, onVectorRotateSupportChange]);
 
   // Throttled off-route auto-reroute (> 60m, min 25s cooldown)
   useEffect(() => {
@@ -408,33 +505,37 @@ export interface LiveNavigationHudProps {
   livePosition: LatLngPoint;
   liveHeading: number;
   liveSpeedKmh: number | null;
-  followMode: boolean;
-  headingUp: boolean;
+  cameraMode: NavigationCameraMode;
+  vectorRotateSupported?: boolean;
+  isSatellite?: boolean;
   recalculating: boolean;
   gpsWarning: string | null;
   onRecenter: () => void;
-  onToggleHeadingUp: () => void;
+  onToggleOverview: () => void;
+  onToggleMapStyle?: () => void;
   onChangeTravelMode: (mode: NavigationTravelMode) => void;
   onExit: () => void;
   onTelemetrySnapshot?: (snap: LiveNavTelemetrySnapshot) => void;
 }
 
 /**
- * v42c — Google Maps-Grade Live Navigation HUD Overlay.
- * Floating translucent backdrop-blur cards with zero center-screen blocking,
- * 44px+ touch targets, Screen Wake Lock, voice turn cues, and 0px overflow on 390×844.
+ * v42f — Sleek Theme-Matched Google Maps + Uber Live Navigation HUD.
+ * Distraction-free chrome, zero raw telemetry clutter, 3-mode camera controls,
+ * and flush full-width bottom bar with 0px horizontal overflow on 390×844.
  */
 export function LiveNavigationHud({
   session,
   livePosition,
   liveHeading,
   liveSpeedKmh,
-  followMode,
-  headingUp,
+  cameraMode,
+  vectorRotateSupported = true,
+  isSatellite = false,
   recalculating,
   gpsWarning,
   onRecenter,
-  onToggleHeadingUp,
+  onToggleOverview,
+  onToggleMapStyle,
   onChangeTravelMode,
   onExit,
   onTelemetrySnapshot,
@@ -446,17 +547,21 @@ export function LiveNavigationHud({
 
   useModalLock(stepsOpen);
 
-  // Close steps drawer on Escape
   useEffect(() => {
     if (!stepsOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setStepsOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setStepsOpen(false);
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
   }, [stepsOpen]);
 
-  // Screen Wake Lock while actively navigating (graceful no-op if unsupported)
+  // Screen Wake Lock while navigating
   useEffect(() => {
     let sentinel: { release?: () => Promise<void> } | null = null;
     let released = false;
@@ -474,7 +579,7 @@ export function LiveNavigationHud({
           }
         }
       } catch {
-        // Ignore on headless/unsupported browsers
+        // Ignore on unsupported browsers
       }
     };
     void requestWakeLock();
@@ -516,7 +621,7 @@ export function LiveNavigationHud({
     };
   }, [livePosition, session, liveSpeedKmh, activeStepIdx]);
 
-  // Advance maneuver step automatically within 35m of step endpoint
+  // Advance step automatically within 35m
   useEffect(() => {
     if (metrics.arrived) {
       const lastIdx = Math.max(0, session.steps.length - 1);
@@ -531,7 +636,7 @@ export function LiveNavigationHud({
     }
   }, [livePosition, session.steps, activeStepIdx, metrics.arrived]);
 
-  // Voice announcement when step changes
+  // Voice announcement
   useEffect(() => {
     const step = metrics.curStep;
     if (!step || lastSpokenStepRef.current === step.id) return;
@@ -543,7 +648,7 @@ export function LiveNavigationHud({
     speakNavigationCue(`${prefix}${step.instruction}`, muted);
   }, [metrics.curStep, metrics.distToStepEnd, muted]);
 
-  // Notify optional telemetry broadcaster (e.g., Driver Desk)
+  // Telemetry snapshot callback
   useEffect(() => {
     if (!onTelemetrySnapshot) return;
     onTelemetrySnapshot({
@@ -576,48 +681,38 @@ export function LiveNavigationHud({
     });
   }, []);
 
-  const bearingToNext = useMemo(() => {
-    if (session.path.length < 2) return 0;
-    return Math.round(computeBearingDegrees(livePosition, session.destination));
-  }, [livePosition, session.destination, session.path.length]);
-
   return (
     <div
       data-testid="live-navigation-hud"
-      className="pointer-events-none fixed inset-0 z-[72] flex flex-col justify-between p-2.5 sm:p-4 max-w-full overflow-x-hidden"
+      className="pointer-events-none fixed inset-0 z-[72] flex flex-col justify-between max-w-full overflow-x-hidden"
     >
-      {/* Top Floating Maneuver Card */}
-      <div className="flex flex-col items-center gap-2 w-full">
+      {/* Top Floating Theme-Matched Maneuver Banner (zero raw degree clutter) */}
+      <div className="flex flex-col items-center gap-2 w-full px-2.5 pt-[max(10px,env(safe-area-inset-top,10px))] sm:px-4">
         <motion.div
           initial={{ y: -24, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: -24, opacity: 0 }}
-          transition={{ duration: 0.22 }}
+          transition={{ duration: 0.2 }}
           data-testid="live-nav-maneuver-card"
-          className="pointer-events-auto w-full max-w-[520px] rounded-2xl border border-black/10 dark:border-white/15 bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-2xl backdrop-blur-md px-3.5 py-3"
+          className="pointer-events-auto w-full max-w-[520px] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 text-[var(--ps-text)] shadow-2xl backdrop-blur-md overflow-hidden"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-black/10 dark:bg-white/15 border border-current/15">
+          <div className="flex items-center gap-3 px-3.5 py-3 min-w-0">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-sm">
               <ManeuverIcon
                 kind={metrics.arrived ? 'arrive' : metrics.curStep?.maneuver || 'depart'}
                 className="w-7 h-7"
               />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-2">
-                <span
-                  data-testid="live-nav-step-distance"
-                  className="text-xl sm:text-2xl font-black tracking-tight tabular-nums leading-none"
-                >
-                  {metrics.arrived
-                    ? 'Arrived'
-                    : formatDistanceShort(metrics.distToStepEnd)}
-                </span>
-                <span className="text-[10px] font-bold uppercase tracking-wider opacity-85 tabular-nums">
-                  {headingUp ? 'Heading Up' : 'North Up'} · {bearingToNext}°
-                </span>
+              <div
+                data-testid="live-nav-step-distance"
+                className="text-xl sm:text-2xl font-black tracking-tight tabular-nums leading-none text-[var(--ps-text)]"
+              >
+                {metrics.arrived
+                  ? 'Arrived'
+                  : formatDistanceShort(metrics.distToStepEnd)}
               </div>
-              <p className="mt-1 text-sm font-bold leading-snug truncate">
+              <p className="mt-1 text-sm font-bold leading-snug text-[var(--ps-text)] truncate">
                 {metrics.arrived
                   ? `You have reached ${session.destinationTitle}`
                   : metrics.curStep?.instruction || `Head toward ${session.destinationTitle}`}
@@ -626,18 +721,18 @@ export function LiveNavigationHud({
           </div>
 
           {!metrics.arrived && metrics.nextStep && (
-            <div className="mt-2 pt-2 border-t border-current/15 flex items-center justify-between gap-2 text-[11px] font-semibold opacity-95">
+            <div className="px-3.5 py-1.5 border-t border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/75 flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--ps-text-muted)]">
               <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                <span className="opacity-75">Then:</span>
-                <ManeuverIcon kind={metrics.nextStep.maneuver} className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{metrics.nextStep.instruction}</span>
+                <span>Then</span>
+                <ManeuverIcon kind={metrics.nextStep.maneuver} className="w-3.5 h-3.5 shrink-0 text-[var(--ps-text)]" />
+                <span className="truncate text-[var(--ps-text)]">{metrics.nextStep.instruction}</span>
               </span>
               {session.pndOrderId && (
                 <Link
                   href="/workspace/driver"
-                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-black/15 dark:bg-white/20 hover:opacity-90 px-2.5 py-0.5 text-[10px] font-bold transition-opacity"
+                  className="shrink-0 inline-flex items-center rounded-full bg-theme-primary px-2.5 py-0.5 text-[10px] font-bold text-[hsl(var(--color-primary-foreground))]"
                 >
-                  <span>Driver Desk</span>
+                  Driver Desk
                 </Link>
               )}
             </div>
@@ -668,21 +763,43 @@ export function LiveNavigationHud({
               <span>{gpsWarning}</span>
             </motion.div>
           )}
+          {isSatellite && !vectorRotateSupported && cameraMode === 'follow_heading' && onToggleMapStyle && (
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              onClick={onToggleMapStyle}
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 px-3 py-1.5 text-[11px] font-semibold text-[var(--ps-text)] shadow-md backdrop-blur-md cursor-pointer"
+            >
+              <Compass className="w-3 h-3 text-theme-primary" />
+              <span>Switch to Vector Map for 3D auto-rotate</span>
+            </motion.button>
+          )}
         </AnimatePresence>
       </div>
 
-      {/* Right Floating Quick Controls (zero center-map blocking) */}
-      <div className="pointer-events-none flex justify-end items-center my-auto w-full pr-0.5">
+      {/* Minimal Right Floating Stack (max 3 clean 44px circular pills) */}
+      <div className="pointer-events-none flex justify-end items-center my-auto w-full pr-2.5 sm:pr-4">
         <div className="pointer-events-auto flex flex-col gap-2">
           <button
             type="button"
-            onClick={onToggleHeadingUp}
-            aria-label={headingUp ? 'Switch to North-Up map' : 'Switch to Heading-Up map'}
-            data-testid="live-nav-heading-btn"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 text-[var(--ps-text)] shadow-lg backdrop-blur-md hover:bg-[var(--ps-surface-alt)] transition-colors"
-            title={headingUp ? 'Heading-Up (tap for North-Up)' : 'North-Up (tap for Heading-Up)'}
+            onClick={onToggleOverview}
+            aria-label={cameraMode === 'overview' ? 'Follow driving position' : 'Show full route overview'}
+            aria-pressed={cameraMode === 'overview'}
+            data-testid="live-nav-camera-toggle-btn"
+            title={cameraMode === 'overview' ? 'Follow Me' : 'Route Overview'}
+            className={`flex h-11 w-11 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition-colors cursor-pointer ${
+              cameraMode === 'overview'
+                ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] border-transparent'
+                : 'bg-[var(--ps-surface)]/95 text-[var(--ps-text)] border-[var(--ps-border)] hover:bg-[var(--ps-surface-alt)]'
+            }`}
           >
-            <Compass className={`w-5 h-5 ${headingUp ? 'text-sky-600 dark:text-sky-400' : ''}`} />
+            {cameraMode === 'overview' ? (
+              <Compass className="w-5 h-5" />
+            ) : (
+              <MapIcon className="w-5 h-5" />
+            )}
           </button>
 
           <button
@@ -690,131 +807,117 @@ export function LiveNavigationHud({
             onClick={handleMuteToggle}
             aria-label={muted ? 'Unmute voice guidance' : 'Mute voice guidance'}
             data-testid="live-nav-mute-btn"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 text-[var(--ps-text)] shadow-lg backdrop-blur-md hover:bg-[var(--ps-surface-alt)] transition-colors"
             title={muted ? 'Voice muted' : 'Voice guidance on'}
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 text-[var(--ps-text)] shadow-lg backdrop-blur-md hover:bg-[var(--ps-surface-alt)] transition-colors cursor-pointer"
           >
-            {muted ? <VolumeX className="w-5 h-5 text-[var(--ps-text-muted)]" /> : <Volume2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
+            {muted ? (
+              <VolumeX className="w-5 h-5 text-[var(--ps-text-muted)]" />
+            ) : (
+              <Volume2 className="w-5 h-5 text-[var(--ps-accent)]" />
+            )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setStepsOpen(true)}
-            aria-label="Show route steps"
-            data-testid="live-nav-steps-btn"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)]/92 text-[var(--ps-text)] shadow-lg backdrop-blur-md hover:bg-[var(--ps-surface-alt)] transition-colors"
-            title="Turn-by-turn steps"
-          >
-            <List className="w-5 h-5" />
-          </button>
-
-          {!followMode && (
+          {onToggleMapStyle && (
             <button
               type="button"
-              onClick={onRecenter}
-              aria-label="Recenter on my location"
-              data-testid="live-nav-recenter-btn"
-              className="flex h-11 items-center justify-center gap-1.5 rounded-full border border-sky-500/50 bg-sky-600 px-3 text-white shadow-xl hover:bg-sky-500 transition-colors text-xs font-bold"
+              onClick={onToggleMapStyle}
+              aria-label={isSatellite ? 'Switch to Vector map' : 'Switch to Satellite view'}
+              data-testid="live-nav-map-style-btn"
+              title={isSatellite ? 'Vector Map' : 'Satellite'}
+              className={`flex h-11 w-11 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition-colors cursor-pointer ${
+                isSatellite
+                  ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] border-transparent'
+                  : 'bg-[var(--ps-surface)]/95 text-[var(--ps-text)] border-[var(--ps-border)] hover:bg-[var(--ps-surface-alt)]'
+              }`}
             >
-              <LocateFixed className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">Recenter</span>
+              <Layers className="w-5 h-5" />
             </button>
           )}
         </div>
       </div>
 
-      {/* Bottom Compact Navigation Bar */}
-      <motion.div
-        initial={{ y: 24, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 24, opacity: 0 }}
-        transition={{ duration: 0.22 }}
-        data-testid="live-nav-bottom-bar"
-        className="pointer-events-auto mx-auto w-full max-w-[560px] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 text-[var(--ps-text)] shadow-2xl backdrop-blur-md p-3"
-      >
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <span
-                data-testid="live-nav-eta-mins"
-                className="text-lg sm:text-xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums leading-none"
+      {/* Bottom Region: Floating Recenter Pill (when Free Camera / Overview) + Flush Full-Width Bar */}
+      <div className="flex flex-col w-full">
+        <AnimatePresence>
+          {cameraMode !== 'follow_heading' && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 12 }}
+              transition={{ duration: 0.16 }}
+              className="px-3 pb-2.5 flex justify-start"
+            >
+              <button
+                type="button"
+                onClick={onRecenter}
+                aria-label="Recenter and follow my driving position"
+                data-testid="live-nav-recenter-btn"
+                className="pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-theme-primary text-[hsl(var(--color-primary-foreground))] px-4 text-xs font-extrabold shadow-xl hover:opacity-90 transition-opacity cursor-pointer"
               >
-                {metrics.arrived ? '0 min' : formatDurationShort(metrics.remainingSeconds)}
-              </span>
-              <span
-                data-testid="live-nav-remaining-dist"
-                className="text-xs font-bold text-[var(--ps-text-muted)] tabular-nums"
-              >
-                {formatDistanceShort(metrics.remainingMeters)}
-              </span>
-              {!metrics.arrived && (
-                <span className="text-xs font-semibold text-[var(--ps-text-muted)] tabular-nums">
-                  · Arrive {formatArrivalClock(metrics.remainingSeconds)}
+                <LocateFixed className="w-4 h-4 shrink-0" />
+                <span>Recenter</span>
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Flush Full-Width Slim Bottom Navigation Bar */}
+        <motion.div
+          initial={{ y: 24, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: 24, opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          data-testid="live-nav-bottom-bar"
+          className="pointer-events-auto w-full rounded-t-2xl border-t border-[var(--ps-border)] bg-[var(--ps-surface)]/98 text-[var(--ps-text)] shadow-2xl backdrop-blur-md px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom,12px))]"
+        >
+          <div className="mx-auto w-full max-w-[680px] flex items-center justify-between gap-3 min-w-0">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span
+                  data-testid="live-nav-eta-mins"
+                  className="text-xl sm:text-2xl font-black text-theme-primary tabular-nums leading-none"
+                >
+                  {metrics.arrived ? '0 min' : formatDurationShort(metrics.remainingSeconds)}
                 </span>
-              )}
+                <span
+                  data-testid="live-nav-remaining-dist"
+                  className="text-xs font-bold text-[var(--ps-text-muted)] tabular-nums"
+                >
+                  {formatDistanceShort(metrics.remainingMeters)}
+                  {!metrics.arrived ? ` · ${formatArrivalClock(metrics.remainingSeconds)}` : ''}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] font-medium text-[var(--ps-text-muted)] truncate">
+                {session.destinationTitle}
+              </p>
             </div>
-            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--ps-text-muted)] min-w-0">
-              <span className="truncate font-medium">{session.destinationTitle}</span>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setStepsOpen(true)}
+                aria-label="Open route steps and options"
+                data-testid="live-nav-steps-btn"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:border-[var(--ps-accent)]/45 px-3.5 text-xs font-bold text-[var(--ps-text)] transition-colors cursor-pointer"
+              >
+                <List className="w-4 h-4 shrink-0" />
+                <span>Steps</span>
+              </button>
+              <button
+                type="button"
+                onClick={onExit}
+                data-testid="live-nav-exit-btn"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 px-4 text-xs font-extrabold text-white shadow-sm transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4 shrink-0" />
+                <span>Exit</span>
+              </button>
             </div>
           </div>
+        </motion.div>
+      </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={onExit}
-              data-testid="live-nav-exit-btn"
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 px-4 text-xs font-extrabold text-white shadow-sm transition-colors"
-            >
-              <X className="w-4 h-4 shrink-0" />
-              <span>Exit</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Compact Travel Mode + Google Maps fallback strip */}
-        <div className="mt-2.5 pt-2 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 flex-wrap">
-          <div className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5">
-            <button
-              type="button"
-              onClick={() => onChangeTravelMode('DRIVING')}
-              data-testid="live-nav-mode-drive"
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
-                session.travelMode === 'DRIVING'
-                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
-                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              <Car className="w-3.5 h-3.5 shrink-0" />
-              <span>Drive / 2W</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeTravelMode('WALKING')}
-              data-testid="live-nav-mode-walk"
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
-                session.travelMode === 'WALKING'
-                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs'
-                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-              }`}
-            >
-              <Footprints className="w-3.5 h-3.5 shrink-0" />
-              <span>Walk</span>
-            </button>
-          </div>
-
-          <a
-            href={gmapsFallbackUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="live-nav-gmaps-fallback"
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] hover:bg-[var(--ps-surface)] px-3 text-[11px] font-bold text-[var(--ps-text)] transition-colors whitespace-nowrap"
-          >
-            <span>Google Maps</span>
-            <ExternalLink className="w-3 h-3 shrink-0" />
-          </a>
-        </div>
-      </motion.div>
-
-      {/* Steps List Drawer */}
+      {/* Steps + Travel Mode + Google Maps Drawer */}
       <AnimatePresence>
         {stepsOpen && (
           <div className="pointer-events-auto fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4">
@@ -838,11 +941,55 @@ export function LiveNavigationHud({
                   type="button"
                   onClick={() => setStepsOpen(false)}
                   aria-label="Close steps list"
-                  className="flex h-11 w-11 items-center justify-center rounded-xl hover:bg-[var(--ps-surface-alt)]"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl hover:bg-[var(--ps-surface-alt)] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {/* Travel Mode + Google Maps fallback live neatly inside Steps drawer */}
+              <div className="px-4 py-2.5 border-b border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/50 flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-flex rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onChangeTravelMode('DRIVING')}
+                    data-testid="live-nav-mode-drive"
+                    className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                      session.travelMode === 'DRIVING'
+                        ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-xs'
+                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    <Car className="w-3.5 h-3.5 shrink-0" />
+                    <span>Drive / 2W</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeTravelMode('WALKING')}
+                    data-testid="live-nav-mode-walk"
+                    className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                      session.travelMode === 'WALKING'
+                        ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-xs'
+                        : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                    }`}
+                  >
+                    <Footprints className="w-3.5 h-3.5 shrink-0" />
+                    <span>Walk</span>
+                  </button>
+                </div>
+
+                <a
+                  href={gmapsFallbackUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="live-nav-gmaps-fallback"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)]/45 px-3 text-[11px] font-bold text-[var(--ps-text)] transition-colors whitespace-nowrap"
+                >
+                  <span>Google Maps</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+              </div>
+
               <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-[var(--ps-border)] px-4 py-2">
                 {session.steps.map((step, idx) => {
                   const isCurrent = idx === activeStepIdx;
@@ -850,13 +997,13 @@ export function LiveNavigationHud({
                     <div
                       key={step.id}
                       className={`flex items-start gap-3 py-3 ${
-                        isCurrent ? 'text-emerald-700 dark:text-emerald-400' : ''
+                        isCurrent ? 'text-[var(--ps-accent)]' : ''
                       }`}
                     >
                       <div
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
                           isCurrent
-                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-300'
+                            ? 'bg-[var(--ps-accent-soft)] border-[var(--ps-border)] text-[var(--ps-accent)]'
                             : 'bg-[var(--ps-surface-alt)] border-[var(--ps-border)] text-[var(--ps-text-muted)]'
                         }`}
                       >

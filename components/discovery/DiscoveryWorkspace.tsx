@@ -243,6 +243,7 @@ import {
 import {
   LiveNavigationHud,
   LiveNavigationMapLayer,
+  type NavigationCameraMode,
 } from './LiveNavigationHud';
 import {
   LiveTrackingMapLayer,
@@ -3188,6 +3189,11 @@ export function DiscoveryWorkspace({
   const [liveNavAccuracyM, setLiveNavAccuracyM] = useState<number | null>(null);
   const [liveNavFollow, setLiveNavFollow] = useState<boolean>(true);
   const [liveNavHeadingUp, setLiveNavHeadingUp] = useState<boolean>(true);
+  const [liveNavCameraMode, setLiveNavCameraMode] =
+    useState<NavigationCameraMode>('follow_heading');
+  const [liveNavVectorRotateSupported, setLiveNavVectorRotateSupported] =
+    useState<boolean>(true);
+  const [is3DTilt, setIs3DTilt] = useState<boolean>(false);
   const [liveNavRerouting, setLiveNavRerouting] = useState<boolean>(false);
   const [liveNavGpsWarning, setLiveNavGpsWarning] = useState<string | null>(
     null
@@ -3196,6 +3202,32 @@ export function DiscoveryWorkspace({
   const [liveNavDistRemKm, setLiveNavDistRemKm] = useState<number | null>(null);
   const [routeAutoStarted, setRouteAutoStarted] = useState<boolean>(false);
   const prevLiveNavPosRef = useRef<LatLngPoint | null>(null);
+
+  // Distraction-free chrome toggle while Live Navigation is active
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (activeLiveNav) {
+      document.body.classList.add('dd-live-nav-active');
+    } else {
+      document.body.classList.remove('dd-live-nav-active');
+    }
+    return () => {
+      document.body.classList.remove('dd-live-nav-active');
+    };
+  }, [activeLiveNav]);
+
+  // Hide floating assistant FAB during Route Preview so it never overlaps the bottom-left Route Dock
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (activeRouteTarget && !activeLiveNav) {
+      document.body.classList.add('dd-route-preview-active');
+    } else {
+      document.body.classList.remove('dd-route-preview-active');
+    }
+    return () => {
+      document.body.classList.remove('dd-route-preview-active');
+    };
+  }, [activeRouteTarget, activeLiveNav]);
 
   const [activeTrackTarget, setActiveTrackTarget] = useState<{
     entityType: LiveTrackingEntityType;
@@ -3214,6 +3246,7 @@ export function DiscoveryWorkspace({
       prevLiveNavPosRef.current = userLocation || session.origin;
       setLiveNavHeading(computeBearingDegrees(userLocation || session.origin, session.destination));
       setLiveNavFollow(true);
+      setLiveNavCameraMode('follow_heading');
       setLiveNavGpsWarning(null);
     },
     [enableLiveNavigation, userLocation]
@@ -3221,6 +3254,7 @@ export function DiscoveryWorkspace({
 
   const handleExitLiveNavigation = useCallback(() => {
     setActiveLiveNav(null);
+    setLiveNavCameraMode('follow_heading');
     setLiveNavRerouting(false);
     setLiveNavGpsWarning(null);
   }, []);
@@ -10267,7 +10301,7 @@ export function DiscoveryWorkspace({
       : null;
 
   const discoveryControlsContent =
-    isActiveView && !isFullscreenMap ? (
+    isActiveView && !isFullscreenMap && !activeLiveNav && !activeRouteTarget ? (
       connectedHeaderSlot ? (
         discoveryControlsInner
       ) : (
@@ -11003,135 +11037,35 @@ export function DiscoveryWorkspace({
                     </button>
                   </div>
                 ) : null
-              ) : (() => {
-                const isCivicOn = showCivicOnMap || showCivicInList;
-                const civicModeHint =
-                  showCivicOnMap && showCivicInList
-                    ? 'All'
-                    : showCivicOnMap
-                      ? 'Map'
-                      : showCivicInList
-                        ? 'List'
-                        : 'Off';
-
-                return (
-                  <div
-                    data-testid="map-top-split-auto-civic-pill"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    style={
-                      isFullscreenMap
-                        ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
-                        : undefined
-                    }
-                    className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] max-w-[calc(100%-116px)] h-9 sm:h-8 rounded-full bg-[var(--ps-surface)]/92 backdrop-blur-md border border-[var(--ps-border)] shadow-md flex items-center overflow-hidden"
-                  >
-                    {/* Left Segment: 1-tap Civic Quick Toggle */}
-                    <button
-                      type="button"
-                      onClick={toggleCivicQuick}
-                      data-testid="map-civic-quick-toggle"
-                      aria-pressed={isCivicOn}
-                      aria-label={
-                        isCivicOn
-                          ? `Public and Govt layer is on (${civicModeHint}). Tap to hide.`
-                          : 'Public and Govt layer is off. Tap to restore.'
-                      }
-                      title={
-                        isCivicOn
-                          ? `Public & Govt: ${civicModeHint} (tap to turn off; fine-tune in Map Tools)`
-                          : 'Public & Govt: Off (tap to restore previous view)'
-                      }
-                      className={`h-full px-2.5 sm:px-3 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        isCivicOn
-                          ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
-                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]/70'
-                      }`}
-                    >
-                      <Landmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span
-                        aria-hidden="true"
-                        className={`sm:hidden h-1.5 w-1.5 rounded-full shrink-0 ${
-                          isCivicOn
-                            ? 'bg-emerald-500'
-                            : 'bg-slate-400/60 dark:bg-slate-500/70'
-                        }`}
-                      />
-                      <span className="hidden sm:inline-flex items-center gap-1">
-                        <span>{isCivicOn ? 'Civic' : 'Civic Off'}</span>
-                        {isCivicOn && (
-                          <span className="text-[10px] font-bold opacity-75">
-                            · {civicModeHint}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-
-                    {/* Subtle Divider */}
-                    <span
-                      aria-hidden="true"
-                      className="w-px h-3.5 bg-current opacity-20 shrink-0"
-                    />
-
-                    {/* Right Segment: Auto / Search Area toggle */}
-                    {autoSearchArea ? (
-                      <button
-                        type="button"
-                        onClick={() => toggleAutoSearchArea(false)}
-                        data-testid="auto-search-area-pill"
-                        aria-pressed={true}
-                        aria-label="Automatic area search is on. Tap to turn off."
-                        title="Automatic area search is on (tap to switch to manual)"
-                        className="h-full px-2.5 sm:px-3 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer"
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full bg-emerald-500 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="truncate tabular-nums">
-                          {autoSearchFlashCount !== null
-                            ? `Auto · ${autoSearchFlashCount}`
-                            : 'Auto'}
-                        </span>
-                      </button>
-                    ) : hasCameraMoved ? (
-                      <button
-                        type="button"
-                        onClick={handleSearchThisArea}
-                        data-testid="search-this-area-btn"
-                        aria-label="Search this visible map area"
-                        title="Search listings in visible map area"
-                        className="h-full px-2.5 sm:px-3 text-[11px] font-semibold text-[var(--ps-text)] hover:text-[var(--ps-accent)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer"
-                      >
-                        <Sparkles
-                          className="w-3 h-3 text-[var(--ps-accent)] shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="truncate tabular-nums">
-                          Search area
-                          {liveAreaMatchCount > 0 ? ` (${liveAreaMatchCount})` : ''}
-                        </span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => toggleAutoSearchArea(true)}
-                        data-testid="auto-search-area-enable-btn"
-                        aria-pressed={false}
-                        aria-label="Enable automatic area search as map moves"
-                        title="Tap to auto-update results when panning map"
-                        className="h-full px-2.5 sm:px-3 text-[11px] font-semibold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)]/70 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer"
-                      >
-                        <span
-                          className="h-1.5 w-1.5 rounded-full bg-current opacity-45 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>Auto</span>
-                      </button>
-                    )}
-                  </div>
-                );
-              })()}
+              ) : !autoSearchArea &&
+                  hasCameraMoved &&
+                  !activeRouteTarget &&
+                  !activeLiveNav &&
+                  !activeTrackTarget ? (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={handleSearchThisArea}
+                  data-testid="search-this-area-btn"
+                  aria-label="Search this visible map area"
+                  style={
+                    isFullscreenMap
+                      ? { top: 'max(10px, env(safe-area-inset-top, 10px))' }
+                      : undefined
+                  }
+                  className="pointer-events-auto absolute top-2.5 left-1/2 -translate-x-1/2 z-[28] min-h-[38px] px-4 rounded-full bg-[var(--ps-surface)]/95 text-[var(--ps-text)] border border-[var(--ps-border)] shadow-lg backdrop-blur-md text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:border-theme-primary/50 transition-colors"
+                >
+                  <Sparkles
+                    className="w-3.5 h-3.5 text-theme-primary shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate tabular-nums">
+                    Search this area
+                    {liveAreaMatchCount > 0 ? ` (${liveAreaMatchCount})` : ''}
+                  </span>
+                </button>
+              ) : null}
             </div>
 
             {/* Step 4F-B & B-26: Geolocation Status Notification Banner */}
@@ -11176,13 +11110,18 @@ export function DiscoveryWorkspace({
               </div>
             )}
 
-            {/* PART C: Floating Map Toolbar (Positioned inside synced map overlay frame) */}
+            {/* PART C: Floating Map Toolbar (hidden during Route Preview & Live Navigation) */}
+            {!activeLiveNav && !activeRouteTarget && (
             <FloatingMapToolbar
               mapViewportRef={mapOverlayFrameRef}
               mapAppearance={cloudMapConfig.variant}
               onChangeMapAppearance={(variant) => setMapAppearance(variant)}
               baseMapType={cloudMapConfig.mapTypeId}
               onChangeBaseMapType={(style) => setMapStyle(style)}
+              autoSearchArea={autoSearchArea}
+              onToggleAutoSearchArea={toggleAutoSearchArea}
+              is3DTilt={is3DTilt}
+              onToggle3DTilt={() => setIs3DTilt((prev) => !prev)}
               useVectorStylePreview={useVectorStylePreview}
               onToggleVectorStylePreview={() =>
                 setUseVectorStylePreview(!useVectorStylePreview)
@@ -11292,8 +11231,10 @@ export function DiscoveryWorkspace({
                 }
               }}
             />
+            )}
 
-            {/* Pass V7 + v40-M3: Unified Fixed Top-Left Map Utility Stack (Fullscreen + Zoom In/Out + My Location GPS) */}
+            {/* Pass V7 + v40-M3: Unified Fixed Top-Left Map Utility Stack (hidden during Route Preview & Live Navigation) */}
+            {!activeLiveNav && !activeRouteTarget && (
             <div
               data-testid="map-top-right-utility-stack"
               onPointerDown={(e) => e.stopPropagation()}
@@ -11422,9 +11363,10 @@ export function DiscoveryWorkspace({
                 />
               </button>
             </div>
+            )}
 
-            {/* Pass V7: Compact Horizontal Corner-Docking Pick N Drop Handle (hidden whenever Pick N Drop is open so bottom/sheet controls own the flow without top-pill clutter) */}
-            {!isPickNDropOpen && (
+            {/* Pass V7: Compact Horizontal Corner-Docking Pick N Drop Handle (hidden during PnD, Route Preview & Live Navigation) */}
+            {!isPickNDropOpen && !activeLiveNav && !activeRouteTarget && (
             <DraggablePickNDropHandle
               mapViewportRef={mapOverlayFrameRef}
               isOpen={isPickNDropOpen}
@@ -11899,11 +11841,14 @@ export function DiscoveryWorkspace({
                     livePosition={liveNavPosition}
                     liveHeading={liveNavHeading}
                     accuracyMeters={liveNavAccuracyM}
-                    followMode={liveNavFollow}
-                    headingUp={liveNavHeadingUp}
-                    onUserPanAway={() => setLiveNavFollow(false)}
+                    cameraMode={liveNavCameraMode}
+                    onUserPanAway={() => {
+                      setLiveNavFollow(false);
+                      setLiveNavCameraMode('free_camera');
+                    }}
                     onSessionUpdate={setActiveLiveNav}
                     onRerouteStateChange={setLiveNavRerouting}
+                    onVectorRotateSupportChange={setLiveNavVectorRotateSupported}
                   />
                 )}
                 {activeTrackTarget && activeTrackPayload && (
@@ -11924,6 +11869,8 @@ export function DiscoveryWorkspace({
                   mode={mapLayerMode}
                   baseMapType={cloudMapConfig.mapTypeId}
                   isRealEstate={isRealEstateMode || selectedVertical === 'real_estate'}
+                  is3DTilt={is3DTilt}
+                  suppressTilt={Boolean(activeLiveNav)}
                 />
                 <RealEstateEssentialsOverlayLayer
                   listings={activeDirectoryListings}
@@ -12120,19 +12067,36 @@ export function DiscoveryWorkspace({
             )}
             </div>
 
-            {/* v42c: Google Maps-Style Live Turn-by-Turn Navigation HUD */}
+            {/* v42f: Google Maps + Uber Sleek Live Navigation HUD */}
             {enableLiveNavigation && activeLiveNav && liveNavPosition && (
               <LiveNavigationHud
                 session={activeLiveNav}
                 livePosition={liveNavPosition}
                 liveHeading={liveNavHeading}
                 liveSpeedKmh={liveNavSpeedKmh}
-                followMode={liveNavFollow}
-                headingUp={liveNavHeadingUp}
+                cameraMode={liveNavCameraMode}
+                vectorRotateSupported={liveNavVectorRotateSupported}
+                isSatellite={isSatelliteOrHybrid}
                 recalculating={liveNavRerouting}
                 gpsWarning={liveNavGpsWarning}
-                onRecenter={() => setLiveNavFollow(true)}
-                onToggleHeadingUp={() => setLiveNavHeadingUp((prev) => !prev)}
+                onRecenter={() => {
+                  setLiveNavFollow(true);
+                  setLiveNavCameraMode('follow_heading');
+                }}
+                onToggleOverview={() =>
+                  setLiveNavCameraMode((prev) =>
+                    prev === 'overview' ? 'follow_heading' : 'overview'
+                  )
+                }
+                onToggleMapStyle={() =>
+                  setMapStyle(
+                    isSatelliteOrHybrid
+                      ? cloudMapConfig.variant === 'dark'
+                        ? 'dark'
+                        : 'roadmap'
+                      : 'satellite'
+                  )
+                }
                 onChangeTravelMode={handleChangeLiveNavTravelMode}
                 onExit={handleExitLiveNavigation}
                 onTelemetrySnapshot={handleLiveNavTelemetrySnap}
@@ -12414,7 +12378,9 @@ export function DiscoveryWorkspace({
           {/* ONE UNIFIED EXPLORE SHEET (stays mounted across normal <-> fullscreen and list <-> pnd <-> action) */}
           <ExploreUnifiedSheet
             key="explore-unified-sheet"
-            isActiveView={isActiveView && !activeLiveNav && !activeTrackTarget}
+            isActiveView={
+              isActiveView && !activeLiveNav && !activeTrackTarget && !activeRouteTarget
+            }
             presentation={
               isFullscreenMap
                 ? 'fullscreen-floating'
@@ -13001,6 +12967,7 @@ export function DiscoveryWorkspace({
         {showFirstVisitLocationToast &&
           isActiveView &&
           !isLocationPickerModalOpen &&
+          !activeRouteTarget &&
           !activeLiveNav &&
           !activeTrackTarget &&
           (isSplitScreen || mobileSheetState !== 'expanded') && (
@@ -13020,7 +12987,7 @@ export function DiscoveryWorkspace({
                 locationToastTopPx !== null
                   ? 'max-w-[min(24rem,calc(100vw-88px))]'
                   : 'bottom-20 lg:bottom-6 max-w-xs sm:max-w-sm'
-              } left-4 z-40 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-xl p-3.5 text-xs flex items-start gap-2.5`}
+              } left-4 z-30 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-xl p-3.5 text-xs flex items-start gap-2.5`}
             >
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:text-blue-400">
                 <Compass className="h-4 w-4" />

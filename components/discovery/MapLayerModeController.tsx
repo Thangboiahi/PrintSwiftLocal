@@ -14,10 +14,12 @@ export interface MapLayerModeControllerProps {
   baseMapType: string;
   isRealEstate: boolean;
   onAutoSatelliteChange?: (active: boolean) => void;
+  is3DTilt?: boolean;
+  suppressTilt?: boolean;
 }
 
 /**
- * v40r: Imperative map-type switcher for the 3 layer modes (renders nothing).
+ * v40r / v42f: Imperative map-type & 3D tilt switcher (renders nothing).
  * Must be mounted inside the `<GoogleMap>` tree.
  */
 export function MapLayerModeController({
@@ -25,6 +27,8 @@ export function MapLayerModeController({
   baseMapType,
   isRealEstate,
   onAutoSatelliteChange,
+  is3DTilt = false,
+  suppressTilt = false,
 }: MapLayerModeControllerProps) {
   const map = useMap();
   const autoActiveRef = useRef(false);
@@ -70,6 +74,17 @@ export function MapLayerModeController({
       listener.remove();
     };
   }, [map, mode, baseMapType, isRealEstate]);
+
+  useEffect(() => {
+    if (!map || suppressTilt) return;
+    try {
+      if (typeof map.setTilt === 'function') {
+        map.setTilt(is3DTilt ? 45 : 0);
+      }
+    } catch {
+      // Raster maps gracefully ignore tilt
+    }
+  }, [map, is3DTilt, suppressTilt]);
 
   return null;
 }
