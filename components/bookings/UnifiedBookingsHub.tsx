@@ -948,6 +948,30 @@ export function UnifiedBookingsHub({
               typeof rawVehicle?.thumbnail_url === 'string'
                 ? rawVehicle.thumbnail_url
                 : null,
+            custom_pickup_enabled: Boolean(rawRoute.custom_pickup_enabled),
+            custom_pickup_fee_inr: Number(rawRoute.custom_pickup_fee_inr ?? 0),
+            custom_pickup_fee_mode:
+              rawRoute.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+            custom_pickup_radius_km:
+              rawRoute.custom_pickup_radius_km != null
+                ? Number(rawRoute.custom_pickup_radius_km)
+                : null,
+            custom_pickup_area_note:
+              typeof rawRoute.custom_pickup_area_note === 'string'
+                ? rawRoute.custom_pickup_area_note
+                : null,
+            custom_dropoff_enabled: Boolean(rawRoute.custom_dropoff_enabled),
+            custom_dropoff_fee_inr: Number(rawRoute.custom_dropoff_fee_inr ?? 0),
+            custom_dropoff_fee_mode:
+              rawRoute.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+            custom_dropoff_radius_km:
+              rawRoute.custom_dropoff_radius_km != null
+                ? Number(rawRoute.custom_dropoff_radius_km)
+                : null,
+            custom_dropoff_area_note:
+              typeof rawRoute.custom_dropoff_area_note === 'string'
+                ? rawRoute.custom_dropoff_area_note
+                : null,
           };
 
           const schedId = String(row.id || '');
@@ -990,6 +1014,26 @@ export function UnifiedBookingsHub({
               row.status || 'scheduled'
             ) as BusScheduleRecord['status'],
             notes: typeof row.notes === 'string' ? row.notes : null,
+            custom_pickup_enabled: Boolean(
+              row.custom_pickup_enabled ?? rawRoute.custom_pickup_enabled
+            ),
+            custom_pickup_fee_inr: Number(
+              row.custom_pickup_fee_inr ?? rawRoute.custom_pickup_fee_inr ?? 0
+            ),
+            custom_pickup_fee_mode:
+              (row.custom_pickup_fee_mode || rawRoute.custom_pickup_fee_mode) === 'per_seat'
+                ? 'per_seat'
+                : 'per_booking',
+            custom_dropoff_enabled: Boolean(
+              row.custom_dropoff_enabled ?? rawRoute.custom_dropoff_enabled
+            ),
+            custom_dropoff_fee_inr: Number(
+              row.custom_dropoff_fee_inr ?? rawRoute.custom_dropoff_fee_inr ?? 0
+            ),
+            custom_dropoff_fee_mode:
+              (row.custom_dropoff_fee_mode || rawRoute.custom_dropoff_fee_mode) === 'per_seat'
+                ? 'per_seat'
+                : 'per_booking',
             available_seats_count: availSeats,
             booked_seats_count: counts?.booked ?? 0,
             route: routeRec,

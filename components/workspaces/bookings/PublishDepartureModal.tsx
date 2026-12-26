@@ -232,6 +232,9 @@ export function PublishDepartureModal({
   const [showCustomBuffer, setShowCustomBuffer] = useState<boolean>(false);
   const [customBufferInput, setCustomBufferInput] = useState<string>('0');
   const [showFareAdjust, setShowFareAdjust] = useState<boolean>(false);
+  const [showDoorstepOverride, setShowDoorstepOverride] = useState<boolean>(false);
+  const [pausePickupForBatch, setPausePickupForBatch] = useState<boolean>(false);
+  const [pauseDropoffForBatch, setPauseDropoffForBatch] = useState<boolean>(false);
   const [fareMode, setFareMode] = useState<FareAdjustmentMode>('route_default');
   const [fareDeltaSign, setFareDeltaSign] = useState<1 | -1>(1);
   const [fareDeltaValue, setFareDeltaValue] = useState<string>('0');
@@ -308,6 +311,9 @@ export function PublishDepartureModal({
       setShowCustomBuffer(false);
       setCustomBufferInput('0');
       setShowFareAdjust(false);
+      setShowDoorstepOverride(false);
+      setPausePickupForBatch(false);
+      setPauseDropoffForBatch(false);
       setFareMode('route_default');
       setFareDeltaSign(1);
       setFareDeltaValue('0');
@@ -705,6 +711,10 @@ export function PublishDepartureModal({
             p_vehicle_reg_no: cleanReg,
             p_driver_name: cleanDriverName,
             p_driver_phone: cleanDriverPhone,
+            p_custom_pickup_enabled:
+              selectedRoute.custom_pickup_enabled && pausePickupForBatch ? false : null,
+            p_custom_dropoff_enabled:
+              selectedRoute.custom_dropoff_enabled && pauseDropoffForBatch ? false : null,
           });
           if (error) throw error;
           const r = (data || {}) as Record<string, number>;
@@ -740,6 +750,10 @@ export function PublishDepartureModal({
           p_vehicle_reg_no: cleanReg,
           p_driver_name: cleanDriverName,
           p_driver_phone: cleanDriverPhone,
+          p_custom_pickup_enabled:
+            selectedRoute.custom_pickup_enabled && pausePickupForBatch ? false : null,
+          p_custom_dropoff_enabled:
+            selectedRoute.custom_dropoff_enabled && pauseDropoffForBatch ? false : null,
         });
         if (error) throw error;
 
@@ -1503,6 +1517,102 @@ export function PublishDepartureModal({
                       {returnArrivalClock.dayOffset > 0 ? `, +${returnArrivalClock.dayOffset}d arrive` : ''})
                     </span>
                   </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Inherited Doorstep Pickup & Drop-Off Policy (Optional batch pause) */}
+        {selectedRoute && (selectedRoute.custom_pickup_enabled || selectedRoute.custom_dropoff_enabled) && (
+          <div
+            data-testid="publish-doorstep-pill"
+            className="rounded-2xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent-soft)]/35 overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => setShowDoorstepOverride((v) => !v)}
+              className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left cursor-pointer"
+            >
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-[var(--ps-text)] min-w-0">
+                {selectedRoute.custom_pickup_enabled && (
+                  <span className={pausePickupForBatch ? 'line-through opacity-55' : ''}>
+                    Home Pickup{' '}
+                    {Number(selectedRoute.custom_pickup_fee_inr || 0) > 0
+                      ? `+₹${Number(selectedRoute.custom_pickup_fee_inr)}`
+                      : 'Free'}
+                  </span>
+                )}
+                {selectedRoute.custom_pickup_enabled && selectedRoute.custom_dropoff_enabled && (
+                  <span className="text-[var(--ps-text-muted)]">·</span>
+                )}
+                {selectedRoute.custom_dropoff_enabled && (
+                  <span className={pauseDropoffForBatch ? 'line-through opacity-55' : ''}>
+                    Home Drop{' '}
+                    {Number(selectedRoute.custom_dropoff_fee_inr || 0) > 0
+                      ? `+₹${Number(selectedRoute.custom_dropoff_fee_inr)}`
+                      : 'Free'}
+                  </span>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--ps-accent)] shrink-0">
+                {showDoorstepOverride ? 'Hide' : 'Adjust'}
+                {showDoorstepOverride ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </span>
+            </button>
+
+            {showDoorstepOverride && (
+              <div className="space-y-2 border-t border-[var(--ps-border)] bg-[var(--ps-surface)] p-3 text-[11px]">
+                <p className="text-[var(--ps-text-muted)]">
+                  Pause doorstep service for this publish batch only (route defaults stay unchanged):
+                </p>
+                {selectedRoute.custom_pickup_enabled && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={pausePickupForBatch}
+                    onClick={() => setPausePickupForBatch((v) => !v)}
+                    className="flex min-h-[38px] w-full items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 cursor-pointer"
+                  >
+                    <span className="font-bold text-[var(--ps-text)]">Pause Home Pickup for this batch</span>
+                    <span
+                      className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                        pausePickupForBatch ? 'bg-amber-600' : 'bg-[var(--ps-border)]'
+                      }`}
+                    >
+                      <span
+                        className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                          pausePickupForBatch ? 'translate-x-4' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                )}
+                {selectedRoute.custom_dropoff_enabled && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={pauseDropoffForBatch}
+                    onClick={() => setPauseDropoffForBatch((v) => !v)}
+                    className="flex min-h-[38px] w-full items-center justify-between rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 cursor-pointer"
+                  >
+                    <span className="font-bold text-[var(--ps-text)]">Pause Home Drop-Off for this batch</span>
+                    <span
+                      className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                        pauseDropoffForBatch ? 'bg-amber-600' : 'bg-[var(--ps-border)]'
+                      }`}
+                    >
+                      <span
+                        className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                          pauseDropoffForBatch ? 'translate-x-4' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
                 )}
               </div>
             )}

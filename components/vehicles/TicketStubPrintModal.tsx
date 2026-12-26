@@ -22,6 +22,12 @@ export interface TicketStubData {
   seats: string[];
   boardingPoint?: string | null;
   droppingPoint?: string | null;
+  pickupMode?: 'standard_stop' | 'custom_home';
+  pickupLandmark?: string | null;
+  pickupFeeInr?: number;
+  dropoffMode?: 'standard_stop' | 'custom_home';
+  dropoffLandmark?: string | null;
+  dropoffFeeInr?: number;
   totalFareInr: number;
   paidInr: number;
   dueInr?: number;
@@ -230,11 +236,43 @@ export function TicketStubPrintModal({
                       {ticket.seats.length > 0 ? ticket.seats.join(', ') : 'Open'}
                     </span>
                   </p>
-                  {ticket.boardingPoint && <p>Board: {ticket.boardingPoint}</p>}
-                  {ticket.droppingPoint && <p>Drop: {ticket.droppingPoint}</p>}
+                  {ticket.boardingPoint && (
+                    <p>
+                      {ticket.pickupMode === 'custom_home' ? 'Home Pickup' : 'Board'}:{' '}
+                      {ticket.boardingPoint}
+                      {ticket.pickupLandmark ? ` (${ticket.pickupLandmark})` : ''}
+                    </p>
+                  )}
+                  {ticket.droppingPoint && (
+                    <p>
+                      {ticket.dropoffMode === 'custom_home' ? 'Home Drop' : 'Drop'}:{' '}
+                      {ticket.droppingPoint}
+                      {ticket.dropoffLandmark ? ` (${ticket.dropoffLandmark})` : ''}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-0.5 border-b border-dashed border-slate-400 pb-2">
+                  {ticket.pickupMode === 'custom_home' && (
+                    <div className="flex justify-between text-[10px]">
+                      <span>Home Pickup</span>
+                      <span>
+                        {Number(ticket.pickupFeeInr || 0) > 0
+                          ? `₹${Number(ticket.pickupFeeInr).toLocaleString('en-IN')}`
+                          : 'Free'}
+                      </span>
+                    </div>
+                  )}
+                  {ticket.dropoffMode === 'custom_home' && (
+                    <div className="flex justify-between text-[10px]">
+                      <span>Home Drop</span>
+                      <span>
+                        {Number(ticket.dropoffFeeInr || 0) > 0
+                          ? `₹${Number(ticket.dropoffFeeInr).toLocaleString('en-IN')}`
+                          : 'Free'}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span>Total Fare</span>
                     <span className="font-bold">₹{ticket.totalFareInr.toLocaleString('en-IN')}</span>

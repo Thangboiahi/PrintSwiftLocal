@@ -116,7 +116,7 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
           bus_routes!inner (
             *,
             listings ( id, title, locality, is_verified, phone ),
-            vehicle_listings ( id, title, stand_locality, is_verified, operator_phone, contact_phone, category_id, subcategory_id, thumbnail_url )
+            vehicle_listings ( id, title, stand_locality, lat, lng, is_verified, operator_phone, contact_phone, category_id, subcategory_id, thumbnail_url )
           )
         `
         )
@@ -217,6 +217,24 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             origin_counter_listing_id: rawRoute.origin_counter_listing_id ? String(rawRoute.origin_counter_listing_id) : null,
             origin_counter_link_status: rawRoute.origin_counter_link_status ? String(rawRoute.origin_counter_link_status) : null,
             allow_origin_counter_staff_ops: Boolean(rawRoute.allow_origin_counter_staff_ops),
+            custom_pickup_enabled: Boolean(rawRoute.custom_pickup_enabled),
+            custom_pickup_fee_inr: Number(rawRoute.custom_pickup_fee_inr ?? 0),
+            custom_pickup_fee_mode:
+              rawRoute.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+            custom_pickup_radius_km:
+              rawRoute.custom_pickup_radius_km != null ? Number(rawRoute.custom_pickup_radius_km) : null,
+            custom_pickup_area_note: rawRoute.custom_pickup_area_note
+              ? String(rawRoute.custom_pickup_area_note)
+              : null,
+            custom_dropoff_enabled: Boolean(rawRoute.custom_dropoff_enabled),
+            custom_dropoff_fee_inr: Number(rawRoute.custom_dropoff_fee_inr ?? 0),
+            custom_dropoff_fee_mode:
+              rawRoute.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+            custom_dropoff_radius_km:
+              rawRoute.custom_dropoff_radius_km != null ? Number(rawRoute.custom_dropoff_radius_km) : null,
+            custom_dropoff_area_note: rawRoute.custom_dropoff_area_note
+              ? String(rawRoute.custom_dropoff_area_note)
+              : null,
             vehicle_category: String(
               rawRoute.vehicle_category || 'ac_bus'
             ) as BusVehicleCategory,
@@ -297,6 +315,14 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             seat_matrix_snapshot: schedMatrix,
             blocked_seats: blockedArr,
             status: String(row.status || 'scheduled') as BusScheduleRecord['status'],
+            custom_pickup_enabled: Boolean(row.custom_pickup_enabled),
+            custom_pickup_fee_inr: Number(row.custom_pickup_fee_inr ?? 0),
+            custom_pickup_fee_mode:
+              row.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+            custom_dropoff_enabled: Boolean(row.custom_dropoff_enabled),
+            custom_dropoff_fee_inr: Number(row.custom_dropoff_fee_inr ?? 0),
+            custom_dropoff_fee_mode:
+              row.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
             notes: row.notes ? String(row.notes) : null,
             route,
             available_seats_count: availCount,

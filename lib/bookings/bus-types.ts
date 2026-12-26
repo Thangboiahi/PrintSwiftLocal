@@ -164,6 +164,17 @@ export interface BusRouteRecord {
   allow_origin_counter_staff_ops?: boolean;
   counter_commission_type?: '' | 'flat_per_seat' | 'percent' | null;
   counter_commission_value?: number | null;
+  // v42m independent doorstep pickup & drop-off policy
+  custom_pickup_enabled?: boolean;
+  custom_pickup_fee_inr?: number;
+  custom_pickup_fee_mode?: 'per_booking' | 'per_seat';
+  custom_pickup_radius_km?: number | null;
+  custom_pickup_area_note?: string | null;
+  custom_dropoff_enabled?: boolean;
+  custom_dropoff_fee_inr?: number;
+  custom_dropoff_fee_mode?: 'per_booking' | 'per_seat';
+  custom_dropoff_radius_km?: number | null;
+  custom_dropoff_area_note?: string | null;
   amenities: string[];
   is_active: boolean;
   created_at?: string;
@@ -219,6 +230,13 @@ export interface BusScheduleRecord {
     dropping_allowed: boolean;
     segment_fare_from_origin_inr: number | null;
   }>;
+  // v42m doorstep policy snapshot
+  custom_pickup_enabled?: boolean;
+  custom_pickup_fee_inr?: number;
+  custom_pickup_fee_mode?: 'per_booking' | 'per_seat';
+  custom_dropoff_enabled?: boolean;
+  custom_dropoff_fee_inr?: number;
+  custom_dropoff_fee_mode?: 'per_booking' | 'per_seat';
   created_at?: string;
   updated_at?: string;
   // Joined route + listing metadata
@@ -248,6 +266,21 @@ export interface BusTicketBookingRecord {
   booking_source: 'online' | 'counter_walkin';
   status: BusTicketStatus;
   boarding_otp: string | null;
+  // v42m doorstep pickup/drop fields
+  pickup_mode?: 'standard_stop' | 'custom_home';
+  custom_pickup_lat?: number | null;
+  custom_pickup_lng?: number | null;
+  custom_pickup_address?: string | null;
+  custom_pickup_landmark?: string | null;
+  custom_pickup_fee_inr?: number;
+  pickup_status?: 'pending' | 'en_route' | 'picked_up' | 'skipped';
+  dropoff_mode?: 'standard_stop' | 'custom_home';
+  custom_dropoff_lat?: number | null;
+  custom_dropoff_lng?: number | null;
+  custom_dropoff_address?: string | null;
+  custom_dropoff_landmark?: string | null;
+  custom_dropoff_fee_inr?: number;
+  dropoff_status?: 'pending' | 'dropped_off';
   payment_intent_id: string | null;
   boarded_at: string | null;
   notes: string | null;

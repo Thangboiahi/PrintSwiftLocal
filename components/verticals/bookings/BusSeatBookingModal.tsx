@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Home,
   KeyRound,
   Loader2,
   MapPin,
@@ -28,6 +29,10 @@ import {
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
 import { UniversalPaymentModal } from '@/components/payments/UniversalPaymentModal';
+import {
+  DoorstepPinPickerModal,
+  type DoorstepPinValue,
+} from '@/components/vehicles/DoorstepPinPickerModal';
 import {
   CustomSelectModal,
   type CustomSelectOption,
@@ -110,25 +115,68 @@ export function BusSeatBookingModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [activeIntent, setActiveIntent] = useState<PaymentIntentRecord | null>(null);
+  const [pickupMode, setPickupMode] = useState<'standard_stop' | 'custom_home'>('standard_stop');
+  const [pickupPin, setPickupPin] = useState<DoorstepPinValue | null>(null);
+  const [pickupLandmark, setPickupLandmark] = useState('');
+  const [pickupMapOpen, setPickupMapOpen] = useState(false);
+  const [dropoffMode, setDropoffMode] = useState<'standard_stop' | 'custom_home'>('standard_stop');
+  const [dropoffPin, setDropoffPin] = useState<DoorstepPinValue | null>(null);
+  const [dropoffLandmark, setDropoffLandmark] = useState('');
+  const [dropoffMapOpen, setDropoffMapOpen] = useState(false);
 
-  // Explicit Escape-key dismissal (placed after activeIntent declaration to avoid TDZ)
+  // Explicit Escape-key dismissal (placed after child overlay states to avoid TDZ)
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !activeIntent) {
+      if (e.key === 'Escape' && !activeIntent && !pickupMapOpen && !dropoffMapOpen) {
         e.stopPropagation();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose, activeIntent]);
+  }, [open, onClose, activeIntent, pickupMapOpen, dropoffMapOpen]);
   const [pendingBooking, setPendingBooking] = useState<BusTicketBookingRecord | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<BusTicketBookingRecord | null>(null);
   const [copiedOtp, setCopiedOtp] = useState(false);
 
   const route = schedule?.route;
   const farePerSeat = Number(schedule?.fare_inr ?? route?.base_fare_inr ?? 0);
+  const customPickupEnabled = Boolean(
+    schedule?.custom_pickup_enabled ?? route?.custom_pickup_enabled ?? false
+  );
+  const customPickupFeeUnit = Math.max(
+    0,
+    Number(schedule?.custom_pickup_fee_inr ?? route?.custom_pickup_fee_inr ?? 0)
+  );
+  const customPickupFeeMode: 'per_booking' | 'per_seat' =
+    (schedule?.custom_pickup_fee_mode || route?.custom_pickup_fee_mode) === 'per_seat'
+      ? 'per_seat'
+      : 'per_booking';
+  const customDropoffEnabled = Boolean(
+    schedule?.custom_dropoff_enabled ?? route?.custom_dropoff_enabled ?? false
+  );
+  const customDropoffFeeUnit = Math.max(
+    0,
+    Number(schedule?.custom_dropoff_fee_inr ?? route?.custom_dropoff_fee_inr ?? 0)
+  );
+  const customDropoffFeeMode: 'per_booking' | 'per_seat' =
+    (schedule?.custom_dropoff_fee_mode || route?.custom_dropoff_fee_mode) === 'per_seat'
+      ? 'per_seat'
+      : 'per_booking';
+
+  useEffect(() => {
+    if (open) {
+      setPickupMode('standard_stop');
+      setPickupPin(null);
+      setPickupLandmark('');
+      setPickupMapOpen(false);
+      setDropoffMode('standard_stop');
+      setDropoffPin(null);
+      setDropoffLandmark('');
+      setDropoffMapOpen(false);
+    }
+  }, [open, schedule?.id]);
 
   const effectivePricingMode: SeatPricingMode = useMemo(() => {
     if (livePricingMode) return livePricingMode;
@@ -368,10 +416,12 @@ export function BusSeatBookingModal({
     });
   };
 
-  const totalFare = useMemo(() => {
-    if (segmentFareInfo.isSegmentFare) {
-      const count = effectivePricingMode === 'per_person' ? passengerCount : selectedSeats.length;
-      return Math.round(segmentFareInfo.fareInr * count * 100) / 100;
+  const effectiveSeatCount =
+    effectivePricingMode === 'per_person' ? passengerCount : selectedSeats.length;
+
+  const baseSeatsFare = useMemo(() => {
+    if (segmentFareInfo.isSegmentFare && pickupMode === 'standard_stop' && dropoffMode === 'standard_stop') {
+      return Math.round(segmentFareInfo.fareInr * effectiveSeatCount * 100) / 100;
     }
     if (effectivePricingMode === 'per_person') {
       return Math.round(farePerSeat * passengerCount * 100) / 100;
@@ -387,6 +437,9 @@ export function BusSeatBookingModal({
     return Math.round(farePerSeat * selectedSeats.length * 100) / 100;
   }, [
     segmentFareInfo,
+    pickupMode,
+    dropoffMode,
+    effectiveSeatCount,
     effectivePricingMode,
     farePerSeat,
     passengerCount,
@@ -394,8 +447,25 @@ export function BusSeatBookingModal({
     selectedSeats,
   ]);
 
-  const effectiveSeatCount =
-    effectivePricingMode === 'per_person' ? passengerCount : selectedSeats.length;
+  const pickupFeeInr = useMemo(() => {
+    if (!customPickupEnabled || pickupMode !== 'custom_home') return 0;
+    const raw =
+      customPickupFeeMode === 'per_seat'
+        ? customPickupFeeUnit * Math.max(1, effectiveSeatCount)
+        : customPickupFeeUnit;
+    return Math.round(raw * 100) / 100;
+  }, [customPickupEnabled, pickupMode, customPickupFeeMode, customPickupFeeUnit, effectiveSeatCount]);
+
+  const dropoffFeeInr = useMemo(() => {
+    if (!customDropoffEnabled || dropoffMode !== 'custom_home') return 0;
+    const raw =
+      customDropoffFeeMode === 'per_seat'
+        ? customDropoffFeeUnit * Math.max(1, effectiveSeatCount)
+        : customDropoffFeeUnit;
+    return Math.round(raw * 100) / 100;
+  }, [customDropoffEnabled, dropoffMode, customDropoffFeeMode, customDropoffFeeUnit, effectiveSeatCount]);
+
+  const totalFare = Math.round((baseSeatsFare + pickupFeeInr + dropoffFeeInr) * 100) / 100;
 
   const fieldErrors = useMemo(() => {
     const errs: Record<string, string> = {};
@@ -414,8 +484,23 @@ export function BusSeatBookingModal({
     if (!passengerPhone.trim() || !isValidCountryPhone(passengerPhone)) {
       errs.passengerPhone = 'Enter a valid 10-digit mobile number (+91).';
     }
-    if (!boardingPoint.trim()) {
+    if (pickupMode === 'custom_home') {
+      if (!pickupPin) {
+        errs.pickupPin = 'Pin your exact pickup location on the map.';
+      }
+      if (pickupLandmark.trim().length < 3) {
+        errs.pickupLandmark = 'Add a short house / gate landmark note.';
+      }
+    } else if (!boardingPoint.trim()) {
       errs.boardingPoint = 'Choose a boarding point.';
+    }
+    if (dropoffMode === 'custom_home') {
+      if (!dropoffPin) {
+        errs.dropoffPin = 'Pin your exact drop-off location on the map.';
+      }
+      if (dropoffLandmark.trim().length < 3) {
+        errs.dropoffLandmark = 'Add a short drop-off landmark note.';
+      }
     }
     if (passengerAge.trim()) {
       const ageNum = Number(passengerAge);
@@ -431,6 +516,12 @@ export function BusSeatBookingModal({
     selectedSeats.length,
     passengerName,
     passengerPhone,
+    pickupMode,
+    pickupPin,
+    pickupLandmark,
+    dropoffMode,
+    dropoffPin,
+    dropoffLandmark,
     boardingPoint,
     passengerAge,
   ]);
@@ -468,11 +559,32 @@ export function BusSeatBookingModal({
         p_seat_numbers: seatPayload,
         p_passenger_name: passengerName.trim(),
         p_passenger_phone: passengerPhone.trim(),
-        p_boarding_point: boardingPoint.trim(),
-        p_dropping_point: droppingPoint.trim() || null,
+        p_boarding_point:
+          pickupMode === 'custom_home'
+            ? pickupPin?.address?.trim() || pickupLandmark.trim() || 'Home Pickup'
+            : boardingPoint.trim(),
+        p_dropping_point:
+          dropoffMode === 'custom_home'
+            ? dropoffPin?.address?.trim() || dropoffLandmark.trim() || 'Home Drop-Off'
+            : droppingPoint.trim() || null,
         p_passenger_age: ageVal,
         p_booking_source: 'online',
         p_notes: notes.trim() || null,
+        p_seat_count: effectivePricingMode === 'per_person' ? passengerCount : null,
+        p_pickup_mode: pickupMode,
+        p_custom_pickup_lat: pickupMode === 'custom_home' ? pickupPin?.lat ?? null : null,
+        p_custom_pickup_lng: pickupMode === 'custom_home' ? pickupPin?.lng ?? null : null,
+        p_custom_pickup_address:
+          pickupMode === 'custom_home' ? pickupPin?.address?.trim() || pickupLandmark.trim() || null : null,
+        p_custom_pickup_landmark:
+          pickupMode === 'custom_home' ? pickupLandmark.trim() || null : null,
+        p_dropoff_mode: dropoffMode,
+        p_custom_dropoff_lat: dropoffMode === 'custom_home' ? dropoffPin?.lat ?? null : null,
+        p_custom_dropoff_lng: dropoffMode === 'custom_home' ? dropoffPin?.lng ?? null : null,
+        p_custom_dropoff_address:
+          dropoffMode === 'custom_home' ? dropoffPin?.address?.trim() || dropoffLandmark.trim() || null : null,
+        p_custom_dropoff_landmark:
+          dropoffMode === 'custom_home' ? dropoffLandmark.trim() || null : null,
       });
 
       if (error) throw error;
@@ -1078,36 +1190,228 @@ export function BusSeatBookingModal({
                       2. Boarding &amp; Passenger Details
                     </h3>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <CustomSelectModal
-                          label="Boarding Point *"
-                          value={boardingPoint}
-                          onChange={(val) => {
-                            setBoardingPoint(val);
-                            setTouched((t) => ({ ...t, boardingPoint: true }));
-                          }}
-                          options={boardingOptions}
-                          placeholder="Select Lamka boarding point"
-                          testId="bus-boarding-point-select"
-                        />
-                        {showError('boardingPoint') && (
-                          <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                            {fieldErrors.boardingPoint}
-                          </p>
-                        )}
-                      </div>
+                    {/* Boarding Point (Standard Stop | Home Pickup) */}
+                    <div className="space-y-2.5">
+                      {customPickupEnabled && (
+                        <div className="space-y-1.5">
+                          <span className="block text-[11px] font-bold text-[var(--ps-text-muted)]">
+                            Pickup Option *
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1">
+                            <button
+                              type="button"
+                              data-testid="bus-pickup-mode-standard"
+                              onClick={() => setPickupMode('standard_stop')}
+                              className={`min-h-[40px] rounded-lg px-2 text-[11px] font-extrabold transition-colors cursor-pointer ${
+                                pickupMode === 'standard_stop'
+                                  ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                              }`}
+                            >
+                              Standard Stop
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bus-pickup-mode-home"
+                              onClick={() => setPickupMode('custom_home')}
+                              className={`min-h-[40px] rounded-lg px-2 text-[11px] font-extrabold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+                                pickupMode === 'custom_home'
+                                  ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                              }`}
+                            >
+                              <Home className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                Home Pickup{' '}
+                                {customPickupFeeUnit > 0
+                                  ? `(+₹${customPickupFeeUnit}${customPickupFeeMode === 'per_seat' ? '/seat' : ''})`
+                                  : '(Free)'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
-                      <div>
-                        <CustomSelectModal
-                          label="Dropping Point"
-                          value={droppingPoint}
-                          onChange={setDroppingPoint}
-                          options={droppingOptions}
-                          placeholder="Select drop point"
-                          testId="bus-dropping-point-select"
-                        />
-                      </div>
+                      {pickupMode === 'custom_home' && customPickupEnabled ? (
+                        <div className="rounded-2xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)]/35 p-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="min-w-0">
+                              <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                                {pickupPin ? 'Pickup Location Pinned' : 'Pin Your Pickup Gate'}
+                              </p>
+                              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                                {pickupPin
+                                  ? `${pickupPin.address || `${pickupPin.lat.toFixed(4)}, ${pickupPin.lng.toFixed(4)}`}`
+                                  : route?.custom_pickup_area_note ||
+                                    `Tap map to pin near ${route?.origin_city || 'origin'}`}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="bus-pin-pickup-btn"
+                              onClick={() => setPickupMapOpen(true)}
+                              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-theme-primary px-3 text-[11px] font-extrabold text-[hsl(var(--color-primary-foreground))] cursor-pointer"
+                            >
+                              <MapPin className="h-3.5 w-3.5" />
+                              <span>{pickupPin ? 'Change Pin' : 'Pin Pickup on Map'}</span>
+                            </button>
+                          </div>
+                          {showError('pickupPin') && (
+                            <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              {fieldErrors.pickupPin}
+                            </p>
+                          )}
+                          <div>
+                            <label
+                              htmlFor="bus-pickup-landmark"
+                              className="mb-1 block text-[11px] font-bold text-[var(--ps-text-muted)]"
+                            >
+                              Landmark / House Note *
+                            </label>
+                            <input
+                              id="bus-pickup-landmark"
+                              data-testid="bus-pickup-landmark-input"
+                              type="text"
+                              value={pickupLandmark}
+                              onChange={(e) => setPickupLandmark(e.target.value)}
+                              onBlur={() => setTouched((t) => ({ ...t, pickupLandmark: true }))}
+                              placeholder="e.g. Near Elim Veng Church gate"
+                              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                            />
+                            {showError('pickupLandmark') && (
+                              <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                {fieldErrors.pickupLandmark}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <CustomSelectModal
+                            label="Boarding Point *"
+                            value={boardingPoint}
+                            onChange={(val) => {
+                              setBoardingPoint(val);
+                              setTouched((t) => ({ ...t, boardingPoint: true }));
+                            }}
+                            options={boardingOptions}
+                            placeholder={`Select ${route?.origin_city || ''} boarding point`}
+                            testId="bus-boarding-point-select"
+                          />
+                          {showError('boardingPoint') && (
+                            <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              {fieldErrors.boardingPoint}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Dropping Point (Standard Stop | Home Drop-Off) */}
+                      {customDropoffEnabled && (
+                        <div className="space-y-1.5">
+                          <span className="block text-[11px] font-bold text-[var(--ps-text-muted)]">
+                            Drop-Off Option
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-1">
+                            <button
+                              type="button"
+                              data-testid="bus-dropoff-mode-standard"
+                              onClick={() => setDropoffMode('standard_stop')}
+                              className={`min-h-[40px] rounded-lg px-2 text-[11px] font-extrabold transition-colors cursor-pointer ${
+                                dropoffMode === 'standard_stop'
+                                  ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                              }`}
+                            >
+                              Standard Stop
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bus-dropoff-mode-home"
+                              onClick={() => setDropoffMode('custom_home')}
+                              className={`min-h-[40px] rounded-lg px-2 text-[11px] font-extrabold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+                                dropoffMode === 'custom_home'
+                                  ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                              }`}
+                            >
+                              <MapPin className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                Home Drop{' '}
+                                {customDropoffFeeUnit > 0
+                                  ? `(+₹${customDropoffFeeUnit}${customDropoffFeeMode === 'per_seat' ? '/seat' : ''})`
+                                  : '(Free)'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {dropoffMode === 'custom_home' && customDropoffEnabled ? (
+                        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/55 p-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="min-w-0">
+                              <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                                {dropoffPin ? 'Drop-Off Location Pinned' : 'Pin Your Drop-Off Spot'}
+                              </p>
+                              <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+                                {dropoffPin
+                                  ? `${dropoffPin.address || `${dropoffPin.lat.toFixed(4)}, ${dropoffPin.lng.toFixed(4)}`}`
+                                  : route?.custom_dropoff_area_note ||
+                                    `Tap map to pin near ${route?.destination_city || 'destination'}`}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="bus-pin-dropoff-btn"
+                              onClick={() => setDropoffMapOpen(true)}
+                              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-3 text-[11px] font-extrabold text-[var(--ps-accent)] cursor-pointer"
+                            >
+                              <MapPin className="h-3.5 w-3.5" />
+                              <span>{dropoffPin ? 'Change Pin' : 'Pin Drop on Map'}</span>
+                            </button>
+                          </div>
+                          {showError('dropoffPin') && (
+                            <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              {fieldErrors.dropoffPin}
+                            </p>
+                          )}
+                          <div>
+                            <label
+                              htmlFor="bus-dropoff-landmark"
+                              className="mb-1 block text-[11px] font-bold text-[var(--ps-text-muted)]"
+                            >
+                              Drop-Off Landmark Note *
+                            </label>
+                            <input
+                              id="bus-dropoff-landmark"
+                              data-testid="bus-dropoff-landmark-input"
+                              type="text"
+                              value={dropoffLandmark}
+                              onChange={(e) => setDropoffLandmark(e.target.value)}
+                              onBlur={() => setTouched((t) => ({ ...t, dropoffLandmark: true }))}
+                              placeholder="e.g. Opposite Zarkawt Traffic Point"
+                              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                            />
+                            {showError('dropoffLandmark') && (
+                              <p className="mt-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                {fieldErrors.dropoffLandmark}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <CustomSelectModal
+                            label="Dropping Point"
+                            value={droppingPoint}
+                            onChange={setDroppingPoint}
+                            options={droppingOptions}
+                            placeholder="Select drop point"
+                            testId="bus-dropping-point-select"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5">
@@ -1219,12 +1523,34 @@ export function BusSeatBookingModal({
                       <div className="flex items-center justify-between">
                         <span className="text-[var(--ps-text-muted)]">
                           {effectivePricingMode === 'per_person'
-                            ? `Fare (${passengerCount} × ₹${farePerSeat.toLocaleString('en-IN')})`
+                            ? `Seats (${passengerCount} × ₹${farePerSeat.toLocaleString('en-IN')})`
                             : activeMatrixCells.length > 0
-                              ? `Per-Seat Matrix Total (${selectedSeats.length} seat${selectedSeats.length === 1 ? '' : 's'})`
-                              : `Fare (${selectedSeats.length} × ₹${farePerSeat.toLocaleString('en-IN')})`}
+                              ? `Seats Subtotal (${selectedSeats.length} seat${selectedSeats.length === 1 ? '' : 's'})`
+                              : `Seats (${selectedSeats.length} × ₹${farePerSeat.toLocaleString('en-IN')})`}
                         </span>
-                        <span className="font-mono text-sm font-black text-[var(--ps-text)]">
+                        <span className="font-mono font-bold text-[var(--ps-text)]">
+                          ₹{baseSeatsFare.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      {pickupMode === 'custom_home' && customPickupEnabled && (
+                        <div className="flex items-center justify-between" data-testid="bus-fare-pickup-line">
+                          <span className="text-[var(--ps-text-muted)]">Home Pickup</span>
+                          <span className="font-mono font-bold text-[var(--ps-accent)]">
+                            {pickupFeeInr > 0 ? `+₹${pickupFeeInr.toLocaleString('en-IN')}` : 'Free'}
+                          </span>
+                        </div>
+                      )}
+                      {dropoffMode === 'custom_home' && customDropoffEnabled && (
+                        <div className="flex items-center justify-between" data-testid="bus-fare-dropoff-line">
+                          <span className="text-[var(--ps-text-muted)]">Home Drop-Off</span>
+                          <span className="font-mono font-bold text-[var(--ps-accent)]">
+                            {dropoffFeeInr > 0 ? `+₹${dropoffFeeInr.toLocaleString('en-IN')}` : 'Free'}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between pt-1.5 border-t border-[var(--ps-border)]/70">
+                        <span className="font-extrabold text-[var(--ps-text)]">Total Payable</span>
+                        <span className="font-mono text-sm font-black text-[var(--ps-text)]" data-testid="bus-fare-total">
                           ₹{totalFare.toLocaleString('en-IN')}
                         </span>
                       </div>
@@ -1347,6 +1673,41 @@ export function BusSeatBookingModal({
           }}
         />
       )}
+      {/* v42m: z-[116] Doorstep Map Pin Pickers (Escape closes only the picker!) */}
+      <DoorstepPinPickerModal
+        isOpen={pickupMapOpen}
+        leg="pickup"
+        title="Pin Home Pickup Location"
+        subtitle={`Drop pin at your house or gate near ${route?.origin_city || 'origin'}`}
+        initialCoords={pickupPin}
+        anchor={
+          route?.origin_city
+            ? { lat: 24.3422, lng: 93.7048, label: route.origin_city }
+            : null
+        }
+        radiusKm={route?.custom_pickup_radius_km ?? null}
+        areaNote={route?.custom_pickup_area_note ?? null}
+        onConfirm={(pin) => {
+          setPickupPin(pin);
+          setTouched((t) => ({ ...t, pickupPin: true }));
+        }}
+        onClose={() => setPickupMapOpen(false)}
+      />
+      <DoorstepPinPickerModal
+        isOpen={dropoffMapOpen}
+        leg="dropoff"
+        title="Pin Home Drop-Off Location"
+        subtitle={`Drop pin at your destination gate near ${route?.destination_city || 'destination'}`}
+        initialCoords={dropoffPin}
+        anchor={null}
+        radiusKm={route?.custom_dropoff_radius_km ?? null}
+        areaNote={route?.custom_dropoff_area_note ?? null}
+        onConfirm={(pin) => {
+          setDropoffPin(pin);
+          setTouched((t) => ({ ...t, dropoffPin: true }));
+        }}
+        onClose={() => setDropoffMapOpen(false)}
+      />
     </>,
     document.body
   );

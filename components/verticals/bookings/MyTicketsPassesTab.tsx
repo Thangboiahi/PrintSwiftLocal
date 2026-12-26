@@ -439,14 +439,34 @@ export function MyTicketsPassesTab() {
                             {ticket.seat_numbers.join(', ')}
                           </p>
                         </div>
-                        <div className="col-span-2">
+                        <div className="col-span-2 space-y-1">
                           <p className="text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
-                            Boarding Point
+                            {ticket.pickup_mode === 'custom_home' ? 'Home Pickup' : 'Boarding Point'}
+                            {ticket.pickup_mode === 'custom_home' && (
+                              <span className="ml-1.5 rounded bg-[var(--ps-accent-soft)] px-1.5 py-0.5 text-[9px] text-[var(--ps-accent)]">
+                                {Number(ticket.custom_pickup_fee_inr || 0) > 0
+                                  ? `+₹${Number(ticket.custom_pickup_fee_inr)}`
+                                  : 'Free'}
+                              </span>
+                            )}
                           </p>
                           <p className="font-semibold text-[var(--ps-text)] flex items-center gap-1">
-                            <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
-                            {ticket.boarding_point}
+                            <MapPin className="h-3 w-3 shrink-0 text-[var(--ps-accent)]" />
+                            <span>
+                              {ticket.custom_pickup_address || ticket.boarding_point}
+                              {ticket.custom_pickup_landmark ? ` · ${ticket.custom_pickup_landmark}` : ''}
+                            </span>
                           </p>
+                          {ticket.dropoff_mode === 'custom_home' && (
+                            <p className="text-[11px] text-[var(--ps-text-muted)]">
+                              <strong className="text-[var(--ps-text)]">Home Drop:</strong>{' '}
+                              {ticket.custom_dropoff_address || ticket.dropping_point}
+                              {ticket.custom_dropoff_landmark ? ` · ${ticket.custom_dropoff_landmark}` : ''}{' '}
+                              ({Number(ticket.custom_dropoff_fee_inr || 0) > 0
+                                ? `+₹${Number(ticket.custom_dropoff_fee_inr)}`
+                                : 'Free'})
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -521,8 +541,14 @@ export function MyTicketsPassesTab() {
                                 seats: Array.isArray(ticket.seat_numbers)
                                   ? ticket.seat_numbers
                                   : [],
-                                boardingPoint: ticket.boarding_point || null,
-                                droppingPoint: ticket.dropping_point || null,
+                                boardingPoint: ticket.custom_pickup_address || ticket.boarding_point || null,
+                                droppingPoint: ticket.custom_dropoff_address || ticket.dropping_point || null,
+                                pickupMode: ticket.pickup_mode,
+                                pickupLandmark: ticket.custom_pickup_landmark || null,
+                                pickupFeeInr: Number(ticket.custom_pickup_fee_inr || 0),
+                                dropoffMode: ticket.dropoff_mode,
+                                dropoffLandmark: ticket.custom_dropoff_landmark || null,
+                                dropoffFeeInr: Number(ticket.custom_dropoff_fee_inr || 0),
                                 totalFareInr: Number(ticket.total_fare_inr || 0),
                                 paidInr:
                                   ticket.status === 'confirmed' ||

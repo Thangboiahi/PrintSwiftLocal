@@ -357,6 +357,22 @@ export function VehicleDetailClient({
             vehicle_title: vehicle.title,
             vehicle_stand_locality: vehicle.stand_locality,
             vehicle_verified: Boolean(vehicle.is_verified),
+            custom_pickup_enabled: Boolean(rt.custom_pickup_enabled),
+            custom_pickup_fee_inr: Number(rt.custom_pickup_fee_inr ?? 0),
+            custom_pickup_fee_mode:
+              rt.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+            custom_pickup_radius_km:
+              rt.custom_pickup_radius_km != null ? Number(rt.custom_pickup_radius_km) : null,
+            custom_pickup_area_note:
+              typeof rt.custom_pickup_area_note === 'string' ? rt.custom_pickup_area_note : null,
+            custom_dropoff_enabled: Boolean(rt.custom_dropoff_enabled),
+            custom_dropoff_fee_inr: Number(rt.custom_dropoff_fee_inr ?? 0),
+            custom_dropoff_fee_mode:
+              rt.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+            custom_dropoff_radius_km:
+              rt.custom_dropoff_radius_km != null ? Number(rt.custom_dropoff_radius_km) : null,
+            custom_dropoff_area_note:
+              typeof rt.custom_dropoff_area_note === 'string' ? rt.custom_dropoff_area_note : null,
           };
           return {
             id,
@@ -377,6 +393,26 @@ export function VehicleDetailClient({
             blocked_seats: blocked,
             status: String(row.status || 'scheduled') as BusScheduleRecord['status'],
             notes: row.notes ? String(row.notes) : null,
+            custom_pickup_enabled: Boolean(
+              row.custom_pickup_enabled ?? rt.custom_pickup_enabled
+            ),
+            custom_pickup_fee_inr: Number(
+              row.custom_pickup_fee_inr ?? rt.custom_pickup_fee_inr ?? 0
+            ),
+            custom_pickup_fee_mode:
+              (row.custom_pickup_fee_mode || rt.custom_pickup_fee_mode) === 'per_seat'
+                ? 'per_seat'
+                : 'per_booking',
+            custom_dropoff_enabled: Boolean(
+              row.custom_dropoff_enabled ?? rt.custom_dropoff_enabled
+            ),
+            custom_dropoff_fee_inr: Number(
+              row.custom_dropoff_fee_inr ?? rt.custom_dropoff_fee_inr ?? 0
+            ),
+            custom_dropoff_fee_mode:
+              (row.custom_dropoff_fee_mode || rt.custom_dropoff_fee_mode) === 'per_seat'
+                ? 'per_seat'
+                : 'per_booking',
             route,
             booked_seats_count: counts?.booked_count ?? 0,
             available_seats_count:

@@ -47,12 +47,14 @@ import {
   type DelegatedDriverOption,
   type PublishDepartureMode,
 } from '@/components/workspaces/bookings/PublishDepartureModal';
-import { addDaysYmd } from '@/lib/bookings/schedule-time';
+import { addDaysYmd, getEffectiveRouteSeatCount } from '@/lib/bookings/schedule-time';
+import { DoorstepPolicyCards } from '@/components/workspaces/bookings/DoorstepPolicyCards';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
 import { LiveTripBroadcastButton } from '@/components/workspaces/shared/LiveTripBroadcastButton';
 import { RouteStandOverrideCard } from '@/components/vehicles/RouteStandOverrideCard';
 import { type CounterCommissionType } from '@/components/vehicles/StandCounterPicker';
 import { TicketStubPrintModal, type TicketStubData } from '@/components/vehicles/TicketStubPrintModal';
+import { DeparturePickupDropMapModal } from '@/components/vehicles/DeparturePickupDropMapModal';
 import {
   OfflinePaymentStrip,
   type OfflinePaymentValue,
@@ -254,6 +256,14 @@ export function OwnerBusRoutesManager({
   const [showCustomOrigin, setShowCustomOrigin] = useState(false);
   const [showCustomDest, setShowCustomDest] = useState(false);
   const [editingWaypointIdx, setEditingWaypointIdx] = useState<number | null>(null);
+  const [corridorActiveLeg, setCorridorActiveLeg] = useState<Record<string, 'outbound' | 'return'>>({});
+  const [stopCountsBySchedule, setStopCountsBySchedule] = useState<
+    Record<string, { pickup: number; dropoff: number }>
+  >({});
+  const [dispatchModalState, setDispatchModalState] = useState<{
+    scheduleId: string;
+    leg: 'pickup' | 'dropoff';
+  } | null>(null);
   const [routeForm, setRouteForm] = useState<{
     route_name: string;
     origin_city: string;
@@ -280,6 +290,16 @@ export function OwnerBusRoutesManager({
     allow_origin_counter_staff_ops: boolean;
     counter_commission_type: CounterCommissionType;
     counter_commission_value: number;
+    custom_pickup_enabled: boolean;
+    custom_pickup_fee_inr: string;
+    custom_pickup_fee_mode: 'per_booking' | 'per_seat';
+    custom_pickup_radius_km: string;
+    custom_pickup_area_note: string;
+    custom_dropoff_enabled: boolean;
+    custom_dropoff_fee_inr: string;
+    custom_dropoff_fee_mode: 'per_booking' | 'per_seat';
+    custom_dropoff_radius_km: string;
+    custom_dropoff_area_note: string;
     amenities: string[];
     is_active: boolean;
   }>(() => {
@@ -310,6 +330,16 @@ export function OwnerBusRoutesManager({
       allow_origin_counter_staff_ops: false,
       counter_commission_type: '',
       counter_commission_value: 0,
+      custom_pickup_enabled: false,
+      custom_pickup_fee_inr: '0',
+      custom_pickup_fee_mode: 'per_booking',
+      custom_pickup_radius_km: '',
+      custom_pickup_area_note: '',
+      custom_dropoff_enabled: false,
+      custom_dropoff_fee_inr: '0',
+      custom_dropoff_fee_mode: 'per_booking',
+      custom_dropoff_radius_km: '',
+      custom_dropoff_area_note: '',
       amenities: [],
       is_active: true,
     };
@@ -502,6 +532,24 @@ export function OwnerBusRoutesManager({
             : [1, 2, 3, 4, 5, 6],
           default_turnaround_mins: Number(r.default_turnaround_mins ?? 120),
           reporting_time_mins: Number(r.reporting_time_mins ?? 30),
+          custom_pickup_enabled: Boolean(r.custom_pickup_enabled),
+          custom_pickup_fee_inr: Number(r.custom_pickup_fee_inr ?? 0),
+          custom_pickup_fee_mode:
+            r.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+          custom_pickup_radius_km:
+            r.custom_pickup_radius_km != null ? Number(r.custom_pickup_radius_km) : null,
+          custom_pickup_area_note: r.custom_pickup_area_note
+            ? String(r.custom_pickup_area_note)
+            : null,
+          custom_dropoff_enabled: Boolean(r.custom_dropoff_enabled),
+          custom_dropoff_fee_inr: Number(r.custom_dropoff_fee_inr ?? 0),
+          custom_dropoff_fee_mode:
+            r.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+          custom_dropoff_radius_km:
+            r.custom_dropoff_radius_km != null ? Number(r.custom_dropoff_radius_km) : null,
+          custom_dropoff_area_note: r.custom_dropoff_area_note
+            ? String(r.custom_dropoff_area_note)
+            : null,
           amenities: Array.isArray(r.amenities)
             ? (r.amenities as unknown[]).map((a) => String(a))
             : [],
@@ -527,6 +575,29 @@ export function OwnerBusRoutesManager({
             countMap.set(String(c.schedule_id), c);
           }
         }
+        try {
+          const { data: stopCounts } = await supabase.rpc('get_schedules_custom_stop_counts', {
+            p_schedule_ids: schedIds,
+          });
+          const nextStopMap: Record<string, { pickup: number; dropoff: number }> = {};
+          if (Array.isArray(stopCounts)) {
+            for (const row of stopCounts as Array<{
+              schedule_id: string;
+              pickup_count: number;
+              dropoff_count: number;
+            }>) {
+              nextStopMap[String(row.schedule_id)] = {
+                pickup: Number(row.pickup_count || 0),
+                dropoff: Number(row.dropoff_count || 0),
+              };
+            }
+          }
+          setStopCountsBySchedule(nextStopMap);
+        } catch {
+          // Safe fallback if migration hasn't rolled out
+        }
+      } else {
+        setStopCountsBySchedule({});
       }
 
       const schedList: BusScheduleRecord[] = rawScheds.map((s) => {
@@ -576,6 +647,14 @@ export function OwnerBusRoutesManager({
           stops_snapshot: Array.isArray(s.stops_snapshot)
             ? (s.stops_snapshot as BusScheduleRecord['stops_snapshot'])
             : [],
+          custom_pickup_enabled: Boolean(s.custom_pickup_enabled),
+          custom_pickup_fee_inr: Number(s.custom_pickup_fee_inr ?? 0),
+          custom_pickup_fee_mode:
+            s.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+          custom_dropoff_enabled: Boolean(s.custom_dropoff_enabled),
+          custom_dropoff_fee_inr: Number(s.custom_dropoff_fee_inr ?? 0),
+          custom_dropoff_fee_mode:
+            s.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
           notes: s.notes ? String(s.notes) : null,
           route: rt,
           booked_seats_count: counts?.booked_count ?? 0,
@@ -714,6 +793,18 @@ export function OwnerBusRoutesManager({
         allow_origin_counter_staff_ops: Boolean(route.allow_origin_counter_staff_ops),
         counter_commission_type: (route.counter_commission_type as CounterCommissionType) || '',
         counter_commission_value: Number(route.counter_commission_value || 0),
+        custom_pickup_enabled: Boolean(route.custom_pickup_enabled),
+        custom_pickup_fee_inr: String(route.custom_pickup_fee_inr ?? 0),
+        custom_pickup_fee_mode: route.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+        custom_pickup_radius_km:
+          route.custom_pickup_radius_km != null ? String(route.custom_pickup_radius_km) : '',
+        custom_pickup_area_note: route.custom_pickup_area_note || '',
+        custom_dropoff_enabled: Boolean(route.custom_dropoff_enabled),
+        custom_dropoff_fee_inr: String(route.custom_dropoff_fee_inr ?? 0),
+        custom_dropoff_fee_mode: route.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+        custom_dropoff_radius_km:
+          route.custom_dropoff_radius_km != null ? String(route.custom_dropoff_radius_km) : '',
+        custom_dropoff_area_note: route.custom_dropoff_area_note || '',
         amenities: [...route.amenities],
         is_active: route.is_active,
       });
@@ -779,11 +870,36 @@ export function OwnerBusRoutesManager({
         allow_origin_counter_staff_ops: false,
         counter_commission_type: '',
         counter_commission_value: 0,
+        custom_pickup_enabled: false,
+        custom_pickup_fee_inr: '0',
+        custom_pickup_fee_mode: 'per_booking',
+        custom_pickup_radius_km: '',
+        custom_pickup_area_note: '',
+        custom_dropoff_enabled: false,
+        custom_dropoff_fee_inr: '0',
+        custom_dropoff_fee_mode: 'per_booking',
+        custom_dropoff_radius_km: '',
+        custom_dropoff_area_note: '',
         amenities: parentVehicle?.features ? [...parentVehicle.features] : [],
         is_active: true,
       });
     }
     setIsRouteModalOpen(true);
+  };
+
+  const handleSyncReturnSeatMap = async (rt: BusRouteRecord) => {
+    if (!rt.return_route_id) return;
+    try {
+      const { data, error } = await supabase.rpc('sync_return_route_seat_map', {
+        p_source_route_id: rt.id,
+      });
+      if (error) throw error;
+      const syncedSeats = Number((data as { total_seats?: number } | null)?.total_seats ?? rt.total_seats);
+      emitNotice('success', `Synced ${syncedSeats}-seat layout to the linked return leg.`);
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice('error', err instanceof Error ? err.message : 'Unable to sync seat map to return leg.');
+    }
   };
 
   const handleCreateReturnLeg = async (rt: BusRouteRecord) => {
@@ -1322,6 +1438,22 @@ export function OwnerBusRoutesManager({
           routeForm.origin_counter_listing_id && routeForm.counter_commission_type
             ? Math.max(0, Number(routeForm.counter_commission_value) || 0)
             : 0,
+        custom_pickup_enabled: Boolean(routeForm.custom_pickup_enabled),
+        custom_pickup_fee_inr: Math.max(0, Number(routeForm.custom_pickup_fee_inr || 0)),
+        custom_pickup_fee_mode: routeForm.custom_pickup_fee_mode,
+        custom_pickup_radius_km:
+          routeForm.custom_pickup_radius_km.trim() && Number(routeForm.custom_pickup_radius_km) > 0
+            ? Number(routeForm.custom_pickup_radius_km)
+            : null,
+        custom_pickup_area_note: routeForm.custom_pickup_area_note.trim() || null,
+        custom_dropoff_enabled: Boolean(routeForm.custom_dropoff_enabled),
+        custom_dropoff_fee_inr: Math.max(0, Number(routeForm.custom_dropoff_fee_inr || 0)),
+        custom_dropoff_fee_mode: routeForm.custom_dropoff_fee_mode,
+        custom_dropoff_radius_km:
+          routeForm.custom_dropoff_radius_km.trim() && Number(routeForm.custom_dropoff_radius_km) > 0
+            ? Number(routeForm.custom_dropoff_radius_km)
+            : null,
+        custom_dropoff_area_note: routeForm.custom_dropoff_area_note.trim() || null,
         seat_pricing_mode: effectivePricingMode,
         seat_matrix_rows: Math.max(1, Math.min(20, routeForm.seat_matrix_rows || 8)),
         seat_matrix_cols: Math.max(1, Math.min(8, routeForm.seat_matrix_cols || 5)),
@@ -1887,128 +2019,231 @@ export function OwnerBusRoutesManager({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {routes.map((rt) => (
-              <div
-                key={rt.id}
-                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-2.5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800 dark:text-sky-300">
-                        {BUS_VEHICLE_CATEGORY_LABELS[rt.vehicle_category]}
-                      </span>
-                      <span className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                        {rt.seat_pricing_mode === 'per_person'
-                          ? `Per-Person (${rt.total_seats} seats)`
-                          : `${rt.seat_layout.replace(/_/g, ' ')} (${rt.total_seats} seats)`}
-                      </span>
-                    </div>
-                    <h5 className="mt-1 text-sm font-extrabold text-[var(--ps-text)] truncate">
-                      {rt.route_name}
-                    </h5>
-                    <p className="text-xs text-[var(--ps-text-muted)]">
-                      {rt.origin_city} → {rt.destination_city} ·{' '}
-                      <strong className="font-mono text-[var(--ps-text)]">
-                        ₹{rt.base_fare_inr}
-                      </strong>
-                      /{rt.seat_pricing_mode === 'per_person' ? 'person' : 'seat'}
-                    </p>
-                  </div>
+            {(() => {
+              const seen = new Set<string>();
+              const routeMap = new Map(routes.map((r) => [r.id, r]));
+              const groups: Array<{
+                key: string;
+                outbound: BusRouteRecord;
+                returnLeg: BusRouteRecord | null;
+              }> = [];
+              for (const rt of routes) {
+                if (seen.has(rt.id)) continue;
+                const partner = rt.return_route_id ? routeMap.get(rt.return_route_id) || null : null;
+                if (partner && !seen.has(partner.id)) {
+                  const isCurrentReturn = /\(return\)/i.test(rt.route_name) && !/\(return\)/i.test(partner.route_name);
+                  const out = isCurrentReturn ? partner : rt;
+                  const ret = isCurrentReturn ? rt : partner;
+                  seen.add(out.id);
+                  seen.add(ret.id);
+                  groups.push({ key: out.id, outbound: out, returnLeg: ret });
+                } else {
+                  seen.add(rt.id);
+                  groups.push({ key: rt.id, outbound: rt, returnLeg: null });
+                }
+              }
 
-                  {!isStaffMode && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openRouteModal(rt)}
-                        aria-label={`Edit ${rt.route_name}`}
-                        className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] cursor-pointer"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteRoute(rt)}
-                        aria-label={`Delete ${rt.route_name}`}
-                        className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
+              return groups.map(({ key, outbound, returnLeg }) => {
+                const selectedLegKey = returnLeg ? corridorActiveLeg[key] || 'outbound' : 'outbound';
+                const rt = selectedLegKey === 'return' && returnLeg ? returnLeg : outbound;
+                const activeSeatCount = getEffectiveRouteSeatCount(rt);
+                const seatBadgeLabel =
+                  rt.seat_pricing_mode === 'per_person'
+                    ? `${activeSeatCount} seats · Open`
+                    : `${activeSeatCount} seats · 2D Map`;
+                const pickupFee = Number(rt.custom_pickup_fee_inr || 0);
+                const dropoffFee = Number(rt.custom_dropoff_fee_inr || 0);
+                const corridorTitle = returnLeg
+                  ? `${outbound.origin_city} ↔ ${outbound.destination_city}`
+                  : rt.route_name;
 
-                {Array.isArray(rt.waypoints) && rt.waypoints.length > 0 && (
-                  <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-2 space-y-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      Ordered Route Stops ({rt.waypoints.length} via)
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1 text-[10px] font-semibold text-[var(--ps-text)]">
-                      {buildOrderedRouteStops(rt).map((st, idx, arr) => (
-                        <React.Fragment key={`${st.stop_name}-${idx}`}>
-                          <span className="rounded bg-[var(--ps-surface)] px-1.5 py-0.5 border border-[var(--ps-border)]">
-                            {st.stop_name}
-                            {st.offset_mins > 0 ? ` (+${st.offset_mins}m)` : ''}
-                            {st.segment_fare_from_origin_inr && st.kind === 'waypoint'
-                              ? ` · ₹${st.segment_fare_from_origin_inr}`
-                              : ''}
+                return (
+                  <div
+                    key={key}
+                    data-testid={`corridor-route-card-${key}`}
+                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-2.5"
+                  >
+                    {/* Merged Outbound | Return Switcher when paired */}
+                    {returnLeg && (
+                      <div className="flex items-center justify-between gap-2">
+                        <div
+                          className="grid grid-cols-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5 flex-1 max-w-[260px]"
+                          role="tablist"
+                          aria-label={`Corridor direction for ${corridorTitle}`}
+                        >
+                          {(
+                            [
+                              { id: 'outbound', label: 'Outbound (→)' },
+                              { id: 'return', label: 'Return (←)' },
+                            ] as const
+                          ).map((tab) => {
+                            const active = selectedLegKey === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                data-testid={`corridor-leg-tab-${key}-${tab.id}`}
+                                onClick={() =>
+                                  setCorridorActiveLeg((prev) => ({ ...prev, [key]: tab.id }))
+                                }
+                                className={`min-h-[34px] rounded-lg px-2 text-[11px] font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
+                                  active
+                                    ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-xs'
+                                    : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+                          <ArrowLeftRight className="h-2.5 w-2.5" />
+                          Linked
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800 dark:text-sky-300">
+                            {BUS_VEHICLE_CATEGORY_LABELS[rt.vehicle_category]}
                           </span>
-                          {idx < arr.length - 1 && (
-                            <span className="text-[var(--ps-accent)]">→</span>
+                          <span
+                            data-testid={`corridor-seat-badge-${rt.id}`}
+                            className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]"
+                          >
+                            {seatBadgeLabel}
+                          </span>
+                          {rt.custom_pickup_enabled && (
+                            <span
+                              data-testid={`route-pickup-badge-${rt.id}`}
+                              className="rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]"
+                            >
+                              Home Pickup · {pickupFee > 0 ? `+₹${pickupFee}` : 'Free'}
+                            </span>
                           )}
-                        </React.Fragment>
-                      ))}
+                          {rt.custom_dropoff_enabled && (
+                            <span
+                              data-testid={`route-dropoff-badge-${rt.id}`}
+                              className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text)]"
+                            >
+                              Home Drop · {dropoffFee > 0 ? `+₹${dropoffFee}` : 'Free'}
+                            </span>
+                          )}
+                        </div>
+                        <h5 className="mt-1 text-sm font-extrabold text-[var(--ps-text)] truncate">
+                          {rt.route_name}
+                        </h5>
+                        <p className="text-xs text-[var(--ps-text-muted)]">
+                          {rt.origin_city} → {rt.destination_city} ·{' '}
+                          <strong className="font-mono text-[var(--ps-text)]">
+                            ₹{rt.base_fare_inr}
+                          </strong>
+                          /{rt.seat_pricing_mode === 'per_person' ? 'person' : 'seat'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {Array.isArray(rt.waypoints) && rt.waypoints.length > 0 && (
+                      <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-2 space-y-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                          Ordered Route Stops ({rt.waypoints.length} via)
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1 text-[10px] font-semibold text-[var(--ps-text)]">
+                          {buildOrderedRouteStops(rt).map((st, idx, arr) => (
+                            <React.Fragment key={`${st.stop_name}-${idx}`}>
+                              <span className="rounded bg-[var(--ps-surface)] px-1.5 py-0.5 border border-[var(--ps-border)]">
+                                {st.stop_name}
+                                {st.offset_mins > 0 ? ` (+${st.offset_mins}m)` : ''}
+                                {st.segment_fare_from_origin_inr && st.kind === 'waypoint'
+                                  ? ` · ₹${st.segment_fare_from_origin_inr}`
+                                  : ''}
+                              </span>
+                              {idx < arr.length - 1 && (
+                                <span className="text-[var(--ps-accent)]">→</span>
+                              )}
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {rt.boarding_points.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {rt.boarding_points.map((pt) => (
+                          <span
+                            key={pt.name}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]"
+                          >
+                            <MapPin className="h-2.5 w-2.5 text-[var(--ps-accent)]" />
+                            {pt.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Single Primary CTA + ActionMenuDropdown */}
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => openPublishModal('single', rt)}
+                        data-testid={`publish-departure-btn-${rt.id}`}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-theme-primary px-3 text-xs font-extrabold text-[hsl(var(--color-primary-foreground))] shadow-xs hover:opacity-95 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                        <span>Publish Departure</span>
+                      </button>
+                      <ActionMenuDropdown
+                        triggerLabel="More"
+                        testId={`corridor-more-menu-${rt.id}`}
+                        items={[
+                          {
+                            id: 'bulk',
+                            label: 'Publish Recurring / Bulk',
+                            icon: <CalendarDays className="h-3.5 w-3.5" />,
+                            onClick: () => openPublishModal('bulk', rt),
+                          },
+                          ...(!isStaffMode
+                            ? [
+                                {
+                                  id: 'edit',
+                                  label: 'Edit Active Leg',
+                                  icon: <Edit3 className="h-3.5 w-3.5" />,
+                                  onClick: () => openRouteModal(rt),
+                                },
+                                rt.return_route_id
+                                  ? {
+                                      id: 'sync-return',
+                                      label: 'Sync Seat Map to Return Leg',
+                                      icon: <RefreshCw className="h-3.5 w-3.5" />,
+                                      onClick: () => void handleSyncReturnSeatMap(rt),
+                                    }
+                                  : {
+                                      id: 'create-return',
+                                      label: 'Create Return Leg',
+                                      icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
+                                      onClick: () => void handleCreateReturnLeg(rt),
+                                    },
+                                {
+                                  id: 'delete',
+                                  label: 'Delete Leg',
+                                  icon: <Trash2 className="h-3.5 w-3.5" />,
+                                  variant: 'danger' as const,
+                                  onClick: () => void handleDeleteRoute(rt),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </div>
                   </div>
-                )}
-
-                {rt.boarding_points.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {rt.boarding_points.map((pt) => (
-                      <span
-                        key={pt.name}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]"
-                      >
-                        <MapPin className="h-2.5 w-2.5 text-[var(--ps-accent)]" />
-                        {pt.name}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openPublishModal('single', rt)}
-                    data-testid={`publish-departure-btn-${rt.id}`}
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Publish Departure</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`bulk-generate-btn-${rt.id}`}
-                    onClick={() => openPublishModal('bulk', rt)}
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:opacity-90 cursor-pointer"
-                  >
-                    <CalendarDays className="h-3.5 w-3.5" />
-                    <span>Bulk Generate</span>
-                  </button>
-                  {!isStaffMode && (
-                    <button
-                      type="button"
-                      data-testid={`create-return-leg-${rt.id}`}
-                      onClick={() => void handleCreateReturnLeg(rt)}
-                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-2.5 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/18 cursor-pointer"
-                    >
-                      <Route className="h-3.5 w-3.5" />
-                      <span>{rt.return_route_id ? 'Return Leg Linked' : 'Create Return Leg'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+                );
+              });
+            })()}
           </div>
         )}
       </section>
@@ -2053,6 +2288,30 @@ export function OwnerBusRoutesManager({
                           {sc.delay_buffer_mins}m buf
                         </span>
                       )}
+                      {(() => {
+                        const counts = stopCountsBySchedule[sc.id];
+                        if (!counts || (counts.pickup === 0 && counts.dropoff === 0)) return null;
+                        return (
+                          <button
+                            type="button"
+                            data-testid={`open-dispatch-map-btn-${sc.id}`}
+                            onClick={() =>
+                              setDispatchModalState({
+                                scheduleId: sc.id,
+                                leg: counts.pickup > 0 ? 'pickup' : 'dropoff',
+                              })
+                            }
+                            className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-2.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)] hover:opacity-90 cursor-pointer"
+                          >
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            <span>
+                              {counts.pickup > 0 ? `${counts.pickup} Pickup${counts.pickup === 1 ? '' : 's'}` : ''}
+                              {counts.pickup > 0 && counts.dropoff > 0 ? ' · ' : ''}
+                              {counts.dropoff > 0 ? `${counts.dropoff} Drop${counts.dropoff === 1 ? '' : 's'}` : ''}
+                            </span>
+                          </button>
+                        );
+                      })()}
                     </div>
                     <p className="text-xs text-[var(--ps-text-muted)]">
                       {sc.travel_date} ·{' '}
@@ -3357,6 +3616,46 @@ export function OwnerBusRoutesManager({
                 }))
               }
             />
+
+            {/* v42m: Independent Custom Home Pickup & Drop-Off Policy */}
+            <DoorstepPolicyCards
+              originLabel={routeForm.origin_city}
+              destinationLabel={routeForm.destination_city}
+              pickup={{
+                enabled: routeForm.custom_pickup_enabled,
+                feeInr: routeForm.custom_pickup_fee_inr,
+                feeMode: routeForm.custom_pickup_fee_mode,
+                radiusKm: routeForm.custom_pickup_radius_km,
+                areaNote: routeForm.custom_pickup_area_note,
+              }}
+              dropoff={{
+                enabled: routeForm.custom_dropoff_enabled,
+                feeInr: routeForm.custom_dropoff_fee_inr,
+                feeMode: routeForm.custom_dropoff_fee_mode,
+                radiusKm: routeForm.custom_dropoff_radius_km,
+                areaNote: routeForm.custom_dropoff_area_note,
+              }}
+              onPickupChange={(next) =>
+                setRouteForm((p) => ({
+                  ...p,
+                  custom_pickup_enabled: next.enabled,
+                  custom_pickup_fee_inr: next.feeInr,
+                  custom_pickup_fee_mode: next.feeMode,
+                  custom_pickup_radius_km: next.radiusKm,
+                  custom_pickup_area_note: next.areaNote,
+                }))
+              }
+              onDropoffChange={(next) =>
+                setRouteForm((p) => ({
+                  ...p,
+                  custom_dropoff_enabled: next.enabled,
+                  custom_dropoff_fee_inr: next.feeInr,
+                  custom_dropoff_fee_mode: next.feeMode,
+                  custom_dropoff_radius_km: next.radiusKm,
+                  custom_dropoff_area_note: next.areaNote,
+                }))
+              }
+            />
           </div>
         )}
 
@@ -4026,6 +4325,14 @@ export function OwnerBusRoutesManager({
         open={Boolean(printStub)}
         ticket={printStub}
         onClose={() => setPrintStub(null)}
+      />
+
+      <DeparturePickupDropMapModal
+        isOpen={Boolean(dispatchModalState)}
+        scheduleId={dispatchModalState?.scheduleId || null}
+        initialLeg={dispatchModalState?.leg || 'pickup'}
+        onClose={() => setDispatchModalState(null)}
+        onStatusChanged={() => void loadBusOperations()}
       />
     </div>
   );
