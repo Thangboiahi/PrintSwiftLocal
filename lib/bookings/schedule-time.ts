@@ -136,51 +136,78 @@ export function getRouteFareRange(
   route?: BusRouteRecord | null,
   fareMode: FareAdjustmentMode = 'route_default',
   fareValue = 0
-): { minFare: number; maxFare: number; label: string } {
-  if (!route) return { minFare: 0, maxFare: 0, label: '₹0' };
+): {
+  minFare: number;
+  maxFare: number;
+  label: string;
+  stopsFromInr: number | null;
+  fullLabel: string;
+} {
+  if (!route) {
+    return { minFare: 0, maxFare: 0, label: '₹0', stopsFromInr: null, fullLabel: '₹0' };
+  }
   const base = adjustFareValue(Number(route.base_fare_inr || 0), fareMode, fareValue);
 
-  const prices: number[] = [];
+  const seatPrices: number[] = [];
   if (
     route.seat_pricing_mode !== 'per_person' &&
     Array.isArray(route.seat_matrix_json) &&
     route.seat_matrix_json.length > 0
   ) {
     for (const cell of route.seat_matrix_json) {
-      if (cell.cell_type === 'seat' && Number.isFinite(Number(cell.price_inr)) && Number(cell.price_inr) > 0) {
-        prices.push(adjustFareValue(Number(cell.price_inr), fareMode, fareValue));
-      }
-    }
-  }
-  if (Array.isArray(route.waypoints)) {
-    for (const wp of route.waypoints) {
-      const seg = Number(wp.segment_fare_from_origin_inr ?? 0);
-      if (Number.isFinite(seg) && seg > 0) {
-        prices.push(adjustFareValue(seg, fareMode, fareValue));
+      if (cell.cell_type !== 'seat') continue;
+      const rawCell = Number(cell.price_inr);
+      if (Number.isFinite(rawCell) && rawCell > 0) {
+        seatPrices.push(adjustFareValue(rawCell, fareMode, fareValue));
+      } else if (base > 0) {
+        seatPrices.push(base);
       }
     }
   }
 
-  if (prices.length === 0) {
-    return {
-      minFare: base,
-      maxFare: base,
-      label: route.seat_pricing_mode === 'per_person' ? `₹${base}/seat` : `₹${base}`,
-    };
+  let minFare = base;
+  let maxFare = base;
+  if (seatPrices.length > 0) {
+    minFare = Math.min(...seatPrices);
+    maxFare = Math.max(...seatPrices);
   }
-  const minFare = Math.min(...prices, base > 0 ? base : Infinity);
-  const maxFare = Math.max(...prices, base);
-  if (minFare === maxFare) {
-    return {
-      minFare,
-      maxFare,
-      label: route.seat_pricing_mode === 'per_person' ? `₹${minFare}/seat` : `₹${minFare}`,
-    };
+
+  const label =
+    minFare === maxFare
+      ? route.seat_pricing_mode === 'per_person'
+        ? `₹${minFare.toLocaleString('en-IN')}/seat`
+        : `₹${minFare.toLocaleString('en-IN')}`
+      : `₹${minFare.toLocaleString('en-IN')}–₹${maxFare.toLocaleString('en-IN')}`;
+
+  // Track short-hop waypoint segment fares separately so they never pollute cabin seat fare range
+  let stopsFromInr: number | null = null;
+  if (Array.isArray(route.waypoints)) {
+    const segPrices: number[] = [];
+    for (const wp of route.waypoints) {
+      const seg = Number(wp.segment_fare_from_origin_inr ?? 0);
+      if (Number.isFinite(seg) && seg > 0) {
+        segPrices.push(adjustFareValue(seg, fareMode, fareValue));
+      }
+    }
+    if (segPrices.length > 0) {
+      const minSeg = Math.min(...segPrices);
+      if (minSeg < minFare) {
+        stopsFromInr = minSeg;
+      }
+    }
   }
+
+  const fullLabel =
+    stopsFromInr !== null
+      ? `Seats ${label} · Stops from ₹${stopsFromInr.toLocaleString('en-IN')}`
+      : label;
+
   return {
     minFare,
     maxFare,
-    label: `₹${minFare.toLocaleString('en-IN')}–₹${maxFare.toLocaleString('en-IN')}`,
+    label,
+    stopsFromInr,
+    fullLabel,
   };
 }
 

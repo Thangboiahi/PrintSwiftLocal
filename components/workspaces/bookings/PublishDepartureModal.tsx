@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertCircle,
   ArrowLeftRight,
   BusFront,
   CalendarDays,
@@ -12,6 +13,7 @@ import {
   ChevronUp,
   Clock,
   Info,
+  Pencil,
   Plus,
   Sparkles,
   Tag,
@@ -104,18 +106,68 @@ function getRouteDefaultWeekdays(rt?: BusRouteRecord | null): number[] {
   return [1, 2, 3, 4, 5, 6];
 }
 
+function roundUpTo5Mins(totalMins: number): number {
+  return Math.ceil(totalMins / 5) * 5;
+}
+
+function clockToMins(hhmm: string): number {
+  const clean = normalizeTimeHHMM(hhmm);
+  const [h, m] = clean.split(':').map(Number);
+  return (Number.isFinite(h) ? h : 6) * 60 + (Number.isFinite(m) ? m : 0);
+}
+
 function suggestReturnClock(
-  rt: BusRouteRecord | null | undefined,
+  outboundRoute: BusRouteRecord | null | undefined,
+  returnRoute: BusRouteRecord | null | undefined,
   outboundHHMM: string,
   bufferMins: number
 ): { timeHHMM: string; dayOffset: 0 | 1 } {
-  const dur = Math.max(15, Number(rt?.estimated_duration_mins || 120));
-  const turn = Math.max(30, Number(rt?.default_turnaround_mins ?? 120));
-  const computed = addMinutesToClock('2026-01-01', outboundHHMM, dur + bufferMins + turn);
+  const dur = Math.max(15, Number(outboundRoute?.estimated_duration_mins || 120));
+  const turn = Math.max(30, Number(outboundRoute?.default_turnaround_mins ?? 120));
+  const minReadyTotalMins = clockToMins(outboundHHMM) + dur + bufferMins + turn;
+
+  // Prefer the return route's own configured default departure time when present
+  const retDefaults = Array.isArray(returnRoute?.default_departure_times)
+    ? returnRoute!.default_departure_times.map(normalizeTimeHHMM).filter(Boolean)
+    : [];
+
+  if (retDefaults.length > 0) {
+    const retTime = retDefaults[0];
+    const retMins = clockToMins(retTime);
+    const sameDayPossible = retMins >= minReadyTotalMins;
+    return {
+      timeHHMM: retTime,
+      dayOffset: sameDayPossible ? 0 : 1,
+    };
+  }
+
+  // Otherwise round outbound arrival + turnaround neatly to 5-min precision
+  const roundedTotal = roundUpTo5Mins(minReadyTotalMins);
+  const dayOffset: 0 | 1 = Math.floor(roundedTotal / 1440) > 0 ? 1 : 0;
+  const modMins = ((roundedTotal % 1440) + 1440) % 1440;
+  const outH = Math.floor(modMins / 60);
+  const outM = modMins % 60;
   return {
-    timeHHMM: computed.timeHHMM,
-    dayOffset: computed.dayOffset > 0 ? 1 : 0,
+    timeHHMM: `${String(outH).padStart(2, '0')}:${String(outM).padStart(2, '0')}`,
+    dayOffset,
   };
+}
+
+function formatPublishError(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const e = err as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+    const msg = typeof e.message === 'string' && e.message.trim() ? e.message.trim() : '';
+    const details = typeof e.details === 'string' && e.details.trim() ? e.details.trim() : '';
+    const hint = typeof e.hint === 'string' && e.hint.trim() ? e.hint.trim() : '';
+    const code = typeof e.code === 'string' && e.code.trim() ? e.code.trim() : '';
+    if (msg) {
+      const extra = [details, hint].filter(Boolean).join(' · ');
+      const suffix = code ? ` [${code}]` : '';
+      return extra ? `${msg} (${extra})${suffix}` : `${msg}${suffix}`;
+    }
+  }
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  return 'Could not publish departures. Please check route settings and try again.';
 }
 
 function formatShortDate(ymd: string): string {
@@ -173,7 +225,9 @@ export function PublishDepartureModal({
   const [weekdays, setWeekdays] = useState<number[]>([1, 2, 3, 4, 5, 6]);
   const [departureTimes, setDepartureTimes] = useState<string[]>(['06:30']);
   const [skipDates, setSkipDates] = useState<string[]>([]);
-  const [skipDateInput, setSkipDateInput] = useState<string>(addDaysYmd(todayYmd, 1));
+  const [skipDateInput, setSkipDateInput] = useState<string>('');
+  const [selectedRunIdx, setSelectedRunIdx] = useState<number>(0);
+  const [publishError, setPublishError] = useState<string | null>(null);
   const [delayBufferMins, setDelayBufferMins] = useState<number>(0);
   const [showCustomBuffer, setShowCustomBuffer] = useState<boolean>(false);
   const [customBufferInput, setCustomBufferInput] = useState<string>('0');
@@ -232,7 +286,10 @@ export function PublishDepartureModal({
       const initWeekdays = getRouteDefaultWeekdays(rt);
       const initReg = defaultRegNoForRoute(rt);
       const initEnd = addDaysYmd(clampedStart, 13);
-      const suggestedRet = suggestReturnClock(rt, initTimes[0], 0);
+      const initRetRoute = rt?.return_route_id
+        ? routes.find((r) => r.id === rt.return_route_id) || null
+        : null;
+      const suggestedRet = suggestReturnClock(rt, initRetRoute, initTimes[0], 0);
 
       setMode(initialMode);
       setRouteId(rt?.id || '');
@@ -243,8 +300,10 @@ export function PublishDepartureModal({
       setActiveRangePreset('14');
       setWeekdays(initWeekdays);
       setDepartureTimes(initTimes);
+      setSelectedRunIdx(0);
+      setPublishError(null);
       setSkipDates([]);
-      setSkipDateInput(addDaysYmd(clampedStart, 1));
+      setSkipDateInput('');
       setDelayBufferMins(0);
       setShowCustomBuffer(false);
       setCustomBufferInput('0');
@@ -345,14 +404,19 @@ export function PublishDepartureModal({
 
   const handleSelectRoute = (nextRouteId: string) => {
     setRouteId(nextRouteId);
+    setPublishError(null);
     setTouched((t) => ({ ...t, routeId: true }));
     const rt = routes.find((r) => r.id === nextRouteId) || null;
     if (rt) {
       const nextTimes = getRouteDefaultTimes(rt);
       const nextWeekdays = getRouteDefaultWeekdays(rt);
       setDepartureTimes(nextTimes);
+      setSelectedRunIdx(0);
       setWeekdays(nextWeekdays);
-      const sug = suggestReturnClock(rt, nextTimes[0], delayBufferMins);
+      const retRt = rt.return_route_id
+        ? routes.find((r) => r.id === rt.return_route_id) || null
+        : null;
+      const sug = suggestReturnClock(rt, retRt, nextTimes[0], delayBufferMins);
       setReturnDepartureTime(sug.timeHHMM);
       setReturnDayOffset(sug.dayOffset);
       if (!vehicleRegNo) setVehicleRegNo(defaultRegNoForRoute(rt));
@@ -372,7 +436,8 @@ export function PublishDepartureModal({
   );
 
   const primaryDepDate = mode === 'single' ? selectedDates[0] || todayYmd : startDate || todayYmd;
-  const primaryDepTime = departureTimes[0] || '06:30';
+  const safeRunIdx = selectedRunIdx < departureTimes.length ? selectedRunIdx : 0;
+  const primaryDepTime = departureTimes[safeRunIdx] || departureTimes[0] || '06:30';
 
   const outboundTimeline = useMemo(
     () =>
@@ -402,7 +467,7 @@ export function PublishDepartureModal({
         return {
           value: rt.id,
           label: rt.route_name,
-          description: `${seats} seats · ${formatDurationCompact(rt.estimated_duration_mins)} · ${fr.label}`,
+          description: `${seats} seats · ${formatDurationCompact(rt.estimated_duration_mins)} · ${fr.fullLabel}`,
         };
       }),
     [routes]
@@ -582,10 +647,16 @@ export function PublishDepartureModal({
   };
 
   const handleToggleReturn = () => {
+    setPublishError(null);
     setIncludeReturn((prev) => {
       const next = !prev;
       if (next && selectedRoute) {
-        const sug = suggestReturnClock(selectedRoute, departureTimes[0] || '06:30', delayBufferMins);
+        const sug = suggestReturnClock(
+          selectedRoute,
+          returnRoute,
+          departureTimes[0] || '06:30',
+          delayBufferMins
+        );
         setReturnDepartureTime(sug.timeHHMM);
         setReturnDayOffset(sug.dayOffset);
       }
@@ -595,6 +666,7 @@ export function PublishDepartureModal({
 
   const handleSubmit = async () => {
     setSubmitAttempted(true);
+    setPublishError(null);
     if (!isValid || !selectedRoute) {
       onNotify('error', errorList[0] || 'Please fix the highlighted fields.');
       return;
@@ -687,10 +759,9 @@ export function PublishDepartureModal({
       await onPublished();
       onClose();
     } catch (err) {
-      onNotify(
-        'error',
-        err instanceof Error ? err.message : 'Failed to publish departures.'
-      );
+      const msg = formatPublishError(err);
+      setPublishError(msg);
+      onNotify('error', msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -713,10 +784,15 @@ export function PublishDepartureModal({
       title="Publish Departure"
       subtitle="Make seats live for online and counter booking."
       isDirty={isDirty}
+      hideDirtyBadge
       isValid={isValid}
       validationSummary={submitAttempted ? errorList : []}
       onSubmit={handleSubmit}
       submitLabel={submitLabel}
+      footerNote="Existing dates & times are skipped automatically."
+      confirmSubmitTitle={submitLabel + '?'}
+      confirmSubmitDescription="Selected dates and times will go live for online and counter booking. Existing duplicates are skipped automatically."
+      successToastMessage={false}
       isSubmitting={isSubmitting}
       maxWidthClassName="max-w-xl"
     >
@@ -806,7 +882,7 @@ export function PublishDepartureModal({
                     {trueSeatCount} seats
                   </strong>{' '}
                   ({seatModeLabel}) · {formatDurationCompact(selectedRoute.estimated_duration_mins)} ·{' '}
-                  <strong className="text-[var(--ps-text)]">{routeFareRange.label}</strong>
+                  <strong className="text-[var(--ps-text)]">{routeFareRange.fullLabel}</strong>
                 </div>
               </div>
             </div>
@@ -1050,34 +1126,61 @@ export function PublishDepartureModal({
                     id="bulk-skip-date-input"
                     mode="date"
                     value={skipDateInput}
+                    placeholder="Pick a holiday / bandh date to skip..."
                     onChange={(val) => {
                       if (!val) return;
-                      setSkipDateInput(val);
                       setSkipDates((prev) => Array.from(new Set([...prev, val])).sort());
+                      setSkipDateInput('');
                     }}
                     clearable={false}
+                    testId="bulk-skip-date-picker"
                   />
                 </div>
               </div>
               {skipDates.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {skipDates.map((sd) => (
-                    <span
-                      key={sd}
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums"
-                    >
-                      Skip {formatShortDate(sd)}
-                      <button
-                        type="button"
-                        aria-label={`Remove skip date ${sd}`}
-                        onClick={() => setSkipDates((prev) => prev.filter((x) => x !== sd))}
-                        className="ml-0.5 rounded-full p-0.5 hover:bg-rose-500/20 cursor-pointer"
+                  {skipDates.map((sd) => {
+                    const dow = new Date(`${sd}T00:00:00Z`).getUTCDay();
+                    const matchesOperatingDay = weekdays.includes(dow);
+                    const dowShort = WEEKDAYS.find((w) => w.id === dow)?.label || '';
+                    return (
+                      <span
+                        key={sd}
+                        data-testid={`bulk-skip-chip-${sd}`}
+                        title={
+                          matchesOperatingDay
+                            ? `${formatShortDate(sd)} (${dowShort}) will be skipped`
+                            : `${formatShortDate(sd)} (${dowShort}) is not an operating day`
+                        }
+                        className={`inline-flex min-h-[32px] items-center gap-1 rounded-full border px-2.5 text-[11px] font-bold tabular-nums ${
+                          matchesOperatingDay
+                            ? 'border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                            : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                        }`}
                       >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
+                        {formatShortDate(sd)}
+                        {!matchesOperatingDay && (
+                          <span className="text-[10px] font-semibold opacity-85">
+                            ({dowShort} off)
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Remove skip date ${sd}`}
+                          onClick={() => setSkipDates((prev) => prev.filter((x) => x !== sd))}
+                          className="ml-0.5 rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    );
+                  })}
                 </div>
+              )}
+              {skipDates.some((sd) => !weekdays.includes(new Date(`${sd}T00:00:00Z`).getUTCDay())) && (
+                <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  Note: highlighted skip date(s) don&apos;t fall on your selected operating days.
+                </p>
               )}
             </div>
           </div>
@@ -1098,11 +1201,13 @@ export function PublishDepartureModal({
                 <button
                   type="button"
                   data-testid={`publish-dep-time-chip-${idx}`}
+                  title="Tap to edit departure time"
                   onClick={() => setEditingTimeIdx(idx)}
                   className="inline-flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-extrabold text-[var(--ps-text)] hover:text-[var(--ps-accent)] tabular-nums cursor-pointer"
                 >
                   <Clock className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
                   <span>{formatClockTime12h(t)}</span>
+                  <Pencil className="h-3 w-3 text-[var(--ps-text-muted)] opacity-75 shrink-0" />
                 </button>
                 {departureTimes.length > 1 && (
                   <button
@@ -1131,11 +1236,11 @@ export function PublishDepartureModal({
           )}
         </div>
 
-        {/* Derived Read-Only Trip Timeline + Hill / Delay Buffer */}
+        {/* Derived Read-Only Vertical Corridor Timeline + Hill / Delay Buffer */}
         {selectedRoute && (
           <div
             data-testid="publish-derived-timeline"
-            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/55 p-3 space-y-2.5"
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/55 p-3.5 space-y-3"
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] font-extrabold text-[var(--ps-text)]">
@@ -1179,6 +1284,30 @@ export function PublishDepartureModal({
               </div>
             </div>
 
+            {departureTimes.length > 1 && (
+              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Preview departure run">
+                {departureTimes.map((rtTime, rIdx) => {
+                  const active = rIdx === safeRunIdx;
+                  return (
+                    <button
+                      key={`${rtTime}-${rIdx}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSelectedRunIdx(rIdx)}
+                      className={`min-h-[30px] rounded-lg border px-2.5 text-[10px] font-extrabold tabular-nums transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[var(--ps-accent)] bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                          : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {formatClockTime12h(rtTime)} run
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {showCustomBuffer && (
               <div className="flex items-center gap-2">
                 <label className="text-[10px] font-bold text-[var(--ps-text-muted)]">
@@ -1200,36 +1329,94 @@ export function PublishDepartureModal({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[11px] leading-snug">
-              <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-1 font-semibold text-[var(--ps-text-muted)] tabular-nums">
-                Report {outboundTimeline.reportingLabel}
-              </span>
-              <span className="text-[var(--ps-text-muted)]">→</span>
-              <span className="rounded-lg border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2 py-1 font-extrabold text-[var(--ps-text)] tabular-nums">
-                Depart {outboundTimeline.departureLabel}
-              </span>
-              {outboundTimeline.stops
-                .filter((s) => s.kind === 'waypoint')
-                .map((wp, i) => (
-                  <React.Fragment key={`${wp.stopName}-${i}`}>
-                    <span className="text-[var(--ps-text-muted)]">→</span>
-                    <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-1 text-[var(--ps-text)] tabular-nums">
-                      <span className="font-semibold">{wp.stopName}</span>{' '}
-                      <span className="text-[var(--ps-text-muted)]">{wp.etaLabel12h}</span>
-                    </span>
-                  </React.Fragment>
-                ))}
-              <span className="text-[var(--ps-text-muted)]">→</span>
-              <span
-                data-testid="publish-derived-arrival"
-                className="rounded-lg bg-theme-primary px-2.5 py-1 font-extrabold text-[hsl(var(--color-primary-foreground))] tabular-nums"
-              >
-                Arrive {outboundTimeline.arrivalLabel}
-                {outboundTimeline.arrivalDayOffset > 0
-                  ? ` (+${outboundTimeline.arrivalDayOffset}d)`
-                  : ''}
-              </span>
-            </div>
+            <ol className="relative space-y-0 pl-1" aria-label="Derived trip corridor timeline">
+              {/* Report row */}
+              <li className="relative flex items-center justify-between gap-3 pb-2.5">
+                <span
+                  aria-hidden="true"
+                  className="absolute left-[7px] top-4 bottom-0 w-px bg-[var(--ps-border)]"
+                />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="relative z-10 h-3.5 w-3.5 shrink-0 rounded-full border-2 border-dashed border-[var(--ps-text-muted)]/60 bg-[var(--ps-surface)]" />
+                  <span className="text-[11px] font-semibold text-[var(--ps-text-muted)] truncate">
+                    Report
+                  </span>
+                </div>
+                <span className="shrink-0 text-[11px] font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                  {outboundTimeline.reportingLabel}
+                </span>
+              </li>
+
+              {outboundTimeline.stops.map((stop, idx) => {
+                const isFirst = stop.kind === 'origin';
+                const isLast = stop.kind === 'destination';
+                return (
+                  <li
+                    key={`${stop.kind}-${stop.stopName}-${idx}`}
+                    className={`relative flex items-center justify-between gap-3 ${isLast ? 'pt-0.5' : 'pb-2.5'}`}
+                  >
+                    {!isLast && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-[7px] top-4 bottom-0 w-px bg-[var(--ps-border)]"
+                      />
+                    )}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`relative z-10 h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                          isLast
+                            ? 'border-[var(--ps-accent)] bg-theme-primary'
+                            : isFirst
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface)]'
+                        }`}
+                      />
+                      <span
+                        className={`truncate text-[11px] ${
+                          isLast || isFirst
+                            ? 'font-extrabold text-[var(--ps-text)]'
+                            : 'font-semibold text-[var(--ps-text)]'
+                        }`}
+                      >
+                        {stop.stopName}
+                        {isFirst && (
+                          <span className="font-semibold text-[var(--ps-text-muted)]">
+                            {' '}· Depart
+                          </span>
+                        )}
+                        {isLast && (
+                          <span className="font-semibold text-[var(--ps-accent)]">
+                            {' '}· Arrive
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                      {!isFirst && !isLast && stop.segmentFareInr !== null && stop.segmentFareInr > 0 && (
+                        <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                          ₹{stop.segmentFareInr.toLocaleString('en-IN')}
+                        </span>
+                      )}
+                      <span
+                        data-testid={isLast ? 'publish-derived-arrival' : undefined}
+                        className={`text-[11px] ${
+                          isLast
+                            ? 'rounded-md bg-theme-primary px-2 py-0.5 font-extrabold text-[hsl(var(--color-primary-foreground))]'
+                            : isFirst
+                              ? 'font-extrabold text-[var(--ps-text)]'
+                              : 'font-semibold text-[var(--ps-text-muted)]'
+                        }`}
+                      >
+                        {stop.etaLabel12h}
+                        {stop.dayOffset > 0 && (
+                          <span className="ml-1 text-[10px] opacity-90">+{stop.dayOffset}d</span>
+                        )}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
           </div>
         )}
 
@@ -1250,7 +1437,7 @@ export function PublishDepartureModal({
                   <span>Also publish Return Leg</span>
                 </div>
                 <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                  {returnRoute.route_name}
+                  1 return/day · {returnRoute.route_name}
                 </p>
               </div>
               <span
@@ -1305,12 +1492,16 @@ export function PublishDepartureModal({
                   </div>
                 </div>
                 {returnArrivalClock && (
-                  <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
-                    Return Arrival Preview:{' '}
-                    <strong className="text-[var(--ps-text)]">
-                      {returnArrivalClock.label12h}
-                      {returnArrivalClock.dayOffset > 0 ? ` (+${returnArrivalClock.dayOffset}d)` : ''}
-                    </strong>
+                  <p
+                    data-testid="publish-return-summary-line"
+                    className="rounded-lg border border-[var(--ps-border)]/80 bg-[var(--ps-surface)]/80 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ps-text)] tabular-nums"
+                  >
+                    {returnRoute.origin_city} {formatClockTime12h(returnDepartureTime)} →{' '}
+                    {returnRoute.destination_city} {returnArrivalClock.label12h}{' '}
+                    <span className="text-[var(--ps-text-muted)] font-normal">
+                      ({returnDayOffset === 1 ? 'Next day' : 'Same day'}
+                      {returnArrivalClock.dayOffset > 0 ? `, +${returnArrivalClock.dayOffset}d arrive` : ''})
+                    </span>
                   </p>
                 )}
               </div>
@@ -1508,6 +1699,21 @@ export function PublishDepartureModal({
             </div>
           )}
         </div>
+
+        {/* Inline real Postgres/API error banner */}
+        {publishError && (
+          <div
+            role="alert"
+            data-testid="publish-error-banner"
+            className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="min-w-0 leading-snug">
+              <div className="font-extrabold">Could not publish departures</div>
+              <p className="mt-0.5 break-words opacity-95">{publishError}</p>
+            </div>
+          </div>
+        )}
 
         {/* Live Combined Publish Impact Banner */}
         <div

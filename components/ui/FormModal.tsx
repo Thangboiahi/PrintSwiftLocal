@@ -85,6 +85,10 @@ export interface FormModalProps {
   bodyRef?: React.RefObject<HTMLDivElement | null>;
   /** Optional custom footer content (e.g. multi-step Back / Next / Save controls) */
   footerSlot?: React.ReactNode;
+  /** Optional concise note replacing the default dirty/clean footer hint */
+  footerNote?: string;
+  /** Hide the header "· Unsaved edits" badge on pure action/publish modals */
+  hideDirtyBadge?: boolean;
   children: React.ReactNode;
 }
 
@@ -113,6 +117,8 @@ export function FormModal({
   successToastMessage = 'Saved successfully.',
   bodyRef,
   footerSlot,
+  footerNote,
+  hideDirtyBadge = false,
   children,
 }: FormModalProps) {
   const titleId = useId();
@@ -278,7 +284,7 @@ export function FormModal({
                     >
                       {title}
                     </h3>
-                    {isDirty && (
+                    {isDirty && !hideDirtyBadge && (
                       <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                         · Unsaved edits
                       </span>
@@ -407,9 +413,10 @@ export function FormModal({
                   ) : (
                     <div className="flex flex-col gap-2.5 border-t border-[var(--ps-border)] bg-[var(--ps-bg)]/65 px-5 py-3.5 shrink-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                       <span className="text-[11px] text-[var(--ps-text-muted)]">
-                        {isDirty
-                          ? 'Changes are confirmed before publishing.'
-                          : 'No unsaved edits yet.'}
+                        {footerNote ??
+                          (isDirty
+                            ? 'Changes are confirmed before publishing.'
+                            : 'No unsaved edits yet.')}
                       </span>
                       <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto sm:items-center sm:gap-3">
                         <button

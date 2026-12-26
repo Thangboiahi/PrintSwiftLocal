@@ -78,6 +78,10 @@ import {
 import { OwnerBusRoutesManager } from '@/components/workspaces/bookings/OwnerBusRoutesManager';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
 import {
+  OfflinePaymentStrip,
+  type OfflinePaymentValue,
+} from '@/components/payments/OfflinePaymentStrip';
+import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
@@ -363,7 +367,8 @@ export function VehicleFleetCalendarManager({
     Array<{ id: string; title: string }>
   >([]);
 
-  // Calendar / Block Busy Dates Draft
+  // Calendar / Block Busy Dates Modal Draft
+  const [isBlockModalOpen, setIsBlockModalOpen] = useState(false);
   const [blockListingId, setBlockListingId] = useState('');
   const [blockStart, setBlockStart] = useState(() =>
     formatDateTimeInputDefault(2)
@@ -375,6 +380,13 @@ export function VehicleFleetCalendarManager({
     'offline_booking' | 'maintenance' | 'personal'
   >('offline_booking');
   const [blockNotes, setBlockNotes] = useState('');
+  const [blockOfflinePayment, setBlockOfflinePayment] =
+    useState<OfflinePaymentValue>({
+      method: 'just_block',
+      amountPaid: '',
+      externalRef: '',
+      notes: '',
+    });
 
   // OTP Verification State per booking
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
@@ -1268,14 +1280,22 @@ export function VehicleFleetCalendarManager({
     closeVehicleModal();
   };
 
+  const charterEligibleListings = useMemo(
+    () =>
+      myListings.filter(
+        (item) => item.booking_mode === 'full_vehicle' || item.booking_mode === 'both'
+      ),
+    [myListings]
+  );
+
   const blockVehicleOptions = useMemo<CustomSelectOption[]>(
     () =>
-      myListings.map((item) => ({
+      charterEligibleListings.map((item) => ({
         value: item.id,
         label: item.title,
         description: item.stand_locality,
       })),
-    [myListings]
+    [charterEligibleListings]
   );
 
   const handleToggleVehicleActive = async (row: VehicleListingRecord) => {
@@ -1843,13 +1863,32 @@ export function VehicleFleetCalendarManager({
     }
   };
 
-  const handleAddBlock = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const targetVehicleId = blockListingId || myListings[0]?.id;
+  const handleOpenBlockModal = () => {
+    const firstId = charterEligibleListings[0]?.id || '';
+    setBlockListingId((prev) =>
+      charterEligibleListings.some((v) => v.id === prev) ? prev : firstId
+    );
+    setBlockStart(formatDateTimeInputDefault(2));
+    setBlockEnd(formatDateTimeInputDefault(10));
+    setBlockReason('offline_booking');
+    setBlockNotes('');
+    setBlockOfflinePayment({
+      method: 'just_block',
+      amountPaid: '',
+      externalRef: '',
+      notes: '',
+    });
+    setIsBlockModalOpen(true);
+  };
+
+  const handleAddBlock = async () => {
+    const targetVehicleId = charterEligibleListings.some((v) => v.id === blockListingId)
+      ? blockListingId
+      : charterEligibleListings[0]?.id;
     if (!targetVehicleId || !authUser?.id) {
       setBanner({
         type: 'error',
-        text: 'Create a vehicle listing first before blocking dates.',
+        text: 'Add a charter/hire vehicle (Full Vehicle or Both) before blocking dates.',
       });
       return;
     }
@@ -1867,13 +1906,23 @@ export function VehicleFleetCalendarManager({
       return;
     }
 
-    const ok = await confirm({
-      title: 'Block Vehicle Availability Dates?',
-      description:
-        'This marks the selected vehicle as unavailable during this window on the public booking calendar.',
-      confirmLabel: 'Block Dates',
-    });
-    if (!ok) return;
+    const noteParts: string[] = [];
+    if (blockNotes.trim()) noteParts.push(blockNotes.trim());
+    if (
+      blockReason === 'offline_booking' &&
+      blockOfflinePayment.method !== 'just_block'
+    ) {
+      const payLabel = blockOfflinePayment.method.replace(/_/g, ' ');
+      const amt = Number(blockOfflinePayment.amountPaid || 0);
+      const ref = blockOfflinePayment.externalRef.trim();
+      const payBits = [
+        `Payment: ${payLabel}`,
+        amt > 0 ? `₹${amt.toLocaleString('en-IN')}` : '',
+        ref ? `Ref: ${ref}` : '',
+        blockOfflinePayment.notes.trim(),
+      ].filter(Boolean);
+      if (payBits.length > 0) noteParts.push(payBits.join(' · '));
+    }
 
     setBusyKey('add-block');
     setBanner(null);
@@ -1887,7 +1936,7 @@ export function VehicleFleetCalendarManager({
           start_time: startDate.toISOString(),
           end_time: endDate.toISOString(),
           reason: blockReason,
-          notes: blockNotes.trim() || null,
+          notes: noteParts.length > 0 ? noteParts.join(' | ') : null,
           created_by: authUser.id,
         })
         .select('*')
@@ -1896,6 +1945,13 @@ export function VehicleFleetCalendarManager({
       if (error) throw new Error(error.message);
       setBlocks((prev) => [...prev, data as VehicleAvailabilityBlockRecord]);
       setBlockNotes('');
+      setBlockOfflinePayment({
+        method: 'just_block',
+        amountPaid: '',
+        externalRef: '',
+        notes: '',
+      });
+      setIsBlockModalOpen(false);
       const msg = 'Blocked busy window on your public availability calendar.';
       setBanner({ type: 'success', text: msg });
       onNotice?.({ type: 'success', text: msg });
@@ -4095,97 +4151,45 @@ export function VehicleFleetCalendarManager({
       {/* ================================================================= */}
       {activeView === 'calendar' && (
         <div className="space-y-4">
-          {/* 1-Tap Block Busy Dates Card */}
-          <form
-            onSubmit={handleAddBlock}
-            className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-2.5">
-              <div>
-                <h2 className="flex items-center gap-1.5 text-sm font-bold text-[var(--ps-text)]">
-                  <CalendarOff className="h-4 w-4 text-amber-500" />
-                  <span>Block Busy Dates</span>
+          {/* Charter Bookings & Availability Section */}
+          <section className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-[var(--ps-border)] pb-3">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-[var(--ps-text)]">
+                  Charter &amp; Hire Bookings ({bookings.length})
                 </h2>
                 <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Instantly block offline walk-in trips, servicing, or personal
-                  days so online customers cannot double-book.
+                  Scan the customer&apos;s Charter Pass QR at pickup, then verify the End OTP on dropoff.
                 </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {charterEligibleListings.length > 0 ? (
+                  <button
+                    type="button"
+                    data-testid="fleet-open-block-modal-btn"
+                    onClick={handleOpenBlockModal}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                  >
+                    <CalendarOff className="h-3.5 w-3.5 shrink-0" />
+                    <span>+ Block Busy Dates</span>
+                  </button>
+                ) : myListings.length > 0 && viewMode === 'both' ? (
+                  <button
+                    type="button"
+                    onClick={() => setInnerTab('routes')}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-3.5 text-xs font-bold text-[var(--ps-accent)] hover:opacity-90 cursor-pointer"
+                  >
+                    <Route className="h-3.5 w-3.5 shrink-0" />
+                    <span>Routes &amp; 2D Seat Matrix →</span>
+                  </button>
+                ) : null}
+                <DeskScannerButton label="Scan pass" mode="continuous" accept={['booking_pass']} testId="fleet-scan-pass-btn" />
               </div>
             </div>
 
-            {myListings.length === 0 ? (
-              <p className="text-xs text-[var(--ps-text-muted)]">
-                Create your vehicle listing first to manage its calendar blocks.
-              </p>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                  {myListings.length > 1 && (
-                    <CustomSelectModal
-                      label="Vehicle"
-                      options={blockVehicleOptions}
-                      value={blockListingId || myListings[0].id}
-                      onChange={setBlockListingId}
-                      testId="block-vehicle-select"
-                    />
-                  )}
-                  <CustomDateTimeInput
-                    label="Start Date & Time"
-                    mode="datetime"
-                    value={blockStart}
-                    onChange={(val) => setBlockStart(val)}
-                    clearable={false}
-                    testId="fleet-block-start"
-                  />
-                  <CustomDateTimeInput
-                    label="End Date & Time"
-                    mode="datetime"
-                    value={blockEnd}
-                    onChange={(val) => setBlockEnd(val)}
-                    clearable={false}
-                    testId="fleet-block-end"
-                  />
-                  <CustomSelectModal
-                    label="Reason"
-                    options={BLOCK_REASON_OPTIONS}
-                    value={blockReason}
-                    onChange={(v) =>
-                      setBlockReason(
-                        v as 'offline_booking' | 'maintenance' | 'personal'
-                      )
-                    }
-                    testId="block-reason-select"
-                  />
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={blockNotes}
-                    onChange={(e) => setBlockNotes(e.target.value)}
-                    placeholder="Optional note (e.g. Imphal airport pickup for Pu Thang)"
-                    className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busyKey === 'add-block'}
-                    data-testid="fleet-add-block-btn"
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
-                  >
-                    {busyKey === 'add-block' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CalendarOff className="h-3.5 w-3.5" />
-                    )}
-                    <span>Block Busy Dates</span>
-                  </button>
-                </div>
-              </>
-            )}
-
-            {/* Active Blocks List */}
+            {/* Compact Active Calendar Blocks List (when any exist) */}
             {blocks.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-[var(--ps-border)]">
+              <div className="space-y-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/70 p-3">
                 <p className="text-[11px] font-bold text-[var(--ps-text-muted)]">
                   Active Calendar Blocks ({blocks.length})
                 </p>
@@ -4196,10 +4200,10 @@ export function VehicleFleetCalendarManager({
                   return (
                     <div
                       key={blk.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2"
                     >
                       <div className="min-w-0">
-                        <p className="font-semibold text-[var(--ps-text)] truncate">
+                        <p className="text-xs font-semibold text-[var(--ps-text)] truncate">
                           {blk.reason.replace(/_/g, ' ')} ·{' '}
                           <span className="font-normal text-[var(--ps-text-muted)]">
                             {veh?.title || 'Vehicle'}
@@ -4227,7 +4231,7 @@ export function VehicleFleetCalendarManager({
                         disabled={busyKey === `del-block-${blk.id}`}
                         onClick={() => void handleDeleteBlock(blk.id)}
                         aria-label="Delete calendar block"
-                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20"
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 cursor-pointer"
                       >
                         {busyKey === `del-block-${blk.id}` ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -4240,25 +4244,10 @@ export function VehicleFleetCalendarManager({
                 })}
               </div>
             )}
-          </form>
-
-          {/* Upcoming Confirmed & Pending Vehicle Bookings */}
-          <section className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4">
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] pb-2.5">
-              <div>
-                <h2 className="text-sm font-bold text-[var(--ps-text)]">
-                  Scheduled Vehicle Bookings ({bookings.length})
-                </h2>
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Scan the customer&apos;s Check-In Pass at boarding (or type their code), then verify the End OTP on dropoff.
-                </p>
-              </div>
-              <DeskScannerButton label="Scan pass" mode="continuous" accept={['booking_pass']} testId="fleet-scan-pass-btn" />
-            </div>
 
             {bookings.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-6 text-center text-[var(--ps-text-muted)]">
-                No scheduled vehicle bookings yet.
+                No charter or hire bookings yet.
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -4458,6 +4447,109 @@ export function VehicleFleetCalendarManager({
           </section>
         </div>
       )}
+
+      <FormModal
+        isOpen={isBlockModalOpen}
+        onClose={() => {
+          if (busyKey !== 'add-block') setIsBlockModalOpen(false);
+        }}
+        title="Block Busy Dates"
+        subtitle="Block offline charter trips, servicing, or personal days so customers cannot double-book."
+        isDirty={Boolean(blockNotes.trim() || blockOfflinePayment.method !== 'just_block')}
+        hideDirtyBadge
+        isValid={
+          charterEligibleListings.length > 0 &&
+          !Number.isNaN(new Date(blockStart).getTime()) &&
+          !Number.isNaN(new Date(blockEnd).getTime()) &&
+          new Date(blockEnd) > new Date(blockStart)
+        }
+        validationSummary={
+          new Date(blockEnd) <= new Date(blockStart)
+            ? ['End date/time must be strictly after start date/time.']
+            : charterEligibleListings.length === 0
+              ? ['Add a charter/hire vehicle (Full Vehicle or Both) first.']
+              : []
+        }
+        onSubmit={handleAddBlock}
+        submitLabel="Block Dates"
+        confirmSubmitTitle="Block Busy Dates?"
+        confirmSubmitDescription="This marks the selected charter vehicle unavailable during this window on the public booking calendar."
+        footerNote="Only Full Vehicle & Both charter vehicles appear here."
+        isSubmitting={busyKey === 'add-block'}
+        successToastMessage={false}
+        maxWidthClassName="max-w-lg"
+      >
+        <div className="space-y-3 text-xs" data-testid="block-busy-dates-modal-body">
+          {blockVehicleOptions.length > 0 && (
+            <CustomSelectModal
+              label="Charter Vehicle *"
+              options={blockVehicleOptions}
+              value={
+                charterEligibleListings.some((v) => v.id === blockListingId)
+                  ? blockListingId
+                  : charterEligibleListings[0]?.id || ''
+              }
+              onChange={setBlockListingId}
+              testId="block-vehicle-select"
+            />
+          )}
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <CustomDateTimeInput
+              label="Start Date & Time *"
+              mode="datetime"
+              value={blockStart}
+              onChange={(val) => setBlockStart(val)}
+              clearable={false}
+              testId="fleet-block-start"
+            />
+            <CustomDateTimeInput
+              label="End Date & Time *"
+              mode="datetime"
+              value={blockEnd}
+              onChange={(val) => setBlockEnd(val)}
+              clearable={false}
+              testId="fleet-block-end"
+            />
+          </div>
+
+          <CustomSelectModal
+            label="Reason *"
+            options={BLOCK_REASON_OPTIONS}
+            value={blockReason}
+            onChange={(v) =>
+              setBlockReason(v as 'offline_booking' | 'maintenance' | 'personal')
+            }
+            testId="block-reason-select"
+          />
+
+          {blockReason === 'offline_booking' && (
+            <OfflinePaymentStrip
+              value={blockOfflinePayment}
+              onChange={setBlockOfflinePayment}
+              compact
+              testIdPrefix="fleet-block-offline-pay"
+            />
+          )}
+
+          <div>
+            <label
+              htmlFor="fleet-block-notes"
+              className="mb-1 block font-bold text-[var(--ps-text-muted)]"
+            >
+              Note (Optional)
+            </label>
+            <input
+              id="fleet-block-notes"
+              type="text"
+              value={blockNotes}
+              onChange={(e) => setBlockNotes(e.target.value)}
+              placeholder="e.g. Imphal airport pickup for Pu Thang"
+              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+            />
+          </div>
+        </div>
+      </FormModal>
 
       {confirmDialog}
 
