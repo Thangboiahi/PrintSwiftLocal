@@ -1087,8 +1087,13 @@ export function PricingComparisonClient({
         return;
       }
 
-      // Option A: Unverified signed-in Visitors must complete 1-time KYC before partner checkout
-      if (isEligibilityLoaded && !partnerEligibility.isKycVerified) {
+      // Option A + v42j: Gate Owner/Advertiser plans when signed-in user lacks KYC OR the target hat
+      const isAdminRole = role === 'admin' || role === 'super_admin';
+      const missingTargetHat =
+        !isAdminRole &&
+        ((fastTrackTarget === 'owner' && !partnerEligibility.hasOwnerHat) ||
+          (fastTrackTarget === 'advertiser' && !partnerEligibility.hasAdvertiserHat));
+      if (isEligibilityLoaded && (!partnerEligibility.isKycVerified || missingTargetHat)) {
         router.push(
           `/onboarding?track=${onboardingTrack}&plan=${encodeURIComponent(plan.slug)}&cycle=${encodeURIComponent(checkoutCycle)}`
         );
@@ -1187,7 +1192,10 @@ export function PricingComparisonClient({
       router,
       canOpenOwnerPlansDesk,
       isEligibilityLoaded,
+      role,
       partnerEligibility.isKycVerified,
+      partnerEligibility.hasOwnerHat,
+      partnerEligibility.hasAdvertiserHat,
       foundingOptIn,
       pendingPlansByPlanId,
       setNotice,

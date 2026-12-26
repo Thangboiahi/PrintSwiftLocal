@@ -64,7 +64,21 @@ export function TransportStandsManager({
   const isScoped = Boolean(hubId);
   const [filterHubId, setFilterHubId] = useState<string>(hubId || 'all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [viewTab, setViewTab] = useState<'stands' | 'suggestions'>('stands');
   const [stands, setStands] = useState<TransportStandRecord[]>([]);
+  const [suggestions, setSuggestions] = useState<
+    Array<{
+      id: string;
+      hub_id: string;
+      suggested_name: string;
+      address_note: string | null;
+      lat: number;
+      lng: number;
+      status: 'pending' | 'approved' | 'rejected';
+      created_at: string;
+    }>
+  >([]);
+  const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -109,8 +123,31 @@ export function TransportStandsManager({
         query = query.eq('hub_id', targetHub);
       }
 
-      const { data, error } = await query;
+      let sugQuery = supabase
+        .from('transport_stand_suggestions')
+        .select('id, hub_id, suggested_name, address_note, lat, lng, status, created_at')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (targetHub) {
+        sugQuery = sugQuery.eq('hub_id', targetHub);
+      }
+
+      const [{ data, error }, sugRes] = await Promise.all([query, sugQuery]);
       if (error) throw error;
+      if (Array.isArray(sugRes.data)) {
+        setSuggestions(
+          sugRes.data as Array<{
+            id: string;
+            hub_id: string;
+            suggested_name: string;
+            address_note: string | null;
+            lat: number;
+            lng: number;
+            status: 'pending' | 'approved' | 'rejected';
+            created_at: string;
+          }>
+        );
+      }
 
       const rows = (data ?? []) as TransportStandRecord[];
       // Fetch vehicle counts linked to these stands
@@ -335,6 +372,112 @@ export function TransportStandsManager({
         </div>
       </div>
 
+      {/* v42j: Stands | Stand Suggestions tabs */}
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setViewTab('stands')}
+          data-testid="stands-subtab-stands"
+          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold cursor-pointer ${
+            viewTab === 'stands'
+              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+          }`}
+        >
+          <span>Active Stands ({stands.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewTab('suggestions')}
+          data-testid="stands-subtab-suggestions"
+          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold cursor-pointer ${
+            viewTab === 'suggestions'
+              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+              : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+          }`}
+        >
+          <span>
+            Stand Suggestions ({suggestions.filter((s) => s.status === 'pending').length} pending)
+          </span>
+        </button>
+      </div>
+
+      {viewTab === 'suggestions' ? (
+        <div data-testid="stand-suggestions-review-list" className="space-y-2.5">
+          {suggestions.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center text-xs text-[var(--ps-text-muted)]">
+              No stand suggestions submitted yet. Vehicle operators can suggest new public pickup stands from Step 2 of their vehicle form.
+            </div>
+          ) : (
+            suggestions.map((sug) => {
+              const handleDecision = async (decision: 'approve' | 'reject') => {
+                setReviewBusyId(sug.id);
+                try {
+                  const { error } = await supabase.rpc('approve_transport_stand_suggestion', {
+                    p_suggestion_id: sug.id,
+                    p_decision: decision,
+                    p_reviewer_notes: decision === 'approve' ? 'Approved via Hub desk' : 'Declined',
+                  });
+                  if (error) throw error;
+                  toast.success(
+                    decision === 'approve'
+                      ? `Approved "${sug.suggested_name}" and added to Public Stands.`
+                      : `Declined "${sug.suggested_name}".`
+                  );
+                  await loadStands();
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : 'Review action failed.');
+                } finally {
+                  setReviewBusyId(null);
+                }
+              };
+              return (
+                <div
+                  key={sug.id}
+                  data-testid={`stand-suggestion-row-${sug.id}`}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                        {sug.suggested_name}
+                      </p>
+                      <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--ps-text-muted)]">
+                        {sug.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--ps-text-muted)]">
+                      {sug.address_note || 'No landmark note'} · {Number(sug.lat).toFixed(4)},{' '}
+                      {Number(sug.lng).toFixed(4)}
+                    </p>
+                  </div>
+                  {sug.status === 'pending' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={reviewBusyId === sug.id}
+                        onClick={() => void handleDecision('approve')}
+                        className="inline-flex min-h-[44px] items-center rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-60 cursor-pointer"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reviewBusyId === sug.id}
+                        onClick={() => void handleDecision('reject')}
+                        className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] disabled:opacity-60 cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+      <>
       {/* Filters */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <div className="relative flex-1 min-w-0">
@@ -449,6 +592,12 @@ export function TransportStandsManager({
                       onClick: () => void handleToggleActive(stand),
                     },
                     {
+                      id: 'public-page',
+                      label: 'Open Public Stand Page',
+                      icon: <Bus className="h-3.5 w-3.5" />,
+                      href: `/stand/${encodeURIComponent(stand.slug)}`,
+                    },
+                    {
                       id: 'delete',
                       label: 'Delete Stand',
                       icon: <Trash2 className="h-3.5 w-3.5" />,
@@ -476,6 +625,8 @@ export function TransportStandsManager({
             </div>
           ))}
         </div>
+      )}
+      </>
       )}
 
       {/* Create / Edit Stand Modal */}

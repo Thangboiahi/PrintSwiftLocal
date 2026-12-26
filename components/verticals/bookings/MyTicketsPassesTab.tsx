@@ -11,6 +11,7 @@ import {
   KeyRound,
   LogIn,
   MapPin,
+  Printer,
   Radio,
   RefreshCw,
   Ticket,
@@ -18,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { buildLiveTrackingUrl } from '@/lib/map/live-navigation';
+import { TicketStubPrintModal, type TicketStubData } from '@/components/vehicles/TicketStubPrintModal';
 import { toast } from '@/components/ui/ToastProvider';
 import { InlineQrCode } from '@/components/ui/InlineQrCode';
 import { BookingsGridSkeleton } from '@/components/shared/Skeletons';
@@ -99,6 +101,7 @@ export function MyTicketsPassesTab() {
   const [eventTickets, setEventTickets] = useState<EventTicketPassRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [printStub, setPrintStub] = useState<TicketStubData | null>(null);
 
   const loadPasses = useCallback(async () => {
     if (!user?.id || !isSupabaseConfigured) {
@@ -490,15 +493,51 @@ export function MyTicketsPassesTab() {
                           </button>
                         </div>
                       )}
-                      {ticket.schedule_id && ['confirmed', 'boarded'].includes(ticket.status) && (
-                        <Link
-                          href={buildLiveTrackingUrl('bus', ticket.schedule_id)}
-                          data-testid={`bus-ticket-track-live-${ticket.booking_code}`}
-                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-3 text-xs font-extrabold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors"
-                        >
-                          <Radio className="h-3.5 w-3.5 animate-pulse shrink-0" />
-                          <span>Track Bus Live on Map →</span>
-                        </Link>
+                      {ticket.status !== 'cancelled' && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {ticket.schedule_id && ['confirmed', 'boarded'].includes(ticket.status) && (
+                            <Link
+                              href={buildLiveTrackingUrl('bus', ticket.schedule_id)}
+                              data-testid={`bus-ticket-track-live-${ticket.booking_code}`}
+                              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-3 text-xs font-extrabold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 transition-colors"
+                            >
+                              <Radio className="h-3.5 w-3.5 animate-pulse shrink-0" />
+                              <span>Track Live →</span>
+                            </Link>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPrintStub({
+                                ticketCode: ticket.booking_code,
+                                boardingOtp: ticket.boarding_otp ?? null,
+                                routeName: ticket.route_name || 'Scheduled Departure',
+                                vehicleTitle: ticket.operator_name || null,
+                                travelDate: ticket.travel_date || '',
+                                departureTime: ticket.departure_time
+                                  ? formatClockTime12h(ticket.departure_time)
+                                  : '',
+                                passengerName: ticket.passenger_name || null,
+                                seats: Array.isArray(ticket.seat_numbers)
+                                  ? ticket.seat_numbers
+                                  : [],
+                                boardingPoint: ticket.boarding_point || null,
+                                droppingPoint: ticket.dropping_point || null,
+                                totalFareInr: Number(ticket.total_fare_inr || 0),
+                                paidInr:
+                                  ticket.status === 'confirmed' ||
+                                  ticket.status === 'boarded'
+                                    ? Number(ticket.total_fare_inr || 0)
+                                    : 0,
+                              })
+                            }
+                            data-testid={`print-bus-stub-${ticket.booking_code}`}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                          >
+                            <Printer className="h-3.5 w-3.5 shrink-0" />
+                            <span>Print Stub</span>
+                          </button>
+                        </div>
                       )}
                     </article>
                   );
@@ -765,6 +804,11 @@ export function MyTicketsPassesTab() {
           )}
         </div>
       )}
+      <TicketStubPrintModal
+        open={Boolean(printStub)}
+        ticket={printStub}
+        onClose={() => setPrintStub(null)}
+      />
     </div>
   );
 }

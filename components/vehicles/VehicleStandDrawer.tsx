@@ -20,6 +20,8 @@ export interface VehicleStandDrawerProps {
   open: boolean;
   standName: string;
   standAddress?: string | null;
+  standPageHref?: string | null;
+  standPageLabel?: string | null;
   lat: number;
   lng: number;
   vehicles: StandDrawerVehicle[];
@@ -30,6 +32,8 @@ export function VehicleStandDrawer({
   open,
   standName,
   standAddress,
+  standPageHref,
+  standPageLabel,
   lat,
   lng,
   vehicles,
@@ -63,7 +67,7 @@ export function VehicleStandDrawer({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="absolute inset-0 bg-slate-950/60 backdrop-blur-xs"
+            className="absolute inset-0 bg-black/60 backdrop-blur-xs"
           />
           <motion.div
             initial={{ y: 24, opacity: 0 }}
@@ -74,7 +78,7 @@ export function VehicleStandDrawer({
           >
             <div className="flex items-start justify-between gap-3 border-b border-[var(--ps-border)] px-4 py-3.5">
               <div className="min-w-0">
-                <p className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                <p className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[var(--ps-accent)]">
                   <MapPin className="h-3 w-3" />
                   Shared Stand · {vehicles.length} Vehicle{vehicles.length === 1 ? '' : 's'}
                 </p>
@@ -99,10 +103,10 @@ export function VehicleStandDrawer({
                   key={v.id}
                   href={`/vehicles/${encodeURIComponent(v.id)}`}
                   onClick={onClose}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 hover:border-sky-500 transition-colors"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 hover:border-[var(--ps-accent)] transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-700 dark:text-sky-300">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
                       <Bus className="h-5 w-5" />
                     </div>
                     <div className="min-w-0">
@@ -114,7 +118,7 @@ export function VehicleStandDrawer({
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+                    <span className="font-mono text-xs font-extrabold text-[var(--ps-accent)]">
                       {v.priceLabel}
                     </span>
                     <ExternalLink className="h-4 w-4 text-[var(--ps-text-muted)]" />
@@ -123,7 +127,18 @@ export function VehicleStandDrawer({
               ))}
             </div>
 
-            <div className="border-t border-[var(--ps-border)] p-3 flex items-center gap-2">
+            <div className="border-t border-[var(--ps-border)] p-3 flex flex-wrap items-center gap-2">
+              {standPageHref && (
+                <Link
+                  href={standPageHref}
+                  onClick={onClose}
+                  data-testid="stand-drawer-page-link"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  <span>{standPageLabel || 'View Stand Page'}</span>
+                </Link>
+              )}
               <Link
                 href={buildInAppDirectionsUrl({ lat, lng, label: standName })}
                 onClick={onClose}

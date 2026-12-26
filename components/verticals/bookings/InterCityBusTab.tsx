@@ -213,6 +213,10 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
               : [],
             supports_reverse_leg: Boolean(rawRoute.supports_reverse_leg),
             return_route_id: rawRoute.return_route_id ? String(rawRoute.return_route_id) : null,
+            origin_stand_id: rawRoute.origin_stand_id ? String(rawRoute.origin_stand_id) : null,
+            origin_counter_listing_id: rawRoute.origin_counter_listing_id ? String(rawRoute.origin_counter_listing_id) : null,
+            origin_counter_link_status: rawRoute.origin_counter_link_status ? String(rawRoute.origin_counter_link_status) : null,
+            allow_origin_counter_staff_ops: Boolean(rawRoute.allow_origin_counter_staff_ops),
             vehicle_category: String(
               rawRoute.vehicle_category || 'ac_bus'
             ) as BusVehicleCategory,

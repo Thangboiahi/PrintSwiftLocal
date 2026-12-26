@@ -1580,6 +1580,20 @@ export function PosTerminalClient({
               </div>
             )
           )}
+          {selectedListing?.is_booking_counter && (
+            <Link
+              href={
+                selectedListing.access_role === 'staff'
+                  ? '/workspace/staff'
+                  : '/workspace/owner?tab=fleet'
+              }
+              data-testid="pos-ticket-counter-jump-link"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-extrabold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/18 whitespace-nowrap"
+            >
+              <span className="hidden sm:inline">Ticket Counter Departures →</span>
+              <span className="sm:hidden">Departures →</span>
+            </Link>
+          )}
         </div>
 
         {/* Row 2: Responsive Non-Overlapping Row for Shift Status + Toolbar Actions */}

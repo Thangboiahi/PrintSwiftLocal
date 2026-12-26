@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CalendarPlus, CheckCircle2, Loader2, X } from 'lucide-react';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
+import { CustomTimePicker } from '@/components/ui/CustomTimePicker';
 import { toast } from '@/components/ui/ToastProvider';
 import { useModalLock } from '@/hooks/useModalLock';
 import { supabase } from '@/lib/supabase/client';
@@ -219,11 +220,11 @@ export function BulkScheduleGeneratorModal({
                   <label className="mb-1 block text-[11px] font-bold text-[var(--ps-text)]">
                     Departure Time
                   </label>
-                  <input
-                    type="time"
+                  <CustomTimePicker
                     value={depTime}
-                    onChange={(e) => setDepTime(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
+                    onChange={setDepTime}
+                    title="Departure Time"
+                    testId="bulk-departure-time-picker"
                   />
                 </div>
                 <div>
@@ -242,26 +243,26 @@ export function BulkScheduleGeneratorModal({
               </div>
 
               {hasReturnRoute && (
-                <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/8 p-3 space-y-2">
+                <div className="rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/8 p-3 space-y-2">
                   <button
                     type="button"
                     role="switch"
                     aria-checked={includeReturn}
                     onClick={() => setIncludeReturn((v) => !v)}
                     data-testid="bulk-include-return-toggle"
-                    className="flex min-h-[40px] w-full items-center justify-between gap-2 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
                   >
                     <span>Also generate Return Leg</span>
-                    <span className={`h-6 w-11 rounded-full p-0.5 transition-colors ${includeReturn ? 'bg-indigo-600' : 'bg-[var(--ps-border)]'}`}>
-                      <span className={`block h-5 w-5 rounded-full bg-white transition-transform ${includeReturn ? 'translate-x-5' : ''}`} />
+                    <span className={`h-6 w-11 rounded-full p-0.5 transition-colors ${includeReturn ? 'bg-[var(--ps-accent)]' : 'bg-[var(--ps-border)]'}`}>
+                      <span className={`block h-5 w-5 rounded-full bg-[var(--ps-surface)] shadow-xs transition-transform ${includeReturn ? 'translate-x-5' : ''}`} />
                     </span>
                   </button>
                   {includeReturn && (
-                    <input
-                      type="time"
+                    <CustomTimePicker
                       value={retDepTime}
-                      onChange={(e) => setRetDepTime(e.target.value)}
-                      className="min-h-[40px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs text-[var(--ps-text)]"
+                      onChange={setRetDepTime}
+                      title="Return Departure Time"
+                      testId="bulk-return-time-picker"
                     />
                   )}
                 </div>

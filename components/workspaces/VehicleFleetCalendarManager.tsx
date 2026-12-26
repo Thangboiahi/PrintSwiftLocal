@@ -117,6 +117,7 @@ import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { DeskScannerButton } from '@/components/scanner/DeskScannerButton';
 import {
   StandCounterPicker,
+  type CounterCommissionType,
   type StandLocationOptionMeta,
   type StandMode,
 } from '@/components/vehicles/StandCounterPicker';
@@ -312,6 +313,9 @@ export function VehicleFleetCalendarManager({
   const [counterListingId, setCounterListingId] = useState('');
   const [counterLinkStatus, setCounterLinkStatus] = useState<string>('not_required');
   const [allowCounterStaffOps, setAllowCounterStaffOps] = useState(false);
+  const [counterCommissionType, setCounterCommissionType] = useState<CounterCommissionType>('');
+  const [counterCommissionValue, setCounterCommissionValue] = useState<number>(0);
+  const [inviteBusyId, setInviteBusyId] = useState<string | null>(null);
   const [resolvedStandMeta, setResolvedStandMeta] = useState<StandLocationOptionMeta | null>(null);
   const [bookingMode, setBookingMode] =
     useState<VehicleBookingMode>('full_vehicle');
@@ -408,6 +412,8 @@ export function VehicleFleetCalendarManager({
       setCounterListingId('');
       setCounterLinkStatus('not_required');
       setAllowCounterStaffOps(false);
+      setCounterCommissionType('');
+      setCounterCommissionValue(0);
       setBookingMode('full_vehicle');
       setUnifiedMode('local_charter');
       setTotalSeats('7');
@@ -460,6 +466,9 @@ export function VehicleFleetCalendarManager({
       counter_listing_id?: string | null;
       counter_link_status?: string | null;
       allow_counter_staff_ops?: boolean | null;
+      counter_commission_type?: CounterCommissionType | null;
+      counter_commission_value?: number | null;
+      counter_link_initiated_by?: string | null;
     };
     const nextCat: VehicleServiceCategory = isVehicleServiceCategory(row.vehicle_category)
       ? row.vehicle_category
@@ -496,6 +505,8 @@ export function VehicleFleetCalendarManager({
     setCounterListingId(rowAny.counter_listing_id || '');
     setCounterLinkStatus(rowAny.counter_link_status || 'not_required');
     setAllowCounterStaffOps(Boolean(rowAny.allow_counter_staff_ops));
+    setCounterCommissionType((rowAny.counter_commission_type as CounterCommissionType) || '');
+    setCounterCommissionValue(Number(rowAny.counter_commission_value || 0));
     setBookingMode(nextBookingMode);
     setUnifiedMode(nextUnifiedMode);
     setTotalSeats(String(row.total_seats || 4));
@@ -1711,6 +1722,14 @@ export function VehicleFleetCalendarManager({
         counter_link_status: nextCounterLinkStatus,
         allow_counter_staff_ops:
           standMode === 'booking_counter' ? allowCounterStaffOps : false,
+        counter_commission_type:
+          standMode === 'booking_counter' && counterCommissionType
+            ? counterCommissionType
+            : null,
+        counter_commission_value:
+          standMode === 'booking_counter' && counterCommissionType
+            ? Math.max(0, Number(counterCommissionValue) || 0)
+            : 0,
       };
 
       const isMissingCol = (msg?: string) =>
@@ -2007,6 +2026,80 @@ export function VehicleFleetCalendarManager({
       data-testid="vehicle-fleet-calendar-manager"
       className="space-y-4 min-w-0 max-w-full overflow-x-clip text-xs text-[var(--ps-text)]"
     >
+      {/* v42j: Counter-initiated two-way link request banner */}
+      {(() => {
+        const incomingInvites = myListings.filter((v) => {
+          const va = v as VehicleListingRecord & {
+            counter_link_status?: string | null;
+            counter_link_initiated_by?: string | null;
+          };
+          return (
+            va.counter_link_status === 'pending_counter_confirm' &&
+            va.counter_link_initiated_by === 'counter'
+          );
+        });
+        if (incomingInvites.length === 0) return null;
+        const respondInvite = async (vehicleId: string, action: 'accept' | 'decline') => {
+          setInviteBusyId(vehicleId);
+          try {
+            const { error } = await supabase.rpc('vehicle_respond_counter_invite', {
+              p_vehicle_listing_id: vehicleId,
+              p_action: action,
+            });
+            if (error) {
+              toast.error(error.message || 'Could not respond to counter invite.');
+              return;
+            }
+            toast.success(
+              action === 'accept'
+                ? 'Counter link accepted! Your vehicle now appears on their Departures Board.'
+                : 'Counter link request declined.'
+            );
+            await loadFleetData();
+          } finally {
+            setInviteBusyId(null);
+          }
+        };
+        return (
+          <div data-testid="counter-link-requests-banner" className="space-y-2">
+            {incomingInvites.map((v) => (
+              <div
+                key={v.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                    Counter Link Request · {v.title}
+                  </p>
+                  <p className="text-[11px] text-[var(--ps-text-muted)]">
+                    A Booking Counter requested to link this vehicle to its Departures Board.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={inviteBusyId === v.id}
+                    onClick={() => void respondInvite(v.id, 'accept')}
+                    data-testid={`accept-counter-invite-${v.id}`}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-60 cursor-pointer"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    disabled={inviteBusyId === v.id}
+                    onClick={() => void respondInvite(v.id, 'decline')}
+                    className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] disabled:opacity-60 cursor-pointer"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
+
       {/* Internal tabs when used inside OwnerWorkspace */}
       {viewMode === 'both' && (
         <div className="flex items-center justify-between gap-2 min-w-0 max-w-full">
@@ -2959,18 +3052,24 @@ export function VehicleFleetCalendarManager({
                     counter_listing_id: counterListingId || null,
                     counter_link_status: counterLinkStatus,
                     allow_counter_staff_ops: allowCounterStaffOps,
+                    counter_commission_type: counterCommissionType || null,
+                    counter_commission_value: counterCommissionValue,
                   }}
                   controlledValue={{
                     standMode,
                     transportStandId,
                     counterListingId,
                     allowCounterStaffOps,
+                    counterCommissionType,
+                    counterCommissionValue,
                   }}
                   onControlledChange={(next) => {
                     setStandMode(next.standMode);
                     setTransportStandId(next.transportStandId);
                     setCounterListingId(next.counterListingId);
                     setAllowCounterStaffOps(next.allowCounterStaffOps);
+                    setCounterCommissionType(next.counterCommissionType ?? '');
+                    setCounterCommissionValue(next.counterCommissionValue ?? 0);
                     markTouched('transportStandId');
                     markTouched('counterListingId');
                   }}

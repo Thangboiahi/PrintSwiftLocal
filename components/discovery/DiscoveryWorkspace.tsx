@@ -2414,11 +2414,13 @@ export function DiscoveryWorkspace({
     []
   );
   const [transportStandsById, setTransportStandsById] = useState<
-    Record<string, { id: string; name: string; address: string | null; lat: number; lng: number }>
+    Record<string, { id: string; slug?: string | null; name: string; address: string | null; lat: number; lng: number }>
   >({});
   const [activeStandDrawer, setActiveStandDrawer] = useState<{
     standName: string;
     standAddress?: string | null;
+    standPageHref?: string | null;
+    standPageLabel?: string | null;
     lat: number;
     lng: number;
     vehicles: StandDrawerVehicle[];
@@ -2429,6 +2431,8 @@ export function DiscoveryWorkspace({
       {
         standName: string;
         standAddress?: string | null;
+        standPageHref?: string | null;
+        standPageLabel?: string | null;
         lat: number;
         lng: number;
         vehicles: StandDrawerVehicle[];
@@ -2665,13 +2669,13 @@ export function DiscoveryWorkspace({
             .limit(80),
           supabase
             .from('transport_stands')
-            .select('id, name, address, lat, lng')
+            .select('id, slug, name, address, lat, lng')
             .eq('is_active', true),
         ]);
         if (active && !standsRes.error && Array.isArray(standsRes.data)) {
-          const map: Record<string, { id: string; name: string; address: string | null; lat: number; lng: number }> = {};
-          for (const st of standsRes.data as Array<{ id: string; name: string; address: string | null; lat: number; lng: number }>) {
-            map[st.id] = { id: st.id, name: st.name, address: st.address, lat: Number(st.lat), lng: Number(st.lng) };
+          const map: Record<string, { id: string; slug?: string | null; name: string; address: string | null; lat: number; lng: number }> = {};
+          for (const st of standsRes.data as Array<{ id: string; slug?: string | null; name: string; address: string | null; lat: number; lng: number }>) {
+            map[st.id] = { id: st.id, slug: st.slug ?? null, name: st.name, address: st.address, lat: Number(st.lat), lng: Number(st.lng) };
           }
           setTransportStandsById(map);
         }
@@ -6052,6 +6056,8 @@ export function DiscoveryWorkspace({
         {
           standName: string;
           standAddress?: string | null;
+          standPageHref?: string | null;
+          standPageLabel?: string | null;
           lat: number;
           lng: number;
           vehicles: StandDrawerVehicle[];
@@ -6136,6 +6142,16 @@ export function DiscoveryWorkspace({
         clustersMap.set(clusterId, {
           standName,
           standAddress: pubStand?.address || first.stand_locality || null,
+          standPageHref: pubStand?.slug
+            ? `/stand/${encodeURIComponent(pubStand.slug)}`
+            : key.startsWith('cnt:') && first.counter_listing_id
+              ? `/listing/${encodeURIComponent(first.counter_listing_id)}`
+              : null,
+          standPageLabel: pubStand?.slug
+            ? 'View Stand Page'
+            : key.startsWith('cnt:')
+              ? 'View Counter'
+              : null,
           lat,
           lng,
           vehicles: group.map((v) => ({
@@ -13288,6 +13304,8 @@ export function DiscoveryWorkspace({
         open={Boolean(activeStandDrawer)}
         standName={activeStandDrawer?.standName || ''}
         standAddress={activeStandDrawer?.standAddress}
+        standPageHref={activeStandDrawer?.standPageHref}
+        standPageLabel={activeStandDrawer?.standPageLabel}
         lat={activeStandDrawer?.lat ?? 24.3335}
         lng={activeStandDrawer?.lng ?? 93.6978}
         vehicles={activeStandDrawer?.vehicles || []}

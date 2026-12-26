@@ -32,6 +32,7 @@ export interface SupabaseListingRow {
   listing_vertical?: string | null;
   vertical_summary?: Record<string, unknown> | null;
   is_civic_record?: boolean | null;
+  is_booking_counter?: boolean | null;
   is_unclaimed?: boolean | null;
   claim_status?: string | null;
   lifecycle_status?: string | null;
@@ -206,6 +207,7 @@ export function mapRowToListing(row: SupabaseListingRow): Listing {
     listing_vertical: resolvedVertical,
     vertical_summary: resolvedVerticalSummary,
     is_civic_record: isCivicRecord,
+    is_booking_counter: Boolean(row.is_booking_counter),
     is_unclaimed: Boolean(row.is_unclaimed),
     claim_status: typeof row.claim_status === 'string' ? row.claim_status : null,
     lifecycle_status: row.lifecycle_status ?? 'active',
@@ -426,7 +428,7 @@ function mapListingToRow(
 }
 
 const OWNER_OR_FULL_LISTING_SELECT_FIELDS =
-  'id, owner_id, owner_name, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, is_unclaimed, claim_status, lifecycle_status, payment_mode, payment_refund_policy, paid_until, is_verified, verification_status, is_founding_partner, founding_partner_number, logo_url, whatsapp, opening_hours, daywise_hours, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, booking_mode, booking_enabled, panoramas_360, feature_config, is_primary_free_listing, official_asset_type, attached_hub_ids, title, category, subcategory, price, status, short_description, description, locality, address, contact_phone, contact_email, coordinates, lat, lng, cover_image, gallery_images, youtube_urls, real_estate_details, business_details, service_details, public_place_details, sports_details, rating, review_count, created_at, updated_at';
+  'id, owner_id, owner_name, hub_id, category_id, root_key, locality_id, custom_tags, listing_vertical, vertical_summary, is_civic_record, is_booking_counter, is_unclaimed, claim_status, lifecycle_status, payment_mode, payment_refund_policy, paid_until, is_verified, verification_status, is_founding_partner, founding_partner_number, logo_url, whatsapp, opening_hours, daywise_hours, is_temporarily_closed, temporary_closed_until, temporary_closed_reason, booking_mode, booking_enabled, panoramas_360, feature_config, is_primary_free_listing, official_asset_type, attached_hub_ids, title, category, subcategory, price, status, short_description, description, locality, address, contact_phone, contact_email, coordinates, lat, lng, cover_image, gallery_images, youtube_urls, real_estate_details, business_details, service_details, public_place_details, sports_details, rating, review_count, created_at, updated_at';
 
 /**
  * Phase 50-B / v40-L1: Fetches full listings from the Supabase `listings` table

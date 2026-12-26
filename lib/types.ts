@@ -231,6 +231,7 @@ export interface Listing {
   listing_vertical?: ListingVertical;
   vertical_summary?: VerticalSummary | null;
   is_civic_record?: boolean;
+  is_booking_counter?: boolean | null;
   is_unclaimed?: boolean | null;
   claim_status?: 'unclaimed' | 'claim_pending' | 'claimed' | string | null;
   lifecycle_status?: string | null;

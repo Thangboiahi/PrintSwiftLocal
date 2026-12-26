@@ -158,6 +158,12 @@ export interface BusRouteRecord {
   default_operating_weekdays?: number[];
   default_turnaround_mins?: number;
   reporting_time_mins?: number;
+  origin_stand_id?: string | null;
+  origin_counter_listing_id?: string | null;
+  origin_counter_link_status?: string | null;
+  allow_origin_counter_staff_ops?: boolean;
+  counter_commission_type?: '' | 'flat_per_seat' | 'percent' | null;
+  counter_commission_value?: number | null;
   amenities: string[];
   is_active: boolean;
   created_at?: string;

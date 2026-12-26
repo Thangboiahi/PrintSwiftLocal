@@ -63,6 +63,8 @@ export default async function QRoutePage({
       return redirect(
         `/listing/${enc(intent.listingId)}?${intent.tab ? `t=${enc(intent.tab)}&` : ''}${await qrLandingParams(intent.listingId)}`
       );
+    case 'stand':
+      return redirect(`/stand/${enc(intent.slug)}?qr=1`);
     case 'civic':
       return redirect(
         `/explore?civic=${enc(intent.listingId)}&${await qrLandingParams(intent.listingId)}`

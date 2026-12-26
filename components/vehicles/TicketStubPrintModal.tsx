@@ -1,0 +1,309 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import QRCode from 'qrcode';
+import { Printer, Ticket, X } from 'lucide-react';
+import { useModalLock } from '@/hooks/useModalLock';
+
+export interface TicketStubData {
+  ticketCode: string;
+  boardingOtp?: string | null;
+  routeName: string;
+  vehicleTitle?: string | null;
+  vehicleRegNo?: string | null;
+  vehicleId?: string | null;
+  counterName?: string | null;
+  travelDate: string;
+  departureTime: string;
+  reportingTime?: string | null;
+  passengerName?: string | null;
+  seats: string[];
+  boardingPoint?: string | null;
+  droppingPoint?: string | null;
+  totalFareInr: number;
+  paidInr: number;
+  dueInr?: number;
+  paymentLabel?: string | null;
+}
+
+export function TicketStubPrintModal({
+  open,
+  ticket,
+  onClose,
+}: {
+  open: boolean;
+  ticket: TicketStubData | null;
+  onClose: () => void;
+}) {
+  const [mounted, setMounted] = useState(false);
+  const [paperWidth, setPaperWidth] = useState<'58mm' | '80mm'>('80mm');
+  const [boardingQrDataUrl, setBoardingQrDataUrl] = useState<string>('');
+  const [vehicleQrDataUrl, setVehicleQrDataUrl] = useState<string>('');
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useModalLock(open, onClose);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open || !ticket) return;
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://ddoodle.in';
+    const boardingPayload = `${origin}/q/b?c=${encodeURIComponent(ticket.ticketCode)}${
+      ticket.boardingOtp ? `&o=${encodeURIComponent(ticket.boardingOtp)}` : ''
+    }`;
+    let cancelled = false;
+    void QRCode.toDataURL(boardingPayload, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 180,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (!cancelled) setBoardingQrDataUrl(url);
+      })
+      .catch(() => {});
+
+    if (ticket.vehicleId) {
+      const vehUrl = `${origin}/vehicles/${encodeURIComponent(ticket.vehicleId)}`;
+      void QRCode.toDataURL(vehUrl, {
+        errorCorrectionLevel: 'M',
+        margin: 1,
+        width: 140,
+        color: { dark: '#0f172a', light: '#ffffff' },
+      })
+        .then((url) => {
+          if (!cancelled) setVehicleQrDataUrl(url);
+        })
+        .catch(() => {});
+    } else {
+      setVehicleQrDataUrl('');
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [open, ticket]);
+
+  if (!mounted || !ticket) return null;
+
+  const dueAmount =
+    ticket.dueInr !== undefined
+      ? Math.max(0, ticket.dueInr)
+      : Math.max(0, ticket.totalFareInr - ticket.paidInr);
+
+  return createPortal(
+    <AnimatePresence>
+      {open && (
+        <div
+          className="fixed inset-0 z-[116] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          data-testid="ticket-stub-print-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Printable Ticket Stub"
+        >
+          <style>{`
+            @media print {
+              body * { visibility: hidden !important; }
+              #dd-ticket-stub-printable, #dd-ticket-stub-printable * {
+                visibility: visible !important;
+              }
+              #dd-ticket-stub-printable {
+                position: fixed !important;
+                left: 0 !important;
+                top: 0 !important;
+                width: ${paperWidth} !important;
+                margin: 0 !important;
+                padding: 8px !important;
+                border: none !important;
+                box-shadow: none !important;
+                background: #ffffff !important;
+                color: #000000 !important;
+              }
+            }
+          `}</style>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+            className="absolute inset-0 bg-black/60 backdrop-blur-xs"
+          />
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 24, scale: 0.98 }}
+            transition={{ duration: 0.18 }}
+            className="relative z-10 flex w-full max-w-md max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Ticket className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+                <h3 className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                  Print Ticket Stub
+                </h3>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(['58mm', '80mm'] as const).map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => setPaperWidth(w)}
+                    className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-bold cursor-pointer ${
+                      paperWidth === w
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {w}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close ticket stub modal"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 bg-[var(--ps-bg)] flex justify-center">
+              <div
+                id="dd-ticket-stub-printable"
+                style={{ width: paperWidth === '58mm' ? '220px' : '302px' }}
+                className="rounded-xl border border-dashed border-slate-400 bg-white p-3.5 text-slate-900 font-mono text-[11px] leading-snug space-y-2 shadow-sm"
+              >
+                <div className="text-center border-b border-dashed border-slate-400 pb-2">
+                  <p className="text-xs font-black tracking-wide uppercase">DD oodle</p>
+                  <p className="text-[10px] font-bold">
+                    {ticket.counterName || 'Boarding Pass / Ticket Stub'}
+                  </p>
+                  <p className="text-[10px] mt-0.5 font-semibold">
+                    Ref: {ticket.ticketCode}
+                  </p>
+                </div>
+
+                <div className="space-y-1 border-b border-dashed border-slate-400 pb-2">
+                  <p className="font-extrabold text-[12px] leading-tight">{ticket.routeName}</p>
+                  {ticket.vehicleTitle && (
+                    <p>
+                      {ticket.vehicleTitle}
+                      {ticket.vehicleRegNo ? ` · ${ticket.vehicleRegNo}` : ''}
+                    </p>
+                  )}
+                  <div className="flex justify-between gap-2">
+                    <span>Date: {ticket.travelDate}</span>
+                    <span className="font-bold">{ticket.departureTime}</span>
+                  </div>
+                  {ticket.reportingTime && (
+                    <p className="text-[10px]">Reporting: {ticket.reportingTime}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1 border-b border-dashed border-slate-400 pb-2">
+                  {ticket.passengerName && (
+                    <p>
+                      Passenger: <span className="font-bold">{ticket.passengerName}</span>
+                    </p>
+                  )}
+                  <p>
+                    Seats:{' '}
+                    <span className="font-black">
+                      {ticket.seats.length > 0 ? ticket.seats.join(', ') : 'Open'}
+                    </span>
+                  </p>
+                  {ticket.boardingPoint && <p>Board: {ticket.boardingPoint}</p>}
+                  {ticket.droppingPoint && <p>Drop: {ticket.droppingPoint}</p>}
+                </div>
+
+                <div className="space-y-0.5 border-b border-dashed border-slate-400 pb-2">
+                  <div className="flex justify-between">
+                    <span>Total Fare</span>
+                    <span className="font-bold">₹{ticket.totalFareInr.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Paid{ticket.paymentLabel ? ` (${ticket.paymentLabel})` : ''}</span>
+                    <span>₹{ticket.paidInr.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between font-black">
+                    <span>{dueAmount > 0 ? 'Balance Due' : 'Status'}</span>
+                    <span>
+                      {dueAmount > 0 ? `₹${dueAmount.toLocaleString('en-IN')}` : 'PAID IN FULL'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-start justify-center gap-3 pt-1">
+                  {boardingQrDataUrl && (
+                    <div className="text-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={boardingQrDataUrl}
+                        alt="Boarding QR"
+                        className="h-24 w-24 mx-auto border border-slate-200 rounded"
+                      />
+                      <p className="text-[9px] font-bold mt-1">Scan to Board</p>
+                    </div>
+                  )}
+                  {vehicleQrDataUrl && paperWidth === '80mm' && (
+                    <div className="text-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={vehicleQrDataUrl}
+                        alt="Vehicle QR"
+                        className="h-24 w-24 mx-auto border border-slate-200 rounded"
+                      />
+                      <p className="text-[9px] font-bold mt-1">Vehicle Info</p>
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-center text-[9px] text-slate-600 pt-1">
+                  Safe journey · Powered by DD oodle
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--ps-border)] px-4 py-3 shrink-0">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-4 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                data-testid="print-ticket-stub-btn"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg,var(--ps-accent))] px-4 text-xs font-extrabold text-[var(--btn-primary-fg,var(--ps-accent-fg))] cursor-pointer"
+              >
+                <Printer className="h-4 w-4" />
+                <span>Print ({paperWidth})</span>
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>,
+    document.body
+  );
+}

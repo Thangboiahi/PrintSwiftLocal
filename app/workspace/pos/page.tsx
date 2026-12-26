@@ -139,7 +139,7 @@ export default async function PosWorkspacePage({
 
     try {
       const selectCols =
-        'id, title, locality, hub_id, listing_vertical, root_key, category, lifecycle_status, feature_config, phone, contact_phone, owner_id';
+        'id, title, locality, hub_id, listing_vertical, root_key, category, lifecycle_status, feature_config, phone, contact_phone, owner_id, is_booking_counter';
       const [ownedRes, staffRes] = await Promise.all([
         ctx.isSuperAdmin
           ? activeClient
@@ -220,6 +220,7 @@ export default async function PosWorkspacePage({
                 ? 'admin'
                 : 'owner',
           owner_id: row.owner_id ? String(row.owner_id) : null,
+          is_booking_counter: Boolean(row.is_booking_counter),
         });
       }
 
@@ -253,6 +254,7 @@ export default async function PosWorkspacePage({
             print_rate_card: null,
             access_role: 'staff',
             owner_id: row.owner_id ? String(row.owner_id) : null,
+            is_booking_counter: Boolean(row.is_booking_counter),
           });
         }
       }

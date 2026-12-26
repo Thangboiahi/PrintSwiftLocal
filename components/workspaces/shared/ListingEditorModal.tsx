@@ -788,6 +788,9 @@ export function ListingEditorModal({
   const [categoryId, setCategoryId] = useState<string | null>(
     initialListing?.category_id ?? null
   );
+  const [isBookingCounter, setIsBookingCounter] = useState<boolean>(
+    Boolean(initialListing?.is_booking_counter)
+  );
   const [paymentMode, setPaymentMode] = useState<PaymentMode>(
     normalizePaymentMode(initialListing?.payment_mode)
   );
@@ -1432,6 +1435,7 @@ export function ListingEditorModal({
         )
       );
       setCategoryId(initialListing?.category_id ?? null);
+      setIsBookingCounter(Boolean(initialListing?.is_booking_counter));
       setTitle(initialListing?.title || '');
       setSubcategory(
         initialListing?.subcategory ||
@@ -2899,6 +2903,10 @@ export function ListingEditorModal({
           listing_vertical: vertical,
           feature_config: sanitizeFeatureConfigForSave(featureConfig),
           is_civic_record: vertical === 'public_civic',
+          is_booking_counter:
+            vertical !== 'public_civic' && vertical !== 'real_estate'
+              ? isBookingCounter
+              : false,
           lifecycle_status: 'active',
           title: title.trim(),
           category: legacyCategory,
@@ -3038,6 +3046,10 @@ export function ListingEditorModal({
         listing_vertical: vertical,
         feature_config: sanitizeFeatureConfigForSave(featureConfig),
         is_civic_record: vertical === 'public_civic',
+        is_booking_counter:
+          vertical !== 'public_civic' && vertical !== 'real_estate'
+            ? isBookingCounter
+            : false,
         vertical_summary: summary,
         payment_mode: resolvedPaymentMode,
         title: title.trim(),
@@ -3792,6 +3804,9 @@ export function ListingEditorModal({
                               );
                             if (matched) {
                               setSubcategory(matched.display_name);
+                              if (matched.slug === 'travel_booking_counter') {
+                                setIsBookingCounter(true);
+                              }
                             }
                             markDirty();
                           }}
@@ -4253,6 +4268,48 @@ export function ListingEditorModal({
                   disabled={isStaffMode}
                 />
               </div>
+
+              {vertical !== 'public_civic' && vertical !== 'real_estate' && (
+                <div
+                  data-testid="booking-counter-toggle-card"
+                  className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-4"
+                >
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isBookingCounter}
+                    disabled={isStaffMode}
+                    onClick={() => {
+                      setIsBookingCounter((prev) => !prev);
+                      markDirty();
+                    }}
+                    data-testid="is-booking-counter-toggle"
+                    className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-60"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
+                        Acts as a Ticket / Travel Booking Counter
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                        Lets partner bus, sumo, and taxi operators link their vehicles here so your counter appears in booking counter pickers and displays live departures.
+                      </p>
+                    </div>
+                    <span
+                      className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors ${
+                        isBookingCounter
+                          ? 'bg-[var(--ps-accent)]'
+                          : 'bg-[var(--ps-border)]'
+                      }`}
+                    >
+                      <span
+                        className={`block h-5 w-5 rounded-full bg-[var(--ps-surface)] shadow-xs transition-transform ${
+                          isBookingCounter ? 'translate-x-5' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

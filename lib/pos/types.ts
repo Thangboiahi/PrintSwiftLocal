@@ -19,6 +19,7 @@ export interface PosListingSummary {
   print_rate_card: PosPrintRateCard | null;
   access_role: 'owner' | 'staff' | 'admin';
   owner_id?: string | null;
+  is_booking_counter?: boolean;
 }
 
 export interface PosPrintRateCard {

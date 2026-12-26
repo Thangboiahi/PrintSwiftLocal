@@ -19,6 +19,7 @@ import {
   Lock,
   MapPin,
   Plus,
+  Printer,
   RefreshCw,
   Route,
   Search,
@@ -49,6 +50,9 @@ import {
 import { addDaysYmd } from '@/lib/bookings/schedule-time';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
 import { LiveTripBroadcastButton } from '@/components/workspaces/shared/LiveTripBroadcastButton';
+import { RouteStandOverrideCard } from '@/components/vehicles/RouteStandOverrideCard';
+import { type CounterCommissionType } from '@/components/vehicles/StandCounterPicker';
+import { TicketStubPrintModal, type TicketStubData } from '@/components/vehicles/TicketStubPrintModal';
 import {
   OfflinePaymentStrip,
   type OfflinePaymentValue,
@@ -271,6 +275,11 @@ export function OwnerBusRoutesManager({
     default_operating_weekdays: number[];
     default_turnaround_mins: string;
     reporting_time_mins: string;
+    origin_stand_id: string;
+    origin_counter_listing_id: string;
+    allow_origin_counter_staff_ops: boolean;
+    counter_commission_type: CounterCommissionType;
+    counter_commission_value: number;
     amenities: string[];
     is_active: boolean;
   }>(() => {
@@ -296,6 +305,11 @@ export function OwnerBusRoutesManager({
       default_operating_weekdays: [1, 2, 3, 4, 5, 6],
       default_turnaround_mins: '120',
       reporting_time_mins: '30',
+      origin_stand_id: '',
+      origin_counter_listing_id: '',
+      allow_origin_counter_staff_ops: false,
+      counter_commission_type: '',
+      counter_commission_value: 0,
       amenities: [],
       is_active: true,
     };
@@ -327,6 +341,7 @@ export function OwnerBusRoutesManager({
   // Manifest & Boarding OTP state
   const [ticketSearch, setTicketSearch] = useState('');
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
+  const [printStub, setPrintStub] = useState<TicketStubData | null>(null);
   const [verifyingTicketId, setVerifyingTicketId] = useState<string | null>(null);
 
   const closeCounterModal = useCallback(() => {
@@ -462,6 +477,12 @@ export function OwnerBusRoutesManager({
             : [],
           supports_reverse_leg: Boolean(r.supports_reverse_leg),
           return_route_id: r.return_route_id ? String(r.return_route_id) : null,
+          origin_stand_id: r.origin_stand_id ? String(r.origin_stand_id) : null,
+          origin_counter_listing_id: r.origin_counter_listing_id ? String(r.origin_counter_listing_id) : null,
+          origin_counter_link_status: r.origin_counter_link_status ? String(r.origin_counter_link_status) : null,
+          allow_origin_counter_staff_ops: Boolean(r.allow_origin_counter_staff_ops),
+          counter_commission_type: (r.counter_commission_type as CounterCommissionType) || '',
+          counter_commission_value: r.counter_commission_value != null ? Number(r.counter_commission_value) : 0,
           vehicle_category: String(r.vehicle_category || 'ac_bus') as BusVehicleCategory,
           seat_layout: String(r.seat_layout || '2x2_32') as BusSeatLayout,
           seat_pricing_mode: pricingMode,
@@ -688,6 +709,11 @@ export function OwnerBusRoutesManager({
             : [1, 2, 3, 4, 5, 6],
         default_turnaround_mins: String(route.default_turnaround_mins ?? 120),
         reporting_time_mins: String(route.reporting_time_mins ?? 30),
+        origin_stand_id: route.origin_stand_id || '',
+        origin_counter_listing_id: route.origin_counter_listing_id || '',
+        allow_origin_counter_staff_ops: Boolean(route.allow_origin_counter_staff_ops),
+        counter_commission_type: (route.counter_commission_type as CounterCommissionType) || '',
+        counter_commission_value: Number(route.counter_commission_value || 0),
         amenities: [...route.amenities],
         is_active: route.is_active,
       });
@@ -748,6 +774,11 @@ export function OwnerBusRoutesManager({
         default_operating_weekdays: [1, 2, 3, 4, 5, 6],
         default_turnaround_mins: '120',
         reporting_time_mins: '30',
+        origin_stand_id: '',
+        origin_counter_listing_id: '',
+        allow_origin_counter_staff_ops: false,
+        counter_commission_type: '',
+        counter_commission_value: 0,
         amenities: parentVehicle?.features ? [...parentVehicle.features] : [],
         is_active: true,
       });
@@ -843,6 +874,11 @@ export function OwnerBusRoutesManager({
         default_operating_weekdays: routeForm.default_operating_weekdays,
         default_turnaround_mins: String(routeForm.default_turnaround_mins).trim(),
         reporting_time_mins: String(routeForm.reporting_time_mins).trim(),
+        origin_stand_id: routeForm.origin_stand_id,
+        origin_counter_listing_id: routeForm.origin_counter_listing_id,
+        allow_origin_counter_staff_ops: routeForm.allow_origin_counter_staff_ops,
+        counter_commission_type: routeForm.counter_commission_type,
+        counter_commission_value: routeForm.counter_commission_value,
         autoCreateReturnLeg,
         is_active: routeForm.is_active,
       }),
@@ -1270,6 +1306,22 @@ export function OwnerBusRoutesManager({
           0,
           Math.min(180, Math.round(Number(routeForm.reporting_time_mins || 30)))
         ),
+        origin_stand_id: routeForm.origin_stand_id || null,
+        origin_counter_listing_id: routeForm.origin_counter_listing_id || null,
+        origin_counter_link_status: routeForm.origin_counter_listing_id
+          ? 'confirmed_by_counter'
+          : 'not_required',
+        allow_origin_counter_staff_ops: routeForm.origin_counter_listing_id
+          ? routeForm.allow_origin_counter_staff_ops
+          : false,
+        counter_commission_type:
+          routeForm.origin_counter_listing_id && routeForm.counter_commission_type
+            ? routeForm.counter_commission_type
+            : null,
+        counter_commission_value:
+          routeForm.origin_counter_listing_id && routeForm.counter_commission_type
+            ? Math.max(0, Number(routeForm.counter_commission_value) || 0)
+            : 0,
         seat_pricing_mode: effectivePricingMode,
         seat_matrix_rows: Math.max(1, Math.min(20, routeForm.seat_matrix_rows || 8)),
         seat_matrix_cols: Math.max(1, Math.min(8, routeForm.seat_matrix_cols || 5)),
@@ -2199,6 +2251,38 @@ export function OwnerBusRoutesManager({
                     </p>
                   </div>
 
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPrintStub({
+                          ticketCode: t.booking_code,
+                          boardingOtp: null,
+                          routeName: t.route_name || 'Scheduled Departure',
+                          vehicleTitle: t.operator_name || null,
+                          vehicleId: t.vehicle_listing_id || null,
+                          travelDate: t.travel_date || '',
+                          departureTime: t.departure_time
+                            ? formatClockTime12h(t.departure_time)
+                            : '',
+                          passengerName: t.passenger_name || null,
+                          seats: Array.isArray(t.seat_numbers) ? t.seat_numbers : [],
+                          boardingPoint: t.boarding_point || null,
+                          droppingPoint: t.dropping_point || null,
+                          totalFareInr: Number(t.total_fare_inr || 0),
+                          paidInr:
+                            t.status === 'confirmed' || t.status === 'boarded'
+                              ? Number(t.total_fare_inr || 0)
+                              : 0,
+                        })
+                      }
+                      aria-label={`Print ticket stub for ${t.booking_code}`}
+                      data-testid={`manifest-print-stub-${t.booking_code}`}
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Stub</span>
+                    </button>
                   {canBoard ? (
                     <div className="flex items-center gap-2 shrink-0">
                       <input
@@ -2246,6 +2330,7 @@ export function OwnerBusRoutesManager({
                         : badge.label}
                     </span>
                   )}
+                  </div>
                 </div>
               );
             })}
@@ -3246,6 +3331,28 @@ export function OwnerBusRoutesManager({
                 </div>
               )}
             </div>
+
+            {/* v42j: Route-level return-leg stand / counter override */}
+            <RouteStandOverrideCard
+              parentStandLabel={parentVehicle?.stand_locality || null}
+              value={{
+                originStandId: routeForm.origin_stand_id,
+                originCounterListingId: routeForm.origin_counter_listing_id,
+                allowOriginCounterStaffOps: routeForm.allow_origin_counter_staff_ops,
+                counterCommissionType: routeForm.counter_commission_type,
+                counterCommissionValue: routeForm.counter_commission_value,
+              }}
+              onChange={(next) =>
+                setRouteForm((p) => ({
+                  ...p,
+                  origin_stand_id: next.originStandId,
+                  origin_counter_listing_id: next.originCounterListingId,
+                  allow_origin_counter_staff_ops: next.allowOriginCounterStaffOps,
+                  counter_commission_type: next.counterCommissionType,
+                  counter_commission_value: next.counterCommissionValue,
+                }))
+              }
+            />
           </div>
         )}
 
@@ -3910,6 +4017,11 @@ export function OwnerBusRoutesManager({
         }
         title="Add Default Departure Time"
         testId="route-default-time-picker"
+      />
+      <TicketStubPrintModal
+        open={Boolean(printStub)}
+        ticket={printStub}
+        onClose={() => setPrintStub(null)}
       />
     </div>
   );

@@ -1281,7 +1281,7 @@ export function PartnerOnboardingClient({
     const missingRequired = trackMeta.kycDocs.filter(
       (req) =>
         req.required &&
-        !(isStreamlinedDriverApply && req.docType === 'gov_id') &&
+        !(isAlreadyKycVerified && req.docType === 'gov_id') &&
         !stagedFiles[req.docType]?.file &&
         !uploadedDocs[req.docType]?.storage_path
     );
@@ -2626,19 +2626,19 @@ export function PartnerOnboardingClient({
             </span>
           </div>
 
-          {isStreamlinedDriverApply && (
+          {isAlreadyKycVerified && (
             <div
               data-testid="driver-kyc-identity-verified-pill"
               className="inline-flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
             >
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>✓ Identity verified via existing partner KYC (Aadhaar / PAN skipped)</span>
+              <span>✓ Identity Verified via existing partner KYC (Aadhaar / PAN skipped)</span>
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {trackMeta.kycDocs
-              .filter((req) => !(isStreamlinedDriverApply && req.docType === 'gov_id'))
+              .filter((req) => !(isAlreadyKycVerified && req.docType === 'gov_id'))
               .map((req) => {
               const staged = stagedFiles[req.docType];
               const uploaded = uploadedDocs[req.docType];

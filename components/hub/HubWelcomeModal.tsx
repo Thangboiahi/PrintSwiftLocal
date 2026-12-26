@@ -67,6 +67,7 @@ export function HubWelcomeModal() {
     pathname.startsWith('/auth') ||
     pathname.startsWith('/onboarding') ||
     pathname.startsWith('/q/') ||
+    pathname.startsWith('/stand/') ||
     pathname.startsWith('/track');
 
   useEffect(() => {

@@ -40,7 +40,8 @@ export type QrKitTemplateKey =
   | 'signboard'
   | 'colony_layout'
   | 'status_slots'
-  | 'civic_notice_board';
+  | 'civic_notice_board'
+  | 'public_stand_poster';
 
 export interface QrKitResourceOption {
   id: string;
@@ -81,10 +82,12 @@ const TEMPLATES: Record<TemplateKey, TemplateDef> = {
   colony_layout: { key: 'colony_layout', label: 'Colony Layout Map', headline: 'Explore colony plots on satellite map', sub: 'Plot sizes, prices & live availability', accent: '#047857' },
   status_slots: { key: 'status_slots', label: 'WhatsApp Status · open slots', headline: 'Open slots', sub: 'Scan or tap the link to book', accent: '#047857' },
   civic_notice_board: { key: 'civic_notice_board', label: 'Civic Notice Board', headline: 'Scan for official info', sub: 'Helplines, timings, documents & alerts', accent: '#0F766E' },
+  public_stand_poster: { key: 'public_stand_poster', label: 'Public Stand Poster', headline: 'Scan for live departures', sub: 'Taxis, sumos & buses leaving from this stand', accent: '#0F766E' },
 };
 
 function templatesFor(vertical: string | null | undefined): TemplateKey[] {
   const v = String(vertical || '').toLowerCase();
+  if (v === 'public_stand' || v === 'transport_stand') return ['public_stand_poster'];
   if (v.includes('civic') || v.includes('public_govt')) return ['civic_notice_board', 'storefront'];
   if (v.includes('restaurant') || v.includes('food')) return ['table_tent', 'storefront', 'review_card'];
   if (v.includes('print')) return ['print_drop', 'storefront', 'review_card'];
@@ -108,6 +111,8 @@ function intentFor(template: TemplateKey, listingId: string, table?: number): Sc
       return { kind: 'listing', listingId, tab: 'layout' };
     case 'civic_notice_board':
       return { kind: 'civic', listingId };
+    case 'public_stand_poster':
+      return { kind: 'stand', slug: listingId };
     default:
       return { kind: 'listing', listingId };
   }

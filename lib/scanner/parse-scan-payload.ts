@@ -33,6 +33,7 @@ export type ScanFormat =
 
 export type ScanIntent =
   | { kind: 'listing'; listingId: string; tab?: 'tour' | 'layout' | null }
+  | { kind: 'stand'; slug: string }
   | { kind: 'civic'; listingId: string }
   | { kind: 'table'; listingId: string; table: string }
   | { kind: 'review'; listingId: string; receiptCode: string | null }
@@ -68,6 +69,7 @@ export interface ParsedScan {
 
 export const SCAN_INTENT_LABELS: Record<ScanIntentKind, string> = {
   listing: 'Storefront',
+  stand: 'Transport Stand',
   civic: 'Civic Notice Board',
   table: 'Table QR',
   review: 'Review',
@@ -189,6 +191,8 @@ export function parseQPath(pathname: string, search = ''): ScanIntent | null {
       const tab = rawT === 'tour' || rawT === 'layout' ? rawT : null;
       return tab ? { kind: 'listing', listingId: a, tab } : { kind: 'listing', listingId: a };
     }
+    case 's':
+      return a ? { kind: 'stand', slug: a.toLowerCase() } : null;
     case 'c':
       return isUuid(a) ? { kind: 'civic', listingId: a.toLowerCase() } : null;
     case 't':
@@ -224,6 +228,8 @@ export function intentToAppPath(intent: ScanIntent): string | null {
   switch (intent.kind) {
     case 'listing':
       return `/q/l/${enc(intent.listingId)}${intent.tab ? `?t=${enc(intent.tab)}` : ''}`;
+    case 'stand':
+      return `/q/s/${enc(intent.slug)}`;
     case 'civic':
       return `/q/c/${enc(intent.listingId)}`;
     case 'table':

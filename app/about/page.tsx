@@ -98,9 +98,10 @@ export default function AboutPage() {
               In-App Map &amp; Shared Stands
             </h2>
             <p className="text-xs leading-relaxed text-[var(--ps-text-muted)]">
-              Explore {localityPreview} with live in-app directions, clustered
-              public vehicle stands (Tuibong, Lamka Bazar, New Lamka), and
-              intercity waypoint fares.
+              Explore {localityPreview} with live in-app directions, public
+              vehicle stand pages (Tuibong, Lamka Bazar, New Lamka), verified
+              booking counters, intercity waypoint fares, and printable ticket
+              stubs.
             </p>
           </div>
 

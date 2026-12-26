@@ -1922,7 +1922,7 @@ export const GUIDE_REGISTRY_MAP: Record<GuideRoleId, GuideRoleDefinition> = {
         id: 'bus-faq-shared-stand',
         question: 'How do shared vehicle stands, booking counters, and bulk schedules work?',
         answer:
-          'Choose Independent Pin, Public Stand (e.g. Tuibong Stand, Lamka Bazar Stand), or an opt-in Booking Counter. Explore clusters 2+ vehicles at the same stand into one clean pin. Use Bulk Generate on any route to schedule 7/14/30 days of departures—and linked return legs—in one tap.',
+          'Choose Independent Pin, Public Stand (e.g. Tuibong Stand, Lamka Bazar Stand — each with its own live /stand/[slug] departure page & QR poster), or a verified Booking Counter (turn on "Acts as a Ticket / Travel Booking Counter" in My Businesses). Return legs can override their own origin stand or counter. Use Bulk Generate for multi-time recurring schedules, settle partner cash via owner-confirmed Mark Settled, and print 58mm/80mm thermal ticket stubs with boarding QR codes.',
         keywords: ['shared stand', 'stand', 'tuibong', 'booking counter', 'bulk', 'schedule', 'waypoints', 'return leg'],
         deepLinkUrl: '/explore?vertical=vehicle_fleet',
         deepLinkLabel: 'Explore Vehicle Stands',
