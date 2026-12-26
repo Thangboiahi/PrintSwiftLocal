@@ -65,11 +65,14 @@ interface TodayCollectionRow {
 export function PartnerVehiclesBoard({
   counterListingIds,
   isStaffMode = false,
+  showVehicleOwnerSummary = false,
 }: {
   counterListingIds: string[];
   isStaffMode?: boolean;
+  showVehicleOwnerSummary?: boolean;
 }) {
   const [mounted, setMounted] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [vehicles, setVehicles] = useState<PartnerVehicleRow[]>([]);
   const [cashSummaries, setCashSummaries] = useState<PartnerCashSummaryRow[]>([]);
   const [todayCollections, setTodayCollections] = useState<TodayCollectionRow[]>([]);
@@ -110,7 +113,7 @@ export function PartnerVehiclesBoard({
   }, [inviteOpen]);
 
   const load = useCallback(async () => {
-    if (!isSupabaseConfigured() || counterListingIds.length === 0) {
+    if (!isSupabaseConfigured() || (counterListingIds.length === 0 && !showVehicleOwnerSummary)) {
       setVehicles([]);
       setCashSummaries([]);
       setTodayCollections([]);
@@ -118,36 +121,47 @@ export function PartnerVehiclesBoard({
       return;
     }
 
+    const { data: userRes } = await supabase.auth.getUser();
+    const uid = userRes?.user?.id ?? null;
+    setCurrentUserId(uid);
+
+    const hasCounters = counterListingIds.length > 0;
     const [vehRes, routeRes, cashRes, todayRes] = await Promise.all([
-      supabase
-        .from('vehicle_listings')
-        .select(
-          'id, title, vehicle_category, vehicle_reg_no, counter_listing_id, counter_link_status, allow_counter_staff_ops, total_seats, listings:counter_listing_id(title)'
-        )
-        .in('counter_listing_id', counterListingIds)
-        .in('counter_link_status', ['pending_counter_confirm', 'confirmed_by_counter'])
-        .eq('is_active', true)
-        .order('title'),
-      supabase
-        .from('bus_routes')
-        .select(
-          'id, route_name, origin_counter_listing_id, allow_origin_counter_staff_ops, total_seats, vehicle_listing_id'
-        )
-        .in('origin_counter_listing_id', counterListingIds)
-        .eq('is_active', true),
+      hasCounters
+        ? supabase
+            .from('vehicle_listings')
+            .select(
+              'id, title, vehicle_category, vehicle_reg_no, counter_listing_id, counter_link_status, allow_counter_staff_ops, total_seats, listings:counter_listing_id(title)'
+            )
+            .in('counter_listing_id', counterListingIds)
+            .in('counter_link_status', ['pending_counter_confirm', 'confirmed_by_counter'])
+            .eq('is_active', true)
+            .order('title')
+        : Promise.resolve({ data: [] }),
+      hasCounters
+        ? supabase
+            .from('bus_routes')
+            .select(
+              'id, route_name, origin_counter_listing_id, allow_origin_counter_staff_ops, total_seats, vehicle_listing_id'
+            )
+            .in('origin_counter_listing_id', counterListingIds)
+            .eq('is_active', true)
+        : Promise.resolve({ data: [] }),
       supabase.rpc('get_counter_cash_summary', {
-        p_counter_listing_id: counterListingIds[0] || null,
+        p_counter_listing_id: hasCounters ? counterListingIds[0] : null,
       }),
-      (() => {
-        const todayStart = new Date();
-        todayStart.setHours(0, 0, 0, 0);
-        return supabase
-          .from('bus_ticket_bookings')
-          .select('total_fare_inr, payment_method, sold_by_counter_listing_id')
-          .in('sold_by_counter_listing_id', counterListingIds)
-          .gte('created_at', todayStart.toISOString())
-          .limit(100);
-      })(),
+      hasCounters
+        ? (() => {
+            const todayStart = new Date();
+            todayStart.setHours(0, 0, 0, 0);
+            return supabase
+              .from('bus_ticket_bookings')
+              .select('total_fare_inr, offline_payment_method, sold_by_counter_listing_id')
+              .in('sold_by_counter_listing_id', counterListingIds)
+              .gte('created_at', todayStart.toISOString())
+              .limit(100);
+          })()
+        : Promise.resolve({ data: [] }),
     ]);
 
     const seenVeh = new Set<string>();
@@ -203,7 +217,7 @@ export function PartnerVehiclesBoard({
       let upiInr = 0;
       for (const b of todayRes.data as Array<Record<string, unknown>>) {
         const amt = Number(b.total_fare_inr || 0);
-        const method = String(b.payment_method || '').toLowerCase();
+        const method = String(b.offline_payment_method || '').toLowerCase();
         if (method.includes('upi') || method.includes('online')) upiInr += amt;
         else cashInr += amt;
       }
@@ -267,7 +281,7 @@ export function PartnerVehiclesBoard({
       });
     }
     setLiveByVehicle(map);
-  }, [counterListingIds]);
+  }, [counterListingIds, showVehicleOwnerSummary]);
 
   useEffect(() => {
     void load();
@@ -380,7 +394,19 @@ export function PartnerVehiclesBoard({
     }
   };
 
-  if (counterListingIds.length === 0) return null;
+  if (counterListingIds.length === 0 && (!showVehicleOwnerSummary || cashSummaries.length === 0)) {
+    return null;
+  }
+
+  const hasCounters = counterListingIds.length > 0;
+  if (
+    isStaffMode &&
+    vehicles.length === 0 &&
+    todayCollections.length === 0 &&
+    cashSummaries.length === 0
+  ) {
+    return null;
+  }
 
   const pending = vehicles.filter((v) => v.counter_link_status === 'pending_counter_confirm');
   const confirmed = vehicles.filter((v) => v.counter_link_status === 'confirmed_by_counter');
@@ -398,13 +424,15 @@ export function PartnerVehiclesBoard({
         <div className="flex items-center gap-2">
           <Bus className="h-4 w-4 text-[var(--ps-accent)]" />
           <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
-            Counter Departures Board
+            {hasCounters ? 'Counter Departures Board' : 'Partner Counter Cash & Commission'}
           </h3>
-          <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--ps-text)]">
-            {confirmed.length} linked
-          </span>
+          {hasCounters && (
+            <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--ps-text)]">
+              {confirmed.length} linked
+            </span>
+          )}
         </div>
-        {!isStaffMode && (
+        {!isStaffMode && hasCounters && (
           <button
             type="button"
             onClick={() => setInviteOpen(true)}
@@ -448,10 +476,17 @@ export function PartnerVehiclesBoard({
           className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-3 space-y-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
-              <Wallet className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-              <span>Partner Cash &amp; Commission</span>
-            </p>
+            {hasCounters ? (
+              <p className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
+                <Wallet className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Partner Cash &amp; Commission</span>
+              </p>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--ps-text-muted)]">
+                <Wallet className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Summary across partner counters</span>
+              </span>
+            )}
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold tabular-nums text-[var(--ps-text-muted)]">
               <span>Gross ₹{totalGross.toLocaleString('en-IN')}</span>
               <span>· Comm. ₹{totalComm.toLocaleString('en-IN')}</span>
@@ -476,16 +511,18 @@ export function PartnerVehiclesBoard({
                     {row.unsettled_count}
                   </p>
                 </div>
-                {!isStaffMode && row.unsettled_count > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSettleTarget(row)}
-                    data-testid={`mark-settled-btn-${row.vehicle_owner_id}`}
-                    className="inline-flex min-h-[38px] items-center rounded-lg bg-[var(--ps-accent)] px-3 text-[11px] font-extrabold text-[var(--ps-accent-fg)] cursor-pointer"
-                  >
-                    Mark Settled
-                  </button>
-                )}
+                {!isStaffMode &&
+                  row.unsettled_count > 0 &&
+                  currentUserId === row.vehicle_owner_id && (
+                    <button
+                      type="button"
+                      onClick={() => setSettleTarget(row)}
+                      data-testid={`mark-settled-btn-${row.vehicle_owner_id}`}
+                      className="inline-flex min-h-[44px] items-center rounded-lg bg-[var(--ps-accent)] px-3.5 text-[11px] font-extrabold text-[var(--ps-accent-fg)] cursor-pointer"
+                    >
+                      Mark Settled
+                    </button>
+                  )}
               </div>
             ))}
           </div>
@@ -539,7 +576,7 @@ export function PartnerVehiclesBoard({
         </div>
       )}
 
-      {confirmed.length === 0 && pending.length === 0 && (
+      {hasCounters && confirmed.length === 0 && pending.length === 0 && (
         <p className="text-xs text-[var(--ps-text-muted)] py-2">
           No partner vehicles linked yet. Invite an operator by vehicle title or registration number.
         </p>

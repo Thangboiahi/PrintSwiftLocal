@@ -121,6 +121,7 @@ import {
   type StandLocationOptionMeta,
   type StandMode,
 } from '@/components/vehicles/StandCounterPicker';
+import { PartnerVehiclesBoard } from '@/components/vehicles/PartnerVehiclesBoard';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
 import { toast } from '@/components/ui/ToastProvider';
 
@@ -2099,6 +2100,11 @@ export function VehicleFleetCalendarManager({
           </div>
         );
       })()}
+
+      {/* v42k: Vehicle Owner partner counter cash & settlement strip */}
+      {viewMode !== 'calendar' && (
+        <PartnerVehiclesBoard counterListingIds={[]} showVehicleOwnerSummary={true} />
+      )}
 
       {/* Internal tabs when used inside OwnerWorkspace */}
       {viewMode === 'both' && (

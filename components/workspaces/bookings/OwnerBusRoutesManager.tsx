@@ -2254,17 +2254,21 @@ export function OwnerBusRoutesManager({
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const matchedSch = schedules.find((s) => s.id === t.schedule_id);
+                        const depRaw = t.departure_time || matchedSch?.departure_time || '';
                         setPrintStub({
                           ticketCode: t.booking_code,
                           boardingOtp: null,
-                          routeName: t.route_name || 'Scheduled Departure',
-                          vehicleTitle: t.operator_name || null,
-                          vehicleId: t.vehicle_listing_id || null,
-                          travelDate: t.travel_date || '',
-                          departureTime: t.departure_time
-                            ? formatClockTime12h(t.departure_time)
-                            : '',
+                          routeName:
+                            t.route_name ||
+                            routes.find((r) => r.id === (t.route_id || matchedSch?.route_id))?.route_name ||
+                            'Scheduled Departure',
+                          vehicleTitle: t.operator_name || parentVehicle?.title || null,
+                          vehicleRegNo: matchedSch?.vehicle_reg_no || null,
+                          vehicleId: t.vehicle_listing_id || matchedSch?.vehicle_listing_id || null,
+                          travelDate: t.travel_date || matchedSch?.travel_date || '',
+                          departureTime: depRaw ? formatClockTime12h(depRaw) : '',
                           passengerName: t.passenger_name || null,
                           seats: Array.isArray(t.seat_numbers) ? t.seat_numbers : [],
                           boardingPoint: t.boarding_point || null,
@@ -2274,8 +2278,8 @@ export function OwnerBusRoutesManager({
                             t.status === 'confirmed' || t.status === 'boarded'
                               ? Number(t.total_fare_inr || 0)
                               : 0,
-                        })
-                      }
+                        });
+                      }}
                       aria-label={`Print ticket stub for ${t.booking_code}`}
                       data-testid={`manifest-print-stub-${t.booking_code}`}
                       className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"

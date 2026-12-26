@@ -8,6 +8,11 @@ coverage/
 !.env.example
 
 test-results/
+playwright-report/
+final_step_*.png
+v4*.png
+*.screenshot.png
+tmp_*.mjs
 
 # Local agent tooling
 .claude/
