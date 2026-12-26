@@ -53,6 +53,7 @@ export interface PublishDepartureModalProps {
   initialMode?: PublishDepartureMode;
   initialRouteId?: string;
   initialStartDate?: string;
+  initialRangePreset?: '7' | '14' | '30' | 'custom';
   routes: BusRouteRecord[];
   schedules: BusScheduleRecord[];
   parentVehicle?: {
@@ -207,6 +208,7 @@ export function PublishDepartureModal({
   initialMode = 'single',
   initialRouteId,
   initialStartDate,
+  initialRangePreset = '14',
   routes,
   schedules,
   parentVehicle,
@@ -217,11 +219,12 @@ export function PublishDepartureModal({
 }: PublishDepartureModalProps) {
   const [mode, setMode] = useState<PublishDepartureMode>(initialMode);
   const [routeId, setRouteId] = useState<string>('');
+  const [isRoutePickerOpen, setIsRoutePickerOpen] = useState<boolean>(false);
   const [selectedDates, setSelectedDates] = useState<string[]>([todayYmd]);
   const [dateToAdd, setDateToAdd] = useState<string>(todayYmd);
   const [startDate, setStartDate] = useState<string>(todayYmd);
   const [endDate, setEndDate] = useState<string>(addDaysYmd(todayYmd, 13));
-  const [activeRangePreset, setActiveRangePreset] = useState<'7' | '14' | '30' | 'custom'>('14');
+  const [activeRangePreset, setActiveRangePreset] = useState<'7' | '14' | '30' | 'custom'>(initialRangePreset);
   const [weekdays, setWeekdays] = useState<number[]>([1, 2, 3, 4, 5, 6]);
   const [departureTimes, setDepartureTimes] = useState<string[]>(['06:30']);
   const [skipDates, setSkipDates] = useState<string[]>([]);
@@ -288,7 +291,9 @@ export function PublishDepartureModal({
       const initTimes = getRouteDefaultTimes(rt);
       const initWeekdays = getRouteDefaultWeekdays(rt);
       const initReg = defaultRegNoForRoute(rt);
-      const initEnd = addDaysYmd(clampedStart, 13);
+      const presetDays =
+        initialRangePreset === '7' ? 6 : initialRangePreset === '30' ? 29 : 13;
+      const initEnd = addDaysYmd(clampedStart, presetDays);
       const initRetRoute = rt?.return_route_id
         ? routes.find((r) => r.id === rt.return_route_id) || null
         : null;
@@ -296,11 +301,12 @@ export function PublishDepartureModal({
 
       setMode(initialMode);
       setRouteId(rt?.id || '');
+      setIsRoutePickerOpen(false);
       setSelectedDates([clampedStart]);
       setDateToAdd(clampedStart);
       setStartDate(clampedStart);
       setEndDate(initEnd);
-      setActiveRangePreset('14');
+      setActiveRangePreset(initialRangePreset);
       setWeekdays(initWeekdays);
       setDepartureTimes(initTimes);
       setSelectedRunIdx(0);
@@ -353,7 +359,16 @@ export function PublishDepartureModal({
       initialSnapshotRef.current = JSON.stringify(snap);
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, initialMode, initialRouteId, initialStartDate, routes, todayYmd, defaultRegNoForRoute]);
+  }, [
+    isOpen,
+    initialMode,
+    initialRouteId,
+    initialStartDate,
+    initialRangePreset,
+    routes,
+    todayYmd,
+    defaultRegNoForRoute,
+  ]);
 
   const effectiveFareDelta = useMemo(() => {
     const raw = Math.abs(Number(fareDeltaValue || 0));
@@ -770,6 +785,22 @@ export function PublishDepartureModal({
         );
       }
 
+      // v42n: silently auto-remember last-used schedule onto bus_routes (no Route modal overlap)
+      try {
+        const cleanTimes = Array.from(new Set(departureTimes.map((t) => t.slice(0, 5)))).sort();
+        const rememberPatch: Record<string, unknown> = {
+          default_departure_times: cleanTimes.length > 0 ? cleanTimes : ['06:30'],
+        };
+        if (mode === 'bulk' && weekdays.length > 0) {
+          rememberPatch.default_operating_weekdays = Array.from(new Set(weekdays)).sort(
+            (a, b) => a - b
+          );
+        }
+        void supabase.from('bus_routes').update(rememberPatch).eq('id', selectedRoute.id);
+      } catch {
+        // Best-effort convenience update only; never block publish completion
+      }
+
       await onPublished();
       onClose();
     } catch (err) {
@@ -855,10 +886,62 @@ export function PublishDepartureModal({
           })}
         </div>
 
-        {/* Route Selector + TRUE Route Summary Pill */}
-        <div className="space-y-2">
+        {/* v42n: Single Deduplicated Route Summary Selector Card */}
+        <div className="space-y-1.5">
+          {selectedRoute ? (
+            <div
+              data-testid="publish-route-summary-card"
+              className="flex items-start justify-between gap-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/80 px-3.5 py-2.5 text-[11px] text-[var(--ps-text-muted)]"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <BusFront className="h-4 w-4 shrink-0 text-[var(--ps-accent)] mt-0.5" />
+                <div className="min-w-0 leading-snug space-y-0.5">
+                  <div className="font-extrabold text-xs text-[var(--ps-text)] truncate">
+                    {selectedRoute.route_name}
+                  </div>
+                  <div className="leading-snug">
+                    {vehicleRegNo || parentVehicle?.vehicle_reg_no ? (
+                      <>
+                        <span className="font-mono font-bold text-[var(--ps-text)]">
+                          {vehicleRegNo || parentVehicle?.vehicle_reg_no}
+                        </span>
+                        {' · '}
+                      </>
+                    ) : null}
+                    <strong className="text-[var(--ps-text)]">{trueSeatCount} seats</strong>{' '}
+                    ({seatModeLabel}) · {formatDurationCompact(selectedRoute.estimated_duration_mins)} ·{' '}
+                    <strong className="text-[var(--ps-text)]">{routeFareRange.fullLabel}</strong>
+                  </div>
+                </div>
+              </div>
+              {routes.length > 1 && (
+                <button
+                  type="button"
+                  data-testid="publish-route-change-btn"
+                  onClick={() => setIsRoutePickerOpen(true)}
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 transition-colors cursor-pointer"
+                >
+                  <span>Change</span>
+                  <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              data-testid="publish-route-change-btn"
+              onClick={() => setIsRoutePickerOpen(true)}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text-muted)] cursor-pointer"
+            >
+              <span>Choose a saved route *</span>
+              <ChevronDown className="h-4 w-4 shrink-0" />
+            </button>
+          )}
           <CustomSelectModal
-            label="Select Route *"
+            hideTrigger
+            isOpen={isRoutePickerOpen}
+            onOpenChange={setIsRoutePickerOpen}
+            label="Select Route"
             value={routeId}
             onChange={handleSelectRoute}
             options={routeOptions}
@@ -867,39 +950,6 @@ export function PublishDepartureModal({
           />
           {showErr('routeId') && (
             <p className="text-[11px] font-semibold text-rose-500">{fieldErrors.routeId}</p>
-          )}
-
-          {selectedRoute && (
-            <div
-              data-testid="publish-route-summary-pill"
-              className="flex items-start gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/80 px-3 py-2.5 text-[11px] text-[var(--ps-text-muted)]"
-            >
-              <BusFront className="h-4 w-4 shrink-0 text-[var(--ps-accent)] mt-0.5" />
-              <div className="min-w-0 leading-snug space-y-0.5">
-                <div className="font-extrabold text-[var(--ps-text)] truncate">
-                  {selectedRoute.route_name}
-                </div>
-                <div>
-                  {parentVehicle?.title || selectedRoute.vehicle_title || 'Linked Vehicle'}
-                  {vehicleRegNo || parentVehicle?.vehicle_reg_no ? (
-                    <>
-                      {' '}
-                      ·{' '}
-                      <span className="font-mono font-bold text-[var(--ps-text)]">
-                        {vehicleRegNo || parentVehicle?.vehicle_reg_no}
-                      </span>
-                    </>
-                  ) : null}
-                  {' '}
-                  ·{' '}
-                  <strong className="text-[var(--ps-text)]">
-                    {trueSeatCount} seats
-                  </strong>{' '}
-                  ({seatModeLabel}) · {formatDurationCompact(selectedRoute.estimated_duration_mins)} ·{' '}
-                  <strong className="text-[var(--ps-text)]">{routeFareRange.fullLabel}</strong>
-                </div>
-              </div>
-            </div>
           )}
         </div>
 

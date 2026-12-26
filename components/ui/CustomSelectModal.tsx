@@ -31,6 +31,10 @@ export interface CustomSelectModalProps {
   triggerClassName?: string;
   /** v26b: keep `label` for the sheet title / aria but don't render it visibly (parent renders its own label) */
   hideLabel?: boolean;
+  /** v42n: optional controlled mode so callers can render a custom compact trigger button */
+  isOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }
 
 /**
@@ -50,9 +54,17 @@ export function CustomSelectModal({
   className = '',
   triggerClassName = '',
   hideLabel = false,
+  isOpen: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
 }: CustomSelectModalProps) {
   const isMounted = useHydrated();
-  const [isOpen, setIsOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setIsOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
 
   useModalLock(isOpen, () => setIsOpen(false));
 
@@ -73,6 +85,7 @@ export function CustomSelectModal({
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   const handleSelectOption = (nextValue: string) => {
@@ -81,8 +94,8 @@ export function CustomSelectModal({
   };
 
   return (
-    <div className={`w-full ${className}`.trim()}>
-      {label && !hideLabel && (
+    <div className={hideTrigger ? '' : `w-full ${className}`.trim()}>
+      {!hideTrigger && label && !hideLabel && (
         <label
           htmlFor={id}
           className="block text-xs font-semibold text-[var(--ps-text)] mb-1.5"
@@ -92,6 +105,7 @@ export function CustomSelectModal({
       )}
 
       {/* Interactive Trigger Button mimicking a select input */}
+      {!hideTrigger && (
       <button
         id={id}
         type="button"
@@ -122,8 +136,7 @@ export function CustomSelectModal({
           }`}
         />
       </button>
-
-      {/* Universal Centered Modal (Portaled to document.body at z-[1200] backdrop / z-[1210] dialog — strictly above AuthModal & all drawers) */}
+      )}{/* Universal Centered Modal (Portaled to document.body at z-[1200] backdrop / z-[1210] dialog — strictly above AuthModal & all drawers) */}
       {isMounted &&
         typeof document !== 'undefined' &&
         createPortal(

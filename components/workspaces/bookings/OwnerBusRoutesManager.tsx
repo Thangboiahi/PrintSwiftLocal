@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Armchair,
   ArrowLeft,
   ArrowLeftRight,
@@ -14,6 +15,7 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  ExternalLink,
   KeyRound,
   Loader2,
   Lock,
@@ -37,7 +39,6 @@ import {
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
 import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
-import { CustomTimePicker } from '@/components/ui/CustomTimePicker';
 import { FormModal } from '@/components/ui/FormModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
@@ -47,7 +48,11 @@ import {
   type DelegatedDriverOption,
   type PublishDepartureMode,
 } from '@/components/workspaces/bookings/PublishDepartureModal';
-import { addDaysYmd, getEffectiveRouteSeatCount } from '@/lib/bookings/schedule-time';
+import {
+  addDaysYmd,
+  formatDurationCompact,
+  getEffectiveRouteSeatCount,
+} from '@/lib/bookings/schedule-time';
 import { DoorstepPolicyCards } from '@/components/workspaces/bookings/DoorstepPolicyCards';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
 import { LiveTripBroadcastButton } from '@/components/workspaces/shared/LiveTripBroadcastButton';
@@ -216,8 +221,8 @@ export function OwnerBusRoutesManager({
     mode: PublishDepartureMode;
     routeId?: string;
     initialStartDate?: string;
+    initialRangePreset?: '7' | '14' | '30' | 'custom';
   }>({ open: false, mode: 'single' });
-  const [isAddDefaultTimeOpen, setIsAddDefaultTimeOpen] = useState(false);
   const [counterPay, setCounterPay] = useState<OfflinePaymentValue>({
     method: 'cash',
     amountPaid: '',
@@ -718,7 +723,7 @@ export function OwnerBusRoutesManager({
     [parentVehicle]
   );
 
-  const openRouteModal = (route?: BusRouteRecord) => {
+  const openRouteModal = (route?: BusRouteRecord, initialStep: RouteModalStepId = 'route') => {
     setNewWaypointName('');
     setNewWaypointOffset('60');
     setNewWaypointFare('');
@@ -727,7 +732,7 @@ export function OwnerBusRoutesManager({
     setNewDroppingName('');
     setNewDroppingLandmark('');
     setEditingWaypointIdx(null);
-    setRouteModalStep('route');
+    setRouteModalStep(initialStep);
     setAttemptedRouteSteps({ route: false, stops: false, seats: false });
     setSubmitAllRouteAttempted(false);
     setTouchedRouteFields({});
@@ -1403,21 +1408,16 @@ export function OwnerBusRoutesManager({
       const cleanWaypoints = routeForm.waypoints.filter(
         (w) => w.stop_name.trim().length > 0
       );
-      const fullPayload = {
+      const fullPayload: Record<string, unknown> = {
         ...basePayload,
         waypoints: cleanWaypoints,
-        default_departure_times:
-          routeForm.default_departure_times.length > 0
-            ? Array.from(new Set(routeForm.default_departure_times)).sort()
-            : ['06:30'],
-        default_operating_weekdays:
-          routeForm.default_operating_weekdays.length > 0
-            ? Array.from(new Set(routeForm.default_operating_weekdays)).sort((a, b) => a - b)
-            : [1, 2, 3, 4, 5, 6],
-        default_turnaround_mins: Math.max(
-          30,
-          Math.min(720, Math.round(Number(routeForm.default_turnaround_mins || 120)))
-        ),
+        ...(!editingRouteId
+          ? {
+              default_departure_times: ['06:30'],
+              default_operating_weekdays: [1, 2, 3, 4, 5, 6],
+              default_turnaround_mins: 120,
+            }
+          : {}),
         reporting_time_mins: Math.max(
           0,
           Math.min(180, Math.round(Number(routeForm.reporting_time_mins || 30)))
@@ -1578,7 +1578,8 @@ export function OwnerBusRoutesManager({
   const openPublishModal = (
     mode: PublishDepartureMode = 'single',
     preselectedRoute?: BusRouteRecord,
-    initialStartDate?: string
+    initialStartDate?: string,
+    initialRangePreset?: '7' | '14' | '30' | 'custom'
   ) => {
     const rt = preselectedRoute || routes[0];
     setPublishModalState({
@@ -1586,6 +1587,7 @@ export function OwnerBusRoutesManager({
       mode,
       routeId: rt?.id,
       initialStartDate,
+      initialRangePreset,
     });
   };
 
@@ -1882,6 +1884,33 @@ export function OwnerBusRoutesManager({
     );
   }, [tickets, ticketSearch]);
 
+  const corridorGroups = useMemo(() => {
+    const seen = new Set<string>();
+    const routeMap = new Map(routes.map((r) => [r.id, r]));
+    const groups: Array<{
+      key: string;
+      outbound: BusRouteRecord;
+      returnLeg: BusRouteRecord | null;
+    }> = [];
+    for (const rt of routes) {
+      if (seen.has(rt.id)) continue;
+      const partner = rt.return_route_id ? routeMap.get(rt.return_route_id) || null : null;
+      if (partner && !seen.has(partner.id)) {
+        const isCurrentReturn =
+          /\(return\)/i.test(rt.route_name) && !/\(return\)/i.test(partner.route_name);
+        const out = isCurrentReturn ? partner : rt;
+        const ret = isCurrentReturn ? rt : partner;
+        seen.add(out.id);
+        seen.add(ret.id);
+        groups.push({ key: out.id, outbound: out, returnLeg: ret });
+      } else {
+        seen.add(rt.id);
+        groups.push({ key: rt.id, outbound: rt, returnLeg: null });
+      }
+    }
+    return groups;
+  }, [routes]);
+
   if (isLoading) {
     return (
       <div className="space-y-3" aria-busy="true" aria-label="Loading bus operations">
@@ -1908,71 +1937,59 @@ export function OwnerBusRoutesManager({
 
   return (
     <div data-testid="owner-bus-routes-manager" className="space-y-5">
-      {/* Header Action Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5">
+      {/* Header Action Strip (v42n: single-row vehicle-neutral, no duplicate Publish button) */}
+      <div
+        data-testid="routes-ops-header"
+        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-3"
+      >
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300">
             <Bus className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <h3 className="text-sm font-extrabold text-[var(--ps-text)] truncate">
-              Inter-City Bus &amp; Counter Operations
+              Routes &amp; Counter Operations
             </h3>
-            <p className="text-[11px] text-[var(--ps-text-muted)]">
-              {routes.length} routes · {schedules.length} upcoming departures ·{' '}
-              {tickets.length} ticket(s)
+            <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+              {corridorGroups.length} {corridorGroups.length === 1 ? 'corridor' : 'corridors'} ·{' '}
+              {schedules.length} upcoming · {tickets.length}{' '}
+              {tickets.length === 1 ? 'ticket' : 'tickets'} ·{' '}
+              {!effectiveFleetEnabled ? (
+                <span className="inline-flex items-center gap-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                  <Lock className="h-3 w-3" /> Locked
+                </span>
+              ) : (
+                <span
+                  data-testid="bus-routes-quota-pill"
+                  className="font-semibold text-[var(--ps-text)]"
+                >
+                  {resolvedFleetLimit === null
+                    ? 'Unlimited'
+                    : `${routes.length}/${resolvedFleetLimit} legs`}
+                </span>
+              )}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            data-testid="bus-routes-quota-pill"
-            className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold ${
-              isRouteCapReached
-                ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-200'
-                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-            }`}
-          >
-            {!effectiveFleetEnabled ? (
-              <>
-                <Lock className="h-3 w-3" />
-                <span>Fleet Routes Locked</span>
-              </>
-            ) : (
-              <span>
-                Routes: {routes.length} /{' '}
-                {resolvedFleetLimit === null ? '∞' : resolvedFleetLimit}
-              </span>
-            )}
-          </span>
+        <div className="flex items-center gap-2 shrink-0">
           {!isStaffMode && (
             <button
               type="button"
               disabled={isRouteCapReached}
               onClick={() => openRouteModal()}
               data-testid="bus-add-route-btn"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              <span>New Bus Route</span>
+              <span>New Route</span>
             </button>
           )}
           <button
             type="button"
-            disabled={routes.length === 0}
-            onClick={() => openPublishModal('single')}
-            data-testid="bus-publish-schedule-btn"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] disabled:opacity-45 cursor-pointer"
-          >
-            <CalendarDays className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-            <span>Publish Departure</span>
-          </button>
-          <button
-            type="button"
             onClick={() => void loadBusOperations()}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] cursor-pointer"
-            aria-label="Refresh bus operations"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer"
+            aria-label="Refresh routes and departures"
           >
             <RefreshCw className="h-4 w-4" />
           </button>
@@ -2001,249 +2018,333 @@ export function OwnerBusRoutesManager({
         </div>
       )}
 
-      {/* SECTION 1: INTER-CITY BUS ROUTES */}
+      {/* SECTION 1: CORRIDORS & ROUTES */}
       <section className="space-y-2.5">
-        <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] flex items-center gap-1.5">
+        <h4
+          data-testid="corridors-section-heading"
+          className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] flex items-center gap-1.5"
+        >
           <Route className="h-3.5 w-3.5" />
-          <span>Configured Routes &amp; Boarding Points ({routes.length})</span>
+          <span>
+            Corridors &amp; Routes ({corridorGroups.length} · {routes.length}{' '}
+            {routes.length === 1 ? 'leg' : 'legs'})
+          </span>
         </h4>
 
         {routes.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-6 text-center space-y-2">
             <p className="text-xs font-bold text-[var(--ps-text)]">
-              No inter-city bus routes configured yet
+              No scheduled routes configured yet
             </p>
             <p className="text-[11px] text-[var(--ps-text-muted)] max-w-md mx-auto">
-              Create your first route (e.g., Lamka → Imphal or Lamka → Aizawl), link Lamka boarding localities, and choose your coach seat layout.
+              Create your first route (e.g., Lamka → Imphal or Lamka → Aizawl), configure stops &amp; doorstep pickup options, and pick your seat layout.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {(() => {
-              const seen = new Set<string>();
-              const routeMap = new Map(routes.map((r) => [r.id, r]));
-              const groups: Array<{
-                key: string;
-                outbound: BusRouteRecord;
-                returnLeg: BusRouteRecord | null;
-              }> = [];
-              for (const rt of routes) {
-                if (seen.has(rt.id)) continue;
-                const partner = rt.return_route_id ? routeMap.get(rt.return_route_id) || null : null;
-                if (partner && !seen.has(partner.id)) {
-                  const isCurrentReturn = /\(return\)/i.test(rt.route_name) && !/\(return\)/i.test(partner.route_name);
-                  const out = isCurrentReturn ? partner : rt;
-                  const ret = isCurrentReturn ? rt : partner;
-                  seen.add(out.id);
-                  seen.add(ret.id);
-                  groups.push({ key: out.id, outbound: out, returnLeg: ret });
-                } else {
-                  seen.add(rt.id);
-                  groups.push({ key: rt.id, outbound: rt, returnLeg: null });
-                }
-              }
+            {corridorGroups.map(({ key, outbound, returnLeg }) => {
+              const selectedLegKey: 'outbound' | 'return' =
+                returnLeg && corridorActiveLeg[key] === 'return' ? 'return' : 'outbound';
+              const rt = selectedLegKey === 'return' && returnLeg ? returnLeg : outbound;
+              const isViewingReturn = selectedLegKey === 'return' && Boolean(returnLeg);
+              const outboundSeatCount = getEffectiveRouteSeatCount(outbound);
+              const returnSeatCount = returnLeg ? getEffectiveRouteSeatCount(returnLeg) : outboundSeatCount;
+              const hasSeatMismatch = Boolean(returnLeg && outboundSeatCount !== returnSeatCount);
+              const activeSeatCount = getEffectiveRouteSeatCount(rt);
+              const seatModeShort = rt.seat_pricing_mode === 'per_person' ? 'Open' : '2D Map';
+              const seatBadgeLabel = `${activeSeatCount} seats · ${seatModeShort}`;
+              const pickupFee = Number(rt.custom_pickup_fee_inr || 0);
+              const dropoffFee = Number(rt.custom_dropoff_fee_inr || 0);
+              const corridorTitle = returnLeg
+                ? `${outbound.origin_city} ↔ ${outbound.destination_city}`
+                : rt.route_name;
+              const orderedStops = buildOrderedRouteStops(rt);
+              const publicVehicleId = rt.vehicle_listing_id || vehicleListingId || '';
+              const durationText = formatDurationCompact(rt.estimated_duration_mins);
+              const deleteLabel = returnLeg
+                ? isViewingReturn
+                  ? 'Delete Return Leg'
+                  : 'Delete Outbound Leg'
+                : 'Delete Route';
 
-              return groups.map(({ key, outbound, returnLeg }) => {
-                const selectedLegKey = returnLeg ? corridorActiveLeg[key] || 'outbound' : 'outbound';
-                const rt = selectedLegKey === 'return' && returnLeg ? returnLeg : outbound;
-                const activeSeatCount = getEffectiveRouteSeatCount(rt);
-                const seatBadgeLabel =
-                  rt.seat_pricing_mode === 'per_person'
-                    ? `${activeSeatCount} seats · Open`
-                    : `${activeSeatCount} seats · 2D Map`;
-                const pickupFee = Number(rt.custom_pickup_fee_inr || 0);
-                const dropoffFee = Number(rt.custom_dropoff_fee_inr || 0);
-                const corridorTitle = returnLeg
-                  ? `${outbound.origin_city} ↔ ${outbound.destination_city}`
-                  : rt.route_name;
+              return (
+                <div
+                  key={key}
+                  data-testid={`corridor-route-card-${key}`}
+                  className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-2.5 flex flex-col"
+                >
+                  {/* Merged Outbound | Return Switcher when paired */}
+                  {returnLeg && (
+                    <div className="flex items-center justify-between gap-2">
+                      <div
+                        className="grid grid-cols-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5 flex-1 max-w-[260px]"
+                        role="tablist"
+                        aria-label={`Corridor direction for ${corridorTitle}`}
+                      >
+                        {(
+                          [
+                            { id: 'outbound', label: 'Outbound (→)' },
+                            { id: 'return', label: 'Return (←)' },
+                          ] as const
+                        ).map((tab) => {
+                          const active = selectedLegKey === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              data-testid={`corridor-leg-tab-${key}-${tab.id}`}
+                              onClick={() =>
+                                setCorridorActiveLeg((prev) => ({ ...prev, [key]: tab.id }))
+                              }
+                              className={`min-h-[34px] rounded-lg px-2 text-[11px] font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
+                                active
+                                  ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-xs'
+                                  : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+                        <ArrowLeftRight className="h-2.5 w-2.5" />
+                        Linked
+                      </span>
+                    </div>
+                  )}
 
-                return (
-                  <div
-                    key={key}
-                    data-testid={`corridor-route-card-${key}`}
-                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-2.5"
-                  >
-                    {/* Merged Outbound | Return Switcher when paired */}
-                    {returnLeg && (
-                      <div className="flex items-center justify-between gap-2">
-                        <div
-                          className="grid grid-cols-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5 flex-1 max-w-[260px]"
-                          role="tablist"
-                          aria-label={`Corridor direction for ${corridorTitle}`}
+                  {/* Seat-Map Drift Alert Strip */}
+                  {hasSeatMismatch && returnLeg && (
+                    <div
+                      data-testid={`corridor-seat-mismatch-${key}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200"
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-semibold min-w-0 truncate">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                          Seat count mismatch (Outbound {outboundSeatCount} · Return {returnSeatCount})
+                        </span>
+                      </span>
+                      {!isStaffMode && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSyncReturnSeatMap(outbound)}
+                          data-testid={`corridor-seat-sync-inline-${key}`}
+                          className="inline-flex min-h-[28px] shrink-0 items-center rounded-lg bg-amber-500/20 px-2 text-[10px] font-extrabold text-amber-900 dark:text-amber-100 hover:bg-amber-500/30 cursor-pointer"
                         >
-                          {(
-                            [
-                              { id: 'outbound', label: 'Outbound (→)' },
-                              { id: 'return', label: 'Return (←)' },
-                            ] as const
-                          ).map((tab) => {
-                            const active = selectedLegKey === tab.id;
-                            return (
-                              <button
-                                key={tab.id}
-                                type="button"
-                                role="tab"
-                                aria-selected={active}
-                                data-testid={`corridor-leg-tab-${key}-${tab.id}`}
-                                onClick={() =>
-                                  setCorridorActiveLeg((prev) => ({ ...prev, [key]: tab.id }))
-                                }
-                                className={`min-h-[34px] rounded-lg px-2 text-[11px] font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
-                                  active
-                                    ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))] shadow-xs'
-                                    : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          Sync →
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Title + Non-redundant Metadata Line + Badges */}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800 dark:text-sky-300">
+                        {BUS_VEHICLE_CATEGORY_LABELS[rt.vehicle_category]}
+                      </span>
+                      <span
+                        data-testid={`corridor-seat-badge-${rt.id}`}
+                        className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]"
+                      >
+                        {seatBadgeLabel}
+                      </span>
+                      {rt.custom_pickup_enabled && (
+                        <span
+                          data-testid={`route-pickup-badge-${rt.id}`}
+                          className="rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]"
+                        >
+                          Home Pickup · {pickupFee > 0 ? `+₹${pickupFee}` : 'Free'}
+                        </span>
+                      )}
+                      {rt.custom_dropoff_enabled && (
+                        <span
+                          data-testid={`route-dropoff-badge-${rt.id}`}
+                          className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text)]"
+                        >
+                          Home Drop · {dropoffFee > 0 ? `+₹${dropoffFee}` : 'Free'}
+                        </span>
+                      )}
+                    </div>
+                    <h5 className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                      {rt.route_name}
+                    </h5>
+                    <p
+                      data-testid={`corridor-meta-line-${rt.id}`}
+                      className="text-xs text-[var(--ps-text-muted)] tabular-nums"
+                    >
+                      {durationText} ·{' '}
+                      <strong className="font-mono text-[var(--ps-text)]">
+                        ₹{rt.base_fare_inr}
+                      </strong>
+                      /{rt.seat_pricing_mode === 'per_person' ? 'person' : 'seat'} ·{' '}
+                      <span className="font-semibold text-[var(--ps-text)]">
+                        {activeSeatCount} seats
+                      </span>{' '}
+                      ({seatModeShort})
+                    </p>
+                  </div>
+
+                  {/* v42n: Sleek Vertical Corridor Stop Timeline (0 dangling → arrows) */}
+                  {orderedStops.length > 0 && (
+                    <div
+                      data-testid={`corridor-stop-timeline-${rt.id}`}
+                      className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 space-y-1.5"
+                    >
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        Route Stops
+                        {Array.isArray(rt.waypoints) && rt.waypoints.length > 0
+                          ? ` (${rt.waypoints.length} via)`
+                          : ''}
+                      </span>
+                      <ol className="relative space-y-1.5 pl-4">
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-[4.5px] top-1.5 bottom-1.5 w-[1.5px] bg-[var(--ps-border)]"
+                        />
+                        {orderedStops.map((st, idx) => {
+                          const isEndpoint = st.kind === 'origin' || st.kind === 'destination';
+                          return (
+                            <li
+                              key={`${st.stop_name}-${idx}`}
+                              className="relative flex items-baseline justify-between gap-2 text-[11px] leading-snug"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`absolute rounded-full ${
+                                  st.kind === 'origin'
+                                    ? '-left-4 top-[4.5px] h-2.5 w-2.5 bg-[var(--ps-accent)] ring-2 ring-[var(--ps-bg)]'
+                                    : st.kind === 'destination'
+                                      ? '-left-4 top-[4.5px] h-2.5 w-2.5 bg-emerald-600 ring-2 ring-[var(--ps-bg)]'
+                                      : '-left-[15px] top-[5.5px] h-2 w-2 bg-[var(--ps-surface)] border-[1.5px] border-[var(--ps-text-muted)]'
+                                }`}
+                              />
+                              <span
+                                className={`min-w-0 truncate ${
+                                  isEndpoint
+                                    ? 'font-extrabold text-[var(--ps-text)]'
+                                    : 'font-semibold text-[var(--ps-text)]/90'
                                 }`}
                               >
-                                {tab.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
-                          <ArrowLeftRight className="h-2.5 w-2.5" />
-                          Linked
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800 dark:text-sky-300">
-                            {BUS_VEHICLE_CATEGORY_LABELS[rt.vehicle_category]}
-                          </span>
-                          <span
-                            data-testid={`corridor-seat-badge-${rt.id}`}
-                            className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]"
-                          >
-                            {seatBadgeLabel}
-                          </span>
-                          {rt.custom_pickup_enabled && (
-                            <span
-                              data-testid={`route-pickup-badge-${rt.id}`}
-                              className="rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]"
-                            >
-                              Home Pickup · {pickupFee > 0 ? `+₹${pickupFee}` : 'Free'}
-                            </span>
-                          )}
-                          {rt.custom_dropoff_enabled && (
-                            <span
-                              data-testid={`route-dropoff-badge-${rt.id}`}
-                              className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text)]"
-                            >
-                              Home Drop · {dropoffFee > 0 ? `+₹${dropoffFee}` : 'Free'}
-                            </span>
-                          )}
-                        </div>
-                        <h5 className="mt-1 text-sm font-extrabold text-[var(--ps-text)] truncate">
-                          {rt.route_name}
-                        </h5>
-                        <p className="text-xs text-[var(--ps-text-muted)]">
-                          {rt.origin_city} → {rt.destination_city} ·{' '}
-                          <strong className="font-mono text-[var(--ps-text)]">
-                            ₹{rt.base_fare_inr}
-                          </strong>
-                          /{rt.seat_pricing_mode === 'per_person' ? 'person' : 'seat'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {Array.isArray(rt.waypoints) && rt.waypoints.length > 0 && (
-                      <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-2 space-y-1">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                          Ordered Route Stops ({rt.waypoints.length} via)
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1 text-[10px] font-semibold text-[var(--ps-text)]">
-                          {buildOrderedRouteStops(rt).map((st, idx, arr) => (
-                            <React.Fragment key={`${st.stop_name}-${idx}`}>
-                              <span className="rounded bg-[var(--ps-surface)] px-1.5 py-0.5 border border-[var(--ps-border)]">
                                 {st.stop_name}
-                                {st.offset_mins > 0 ? ` (+${st.offset_mins}m)` : ''}
+                              </span>
+                              <span className="shrink-0 font-mono text-[10px] text-[var(--ps-text-muted)] tabular-nums">
+                                {st.offset_mins > 0 ? `+${st.offset_mins}m` : 'Start'}
                                 {st.segment_fare_from_origin_inr && st.kind === 'waypoint'
                                   ? ` · ₹${st.segment_fare_from_origin_inr}`
                                   : ''}
                               </span>
-                              {idx < arr.length - 1 && (
-                                <span className="text-[var(--ps-accent)]">→</span>
-                              )}
-                            </React.Fragment>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </div>
+                  )}
 
-                    {rt.boarding_points.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {rt.boarding_points.map((pt) => (
-                          <span
-                            key={pt.name}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]"
-                          >
-                            <MapPin className="h-2.5 w-2.5 text-[var(--ps-accent)]" />
-                            {pt.name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                  {rt.boarding_points.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {rt.boarding_points.map((pt) => (
+                        <span
+                          key={pt.name}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text)]"
+                        >
+                          <MapPin className="h-2.5 w-2.5 text-[var(--ps-accent)]" />
+                          {pt.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
-                    {/* Single Primary CTA + ActionMenuDropdown */}
-                    <div className="flex items-center gap-2 pt-0.5">
+                  {/* v42n: Clean Action Bar (+ Publish | Edit | More ▾) */}
+                  <div className="flex items-center gap-2 pt-0.5 mt-auto">
+                    <button
+                      type="button"
+                      onClick={() => openPublishModal('single', rt)}
+                      data-testid={`publish-departure-btn-${rt.id}`}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-theme-primary px-3 text-xs font-extrabold text-[hsl(var(--color-primary-foreground))] shadow-xs hover:opacity-95 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0" />
+                      <span>Publish</span>
+                    </button>
+                    {!isStaffMode && (
                       <button
                         type="button"
-                        onClick={() => openPublishModal('single', rt)}
-                        data-testid={`publish-departure-btn-${rt.id}`}
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-theme-primary px-3 text-xs font-extrabold text-[hsl(var(--color-primary-foreground))] shadow-xs hover:opacity-95 cursor-pointer"
+                        onClick={() => openRouteModal(rt)}
+                        data-testid={`corridor-edit-btn-${rt.id}`}
+                        aria-label={`Edit ${isViewingReturn ? 'return' : 'outbound'} leg`}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 transition-colors cursor-pointer"
                       >
-                        <Plus className="h-3.5 w-3.5 shrink-0" />
-                        <span>Publish Departure</span>
+                        <Edit3 className="h-3.5 w-3.5 shrink-0" />
+                        <span>Edit</span>
                       </button>
-                      <ActionMenuDropdown
-                        triggerLabel="More"
-                        testId={`corridor-more-menu-${rt.id}`}
-                        items={[
-                          {
-                            id: 'bulk',
-                            label: 'Publish Recurring / Bulk',
-                            icon: <CalendarDays className="h-3.5 w-3.5" />,
-                            onClick: () => openPublishModal('bulk', rt),
-                          },
-                          ...(!isStaffMode
-                            ? [
-                                {
-                                  id: 'edit',
-                                  label: 'Edit Active Leg',
-                                  icon: <Edit3 className="h-3.5 w-3.5" />,
-                                  onClick: () => openRouteModal(rt),
-                                },
-                                rt.return_route_id
-                                  ? {
-                                      id: 'sync-return',
-                                      label: 'Sync Seat Map to Return Leg',
-                                      icon: <RefreshCw className="h-3.5 w-3.5" />,
-                                      onClick: () => void handleSyncReturnSeatMap(rt),
-                                    }
-                                  : {
-                                      id: 'create-return',
-                                      label: 'Create Return Leg',
-                                      icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
-                                      onClick: () => void handleCreateReturnLeg(rt),
-                                    },
-                                {
-                                  id: 'delete',
-                                  label: 'Delete Leg',
-                                  icon: <Trash2 className="h-3.5 w-3.5" />,
-                                  variant: 'danger' as const,
-                                  onClick: () => void handleDeleteRoute(rt),
-                                },
-                              ]
-                            : []),
-                        ]}
-                      />
-                    </div>
+                    )}
+                    <ActionMenuDropdown
+                      triggerLabel="More"
+                      testId={`corridor-more-menu-${rt.id}`}
+                      items={[
+                        {
+                          id: 'quick-7d',
+                          label: 'Quick Publish Next 7d',
+                          description: 'Recurring schedule preset for next 7 days',
+                          icon: <CalendarDays className="h-3.5 w-3.5" />,
+                          onClick: () => openPublishModal('bulk', rt, undefined, '7'),
+                        },
+                        ...(!isStaffMode
+                          ? [
+                              returnLeg
+                                ? {
+                                    id: 'sync-seat-map',
+                                    label: isViewingReturn
+                                      ? `Copy Outbound (${outboundSeatCount} seats)`
+                                      : `Copy → Return (${outboundSeatCount} seats)`,
+                                    icon: <RefreshCw className="h-3.5 w-3.5" />,
+                                    onClick: () => void handleSyncReturnSeatMap(outbound),
+                                  }
+                                : {
+                                    id: 'create-return',
+                                    label: 'Create Return Leg',
+                                    icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
+                                    onClick: () => void handleCreateReturnLeg(rt),
+                                  },
+                              {
+                                id: 'doorstep',
+                                label: 'Doorstep Pickup & Drop',
+                                icon: <MapPin className="h-3.5 w-3.5" />,
+                                onClick: () => openRouteModal(rt, 'stops'),
+                              },
+                            ]
+                          : []),
+                        ...(publicVehicleId
+                          ? [
+                              {
+                                id: 'view-public',
+                                label: 'View Public Vehicle Page',
+                                icon: <ExternalLink className="h-3.5 w-3.5" />,
+                                href: `/vehicles/${publicVehicleId}`,
+                              },
+                            ]
+                          : []),
+                        ...(!isStaffMode
+                          ? [
+                              {
+                                id: 'delete',
+                                label: deleteLabel,
+                                icon: <Trash2 className="h-3.5 w-3.5" />,
+                                variant: 'danger' as const,
+                                onClick: () => void handleDeleteRoute(rt),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
                   </div>
-                );
-              });
-            })()}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
@@ -2257,7 +2358,7 @@ export function OwnerBusRoutesManager({
 
         {schedules.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
-            No upcoming bus trips scheduled yet. Click &ldquo;Publish Trip&rdquo; above to list a departure.
+            No upcoming departures scheduled yet. Click &ldquo;+ Publish&rdquo; on a route card above to list a departure.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -3041,129 +3142,35 @@ export function OwnerBusRoutesManager({
               )}
             </div>
 
-            {/* v42i: Default Schedule Template (prefills Publish Departure modal) */}
-            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-[11px] font-extrabold text-[var(--ps-text)]">
-                    Default Schedule Template
-                  </h4>
-                  <p className="text-[10px] text-[var(--ps-text-muted)]">
-                    Prefills times, operating days &amp; reporting window whenever you publish departures.
-                  </p>
-                </div>
+            {/* v42n: Compact Reporting Time only (Departure Times & Weekdays live in Publish Departure and auto-remember) */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <label
+                  htmlFor="route-reporting-time-input"
+                  className="block text-[11px] font-extrabold text-[var(--ps-text)]"
+                >
+                  Reporting Time (mins before)
+                </label>
+                <p className="text-[10px] text-[var(--ps-text-muted)]">
+                  Shown on boarding passes. Departure times &amp; weekdays are auto-remembered in Publish.
+                </p>
               </div>
-
-              <div className="space-y-1.5">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  Default Departure Time(s)
+              <div className="relative w-full sm:w-32 shrink-0">
+                <input
+                  id="route-reporting-time-input"
+                  data-testid="route-reporting-time-input"
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={routeForm.reporting_time_mins}
+                  onChange={(e) =>
+                    setRouteForm((p) => ({ ...p, reporting_time_mins: e.target.value }))
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-3 pr-11 text-xs font-bold tabular-nums text-[var(--ps-text)]"
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                  min
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {routeForm.default_departure_times.map((t) => (
-                    <span
-                      key={t}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] tabular-nums"
-                    >
-                      <Clock className="h-3 w-3 text-[var(--ps-accent)]" />
-                      <span>{formatClockTime12h(t)}</span>
-                      {routeForm.default_departure_times.length > 1 && (
-                        <button
-                          type="button"
-                          aria-label={`Remove ${formatClockTime12h(t)}`}
-                          onClick={() =>
-                            setRouteForm((p) => ({
-                              ...p,
-                              default_departure_times: p.default_departure_times.filter(
-                                (x) => x !== t
-                              ),
-                            }))
-                          }
-                          className="ml-0.5 text-[var(--ps-text-muted)] hover:text-rose-500 cursor-pointer"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                  <button
-                    type="button"
-                    data-testid="route-add-default-time-btn"
-                    onClick={() => setIsAddDefaultTimeOpen(true)}
-                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-dashed border-[var(--ps-accent)]/60 bg-[var(--ps-accent-soft)]/50 px-2.5 text-[11px] font-bold text-[var(--ps-accent)] cursor-pointer"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>Add Time</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                  Operating Days
-                </span>
-                <div className="grid grid-cols-7 gap-1">
-                  {(['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const).map((lbl, dow) => {
-                    const active = routeForm.default_operating_weekdays.includes(dow);
-                    return (
-                      <button
-                        key={`${lbl}-${dow}`}
-                        type="button"
-                        onClick={() =>
-                          setRouteForm((p) => {
-                            const exists = p.default_operating_weekdays.includes(dow);
-                            if (exists && p.default_operating_weekdays.length <= 1) return p;
-                            return {
-                              ...p,
-                              default_operating_weekdays: exists
-                                ? p.default_operating_weekdays.filter((d) => d !== dow)
-                                : [...p.default_operating_weekdays, dow].sort((a, b) => a - b),
-                            };
-                          })
-                        }
-                        className={`min-h-[36px] rounded-lg border text-[11px] font-extrabold transition-colors cursor-pointer ${
-                          active
-                            ? 'border-[var(--ps-accent)] bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
-                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                    Reporting Time (mins before)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={180}
-                    value={routeForm.reporting_time_mins}
-                    onChange={(e) =>
-                      setRouteForm((p) => ({ ...p, reporting_time_mins: e.target.value }))
-                    }
-                    className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold tabular-nums text-[var(--ps-text)]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                    Return Turnaround (mins)
-                  </label>
-                  <input
-                    type="number"
-                    min={30}
-                    max={720}
-                    value={routeForm.default_turnaround_mins}
-                    onChange={(e) =>
-                      setRouteForm((p) => ({ ...p, default_turnaround_mins: e.target.value }))
-                    }
-                    className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold tabular-nums text-[var(--ps-text)]"
-                  />
-                </div>
               </div>
             </div>
           </div>
@@ -4293,6 +4300,7 @@ export function OwnerBusRoutesManager({
         initialMode={publishModalState.mode}
         initialRouteId={publishModalState.routeId}
         initialStartDate={publishModalState.initialStartDate}
+        initialRangePreset={publishModalState.initialRangePreset}
         routes={routes}
         schedules={schedules}
         parentVehicle={parentVehicle}
@@ -4304,22 +4312,6 @@ export function OwnerBusRoutesManager({
         isRealHubUuid={isRealHubUuid}
         onNotify={emitNotice}
         onPublished={() => void loadBusOperations()}
-      />
-      <CustomTimePicker
-        hideTrigger
-        isOpen={isAddDefaultTimeOpen}
-        onOpenChange={setIsAddDefaultTimeOpen}
-        value="14:00"
-        onChange={(hhmm) =>
-          setRouteForm((p) => ({
-            ...p,
-            default_departure_times: Array.from(
-              new Set([...p.default_departure_times, hhmm])
-            ).sort(),
-          }))
-        }
-        title="Add Default Departure Time"
-        testId="route-default-time-picker"
       />
       <TicketStubPrintModal
         open={Boolean(printStub)}
