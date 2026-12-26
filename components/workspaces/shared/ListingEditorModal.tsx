@@ -1906,6 +1906,9 @@ export function ListingEditorModal({
       (n) =>
         n.entity_type === 'listing' &&
         n.is_active &&
+        n.slug !== 'inter-city-bus-transport' &&
+        (n.root_key || (!n.parent_id ? n.slug : '')) !== 'vehicle_fleet' &&
+        (n.root_key || (!n.parent_id ? n.slug : '')) !== 'vehicles' &&
         (n.root_key || (!n.parent_id ? n.slug : '')) === vertical
     );
     const rootNode =

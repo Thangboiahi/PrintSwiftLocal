@@ -6,20 +6,36 @@ import {
   ArrowLeftRight,
   BusFront,
   CalendarDays,
+  CalendarOff,
   CalendarRange,
   ChevronDown,
   ChevronUp,
   Clock,
   Info,
+  Plus,
   Sparkles,
+  Tag,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { FormModal } from '@/components/ui/FormModal';
 import { CustomSelectModal, type CustomSelectOption } from '@/components/ui/CustomSelectModal';
 import { CustomDateTimeInput } from '@/components/ui/CustomDateTimeInput';
+import { CustomTimePicker } from '@/components/ui/CustomTimePicker';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
 import { supabase } from '@/lib/supabase/client';
 import { formatClockTime12h, type BusRouteRecord, type BusScheduleRecord } from '@/lib/bookings/bus-types';
+import {
+  addDaysYmd,
+  addMinutesToClock,
+  daysBetweenInclusive,
+  deriveRouteTimeline,
+  formatDurationCompact,
+  getEffectiveRouteSeatCount,
+  getRouteFareRange,
+  isDepartureInPastIst,
+  type FareAdjustmentMode,
+} from '@/lib/bookings/schedule-time';
 
 export type PublishDepartureMode = 'single' | 'bulk';
 
@@ -34,6 +50,7 @@ export interface PublishDepartureModalProps {
   onClose: () => void;
   initialMode?: PublishDepartureMode;
   initialRouteId?: string;
+  initialStartDate?: string;
   routes: BusRouteRecord[];
   schedules: BusScheduleRecord[];
   parentVehicle?: {
@@ -62,100 +79,74 @@ const WEEKDAYS: ReadonlyArray<{ id: number; short: string; label: string }> = [
   { id: 6, short: 'S', label: 'Sat' },
 ];
 
-const BASE_TIME_OPTIONS: CustomSelectOption[] = Array.from({ length: 48 }).map((_, idx) => {
-  const h = Math.floor(idx / 2);
-  const m = idx % 2 === 0 ? 0 : 30;
-  const val = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-  return { value: val, label: formatClockTime12h(val) };
-});
+const BUFFER_PRESETS = [0, 30, 60] as const;
 
-function addDaysYmd(baseYmd: string, days: number): string {
-  const d = new Date(`${baseYmd}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return baseYmd;
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+function normalizeTimeHHMM(raw?: string | null): string {
+  if (!raw) return '06:30';
+  const match = raw.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return '06:30';
+  return `${match[1].padStart(2, '0')}:${match[2]}`;
 }
 
-function daysBetweenInclusive(startYmd: string, endYmd: string): number {
-  const s = new Date(`${startYmd}T00:00:00Z`);
-  const e = new Date(`${endYmd}T00:00:00Z`);
-  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 0;
-  return Math.floor((e.getTime() - s.getTime()) / 86400000) + 1;
+function getRouteDefaultTimes(rt?: BusRouteRecord | null): string[] {
+  const arr = Array.isArray(rt?.default_departure_times)
+    ? rt!.default_departure_times.map(normalizeTimeHHMM).filter(Boolean)
+    : [];
+  if (arr.length > 0) return Array.from(new Set(arr)).sort();
+  return ['06:30'];
 }
 
-function formatDurationCompact(mins?: number | null): string {
-  const m = Math.max(0, Math.round(Number(mins || 0)));
-  if (m === 0) return 'Duration unset';
-  const h = Math.floor(m / 60);
-  const rem = m % 60;
-  if (h === 0) return `${rem}m`;
-  if (rem === 0) return `${h}h`;
-  return `${h}h ${rem}m`;
+function getRouteDefaultWeekdays(rt?: BusRouteRecord | null): number[] {
+  const arr = Array.isArray(rt?.default_operating_weekdays)
+    ? rt!.default_operating_weekdays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    : [];
+  if (arr.length > 0) return Array.from(new Set(arr)).sort((a, b) => a - b);
+  return [1, 2, 3, 4, 5, 6];
 }
 
-function computeArrivalFromDeparture(
-  depHHMM: string,
-  durationMins?: number | null
-): { hhmm: string; dayOffset: number } {
-  const parts = (depHHMM || '06:30').split(':');
-  const h = Number(parts[0] ?? 6);
-  const m = Number(parts[1] ?? 30);
-  const dur = Number.isFinite(Number(durationMins)) && Number(durationMins) > 0
-    ? Math.round(Number(durationMins))
-    : 120;
-  const total = h * 60 + m + dur;
-  const dayOffset = Math.floor(total / 1440);
-  const mod = ((total % 1440) + 1440) % 1440;
-  const ah = Math.floor(mod / 60);
-  const am = mod % 60;
+function suggestReturnClock(
+  rt: BusRouteRecord | null | undefined,
+  outboundHHMM: string,
+  bufferMins: number
+): { timeHHMM: string; dayOffset: 0 | 1 } {
+  const dur = Math.max(15, Number(rt?.estimated_duration_mins || 120));
+  const turn = Math.max(30, Number(rt?.default_turnaround_mins ?? 120));
+  const computed = addMinutesToClock('2026-01-01', outboundHHMM, dur + bufferMins + turn);
   return {
-    hhmm: `${String(ah).padStart(2, '0')}:${String(am).padStart(2, '0')}`,
-    dayOffset,
+    timeHHMM: computed.timeHHMM,
+    dayOffset: computed.dayOffset > 0 ? 1 : 0,
   };
 }
 
-function withDynamicTimeOption(
-  options: CustomSelectOption[],
-  value: string,
-  dayOffset = 0
-): CustomSelectOption[] {
-  const normalized = (value || '').slice(0, 5);
-  if (!normalized || !/^\d{2}:\d{2}$/.test(normalized)) return options;
-  const suffix = dayOffset > 0 ? ` (+${dayOffset}d)` : '';
-  const exists = options.some((o) => o.value === normalized);
-  if (exists && !suffix) return options;
-  if (exists && suffix) {
-    return options.map((o) =>
-      o.value === normalized ? { ...o, label: `${formatClockTime12h(normalized)}${suffix}` } : o
-    );
+function formatShortDate(ymd: string): string {
+  try {
+    const d = new Date(`${ymd}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return ymd;
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  } catch {
+    return ymd;
   }
-  return [
-    ...options,
-    { value: normalized, label: `${formatClockTime12h(normalized)}${suffix}` },
-  ].sort((a, b) => a.value.localeCompare(b.value));
-}
-
-function normalizeTimeHHMM(raw?: string | null): string {
-  if (!raw) return '';
-  return raw.slice(0, 5);
 }
 
 interface SnapshotShape {
   mode: PublishDepartureMode;
   routeId: string;
-  travelDate: string;
+  selectedDates: string;
   startDate: string;
   endDate: string;
   weekdays: string;
-  departureTime: string;
-  arrivalTime: string;
-  fareInr: string;
+  departureTimes: string;
+  skipDates: string;
+  delayBufferMins: number;
+  fareMode: FareAdjustmentMode;
+  fareDeltaValue: string;
+  includeReturn: boolean;
+  returnDepartureTime: string;
+  returnDayOffset: 0 | 1;
   vehicleRegNo: string;
   selectedDriverId: string;
   driverName: string;
   driverPhone: string;
-  includeReturn: boolean;
-  returnDepartureTime: string;
 }
 
 export function PublishDepartureModal({
@@ -163,36 +154,43 @@ export function PublishDepartureModal({
   onClose,
   initialMode = 'single',
   initialRouteId,
+  initialStartDate,
   routes,
   schedules,
   parentVehicle,
   delegatedDrivers = [],
-  hubId,
-  listingId,
-  vehicleListingId,
   todayYmd,
-  isRealHubUuid,
   onNotify,
   onPublished,
 }: PublishDepartureModalProps) {
   const [mode, setMode] = useState<PublishDepartureMode>(initialMode);
   const [routeId, setRouteId] = useState<string>('');
-  const [travelDate, setTravelDate] = useState<string>(todayYmd);
+  const [selectedDates, setSelectedDates] = useState<string[]>([todayYmd]);
+  const [dateToAdd, setDateToAdd] = useState<string>(todayYmd);
   const [startDate, setStartDate] = useState<string>(todayYmd);
   const [endDate, setEndDate] = useState<string>(addDaysYmd(todayYmd, 13));
   const [activeRangePreset, setActiveRangePreset] = useState<'7' | '14' | '30' | 'custom'>('14');
   const [weekdays, setWeekdays] = useState<number[]>([1, 2, 3, 4, 5, 6]);
-  const [departureTime, setDepartureTime] = useState<string>('06:30');
-  const [arrivalTime, setArrivalTime] = useState<string>('08:30');
-  const [arrivalManualOverride, setArrivalManualOverride] = useState<boolean>(false);
-  const [fareInr, setFareInr] = useState<string>('');
+  const [departureTimes, setDepartureTimes] = useState<string[]>(['06:30']);
+  const [skipDates, setSkipDates] = useState<string[]>([]);
+  const [skipDateInput, setSkipDateInput] = useState<string>(addDaysYmd(todayYmd, 1));
+  const [delayBufferMins, setDelayBufferMins] = useState<number>(0);
+  const [showCustomBuffer, setShowCustomBuffer] = useState<boolean>(false);
+  const [customBufferInput, setCustomBufferInput] = useState<string>('0');
+  const [showFareAdjust, setShowFareAdjust] = useState<boolean>(false);
+  const [fareMode, setFareMode] = useState<FareAdjustmentMode>('route_default');
+  const [fareDeltaSign, setFareDeltaSign] = useState<1 | -1>(1);
+  const [fareDeltaValue, setFareDeltaValue] = useState<string>('0');
+  const [includeReturn, setIncludeReturn] = useState<boolean>(false);
+  const [returnDepartureTime, setReturnDepartureTime] = useState<string>('15:30');
+  const [returnDayOffset, setReturnDayOffset] = useState<0 | 1>(0);
   const [vehicleRegNo, setVehicleRegNo] = useState<string>('');
   const [selectedDriverId, setSelectedDriverId] = useState<string>('');
   const [driverName, setDriverName] = useState<string>('');
   const [driverPhone, setDriverPhone] = useState<string>('');
-  const [includeReturn, setIncludeReturn] = useState<boolean>(false);
-  const [returnDepartureTime, setReturnDepartureTime] = useState<string>('14:00');
   const [isCrewExpanded, setIsCrewExpanded] = useState<boolean>(false);
+  const [isAddTimePickerOpen, setIsAddTimePickerOpen] = useState<boolean>(false);
+  const [editingTimeIdx, setEditingTimeIdx] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitAttempted, setSubmitAttempted] = useState<boolean>(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -215,10 +213,8 @@ export function PublishDepartureModal({
   const defaultRegNoForRoute = useCallback(
     (rt?: BusRouteRecord | null): string => {
       if (parentVehicle?.vehicle_reg_no) return parentVehicle.vehicle_reg_no;
-      if (rt?.vehicle_listing_id) {
-        const match = schedules.find(
-          (s) => s.route_id === rt.id && s.vehicle_reg_no
-        );
+      if (rt) {
+        const match = schedules.find((s) => s.route_id === rt.id && s.vehicle_reg_no);
         if (match?.vehicle_reg_no) return match.vehicle_reg_no;
       }
       return '';
@@ -226,139 +222,125 @@ export function PublishDepartureModal({
     [parentVehicle, schedules]
   );
 
-  // Initialize cleanly once per open transition (guarantees clean isDirty === false)
+  // Initialize cleanly once per open transition (true normalized isDirty === false)
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
-      const rt =
-        routes.find((r) => r.id === initialRouteId) || routes[0] || null;
-      const initDep = '06:30';
-      const arr = computeArrivalFromDeparture(
-        initDep,
-        rt?.estimated_duration_mins
-      );
+      const rt = routes.find((r) => r.id === initialRouteId) || routes[0] || null;
+      const clampedStart =
+        initialStartDate && initialStartDate >= todayYmd ? initialStartDate : todayYmd;
+      const initTimes = getRouteDefaultTimes(rt);
+      const initWeekdays = getRouteDefaultWeekdays(rt);
       const initReg = defaultRegNoForRoute(rt);
-      const initFare = rt ? String(rt.base_fare_inr) : '';
-      const initEnd = addDaysYmd(todayYmd, 13);
-      const initWeekdays = [1, 2, 3, 4, 5, 6];
-      const initRetTime = '14:00';
+      const initEnd = addDaysYmd(clampedStart, 13);
+      const suggestedRet = suggestReturnClock(rt, initTimes[0], 0);
 
       setMode(initialMode);
       setRouteId(rt?.id || '');
-      setTravelDate(todayYmd);
-      setStartDate(todayYmd);
+      setSelectedDates([clampedStart]);
+      setDateToAdd(clampedStart);
+      setStartDate(clampedStart);
       setEndDate(initEnd);
       setActiveRangePreset('14');
       setWeekdays(initWeekdays);
-      setDepartureTime(initDep);
-      setArrivalTime(arr.hhmm);
-      setArrivalManualOverride(false);
-      setFareInr(initFare);
+      setDepartureTimes(initTimes);
+      setSkipDates([]);
+      setSkipDateInput(addDaysYmd(clampedStart, 1));
+      setDelayBufferMins(0);
+      setShowCustomBuffer(false);
+      setCustomBufferInput('0');
+      setShowFareAdjust(false);
+      setFareMode('route_default');
+      setFareDeltaSign(1);
+      setFareDeltaValue('0');
+      setIncludeReturn(false);
+      setReturnDepartureTime(suggestedRet.timeHHMM);
+      setReturnDayOffset(suggestedRet.dayOffset);
       setVehicleRegNo(initReg);
       setSelectedDriverId('');
       setDriverName('');
       setDriverPhone('');
-      setIncludeReturn(false);
-      setReturnDepartureTime(initRetTime);
       setIsCrewExpanded(false);
+      setIsAddTimePickerOpen(false);
+      setEditingTimeIdx(null);
       setSubmitAttempted(false);
       setTouched({});
 
       const snap: SnapshotShape = {
         mode: initialMode,
         routeId: rt?.id || '',
-        travelDate: todayYmd,
-        startDate: todayYmd,
+        selectedDates: [clampedStart].join(','),
+        startDate: clampedStart,
         endDate: initEnd,
         weekdays: initWeekdays.join(','),
-        departureTime: initDep,
-        arrivalTime: arr.hhmm,
-        fareInr: initFare,
+        departureTimes: initTimes.join(','),
+        skipDates: '',
+        delayBufferMins: 0,
+        fareMode: 'route_default',
+        fareDeltaValue: '0',
+        includeReturn: false,
+        returnDepartureTime: suggestedRet.timeHHMM,
+        returnDayOffset: suggestedRet.dayOffset,
         vehicleRegNo: initReg,
         selectedDriverId: '',
         driverName: '',
         driverPhone: '',
-        includeReturn: false,
-        returnDepartureTime: initRetTime,
       };
       initialSnapshotRef.current = JSON.stringify(snap);
     }
     wasOpenRef.current = isOpen;
-  }, [
-    isOpen,
-    initialMode,
-    initialRouteId,
-    routes,
-    todayYmd,
-    defaultRegNoForRoute,
-  ]);
+  }, [isOpen, initialMode, initialRouteId, initialStartDate, routes, todayYmd, defaultRegNoForRoute]);
+
+  const effectiveFareDelta = useMemo(() => {
+    const raw = Math.abs(Number(fareDeltaValue || 0));
+    if (!Number.isFinite(raw) || fareMode === 'route_default') return 0;
+    return fareDeltaSign * raw;
+  }, [fareDeltaValue, fareMode, fareDeltaSign]);
 
   const currentSnapshot = useMemo<string>(() => {
     const snap: SnapshotShape = {
       mode,
       routeId,
-      travelDate,
+      selectedDates: [...selectedDates].sort().join(','),
       startDate,
       endDate,
       weekdays: [...weekdays].sort((a, b) => a - b).join(','),
-      departureTime,
-      arrivalTime,
-      fareInr,
+      departureTimes: [...departureTimes].sort().join(','),
+      skipDates: [...skipDates].sort().join(','),
+      delayBufferMins,
+      fareMode,
+      fareDeltaValue: String(effectiveFareDelta),
+      includeReturn,
+      returnDepartureTime,
+      returnDayOffset,
       vehicleRegNo,
       selectedDriverId,
       driverName,
       driverPhone,
-      includeReturn,
-      returnDepartureTime,
     };
     return JSON.stringify(snap);
   }, [
     mode,
     routeId,
-    travelDate,
+    selectedDates,
     startDate,
     endDate,
     weekdays,
-    departureTime,
-    arrivalTime,
-    fareInr,
+    departureTimes,
+    skipDates,
+    delayBufferMins,
+    fareMode,
+    effectiveFareDelta,
+    includeReturn,
+    returnDepartureTime,
+    returnDayOffset,
     vehicleRegNo,
     selectedDriverId,
     driverName,
     driverPhone,
-    includeReturn,
-    returnDepartureTime,
   ]);
 
   const isDirty = Boolean(
     isOpen && initialSnapshotRef.current && currentSnapshot !== initialSnapshotRef.current
-  );
-
-  // Auto-calculate arrival when departure or route changes (unless manually overridden)
-  const autoArrival = useMemo(
-    () => computeArrivalFromDeparture(departureTime, selectedRoute?.estimated_duration_mins),
-    [departureTime, selectedRoute?.estimated_duration_mins]
-  );
-
-  const effectiveDayOffset = useMemo(() => {
-    if (!arrivalManualOverride) return autoArrival.dayOffset;
-    const [dh, dm] = departureTime.split(':').map(Number);
-    const [ah, am] = arrivalTime.split(':').map(Number);
-    if ([dh, dm, ah, am].some((n) => !Number.isFinite(n))) return 0;
-    return ah * 60 + am < dh * 60 + dm ? 1 : 0;
-  }, [arrivalManualOverride, autoArrival.dayOffset, departureTime, arrivalTime]);
-
-  const arrivalTimeOptions = useMemo(
-    () => withDynamicTimeOption(BASE_TIME_OPTIONS, arrivalTime, effectiveDayOffset),
-    [arrivalTime, effectiveDayOffset]
-  );
-
-  const returnAutoArrival = useMemo(
-    () =>
-      computeArrivalFromDeparture(
-        returnDepartureTime,
-        returnRoute?.estimated_duration_mins ?? selectedRoute?.estimated_duration_mins
-      ),
-    [returnDepartureTime, returnRoute?.estimated_duration_mins, selectedRoute?.estimated_duration_mins]
   );
 
   const handleSelectRoute = (nextRouteId: string) => {
@@ -366,34 +348,63 @@ export function PublishDepartureModal({
     setTouched((t) => ({ ...t, routeId: true }));
     const rt = routes.find((r) => r.id === nextRouteId) || null;
     if (rt) {
-      setFareInr(String(rt.base_fare_inr));
-      const arr = computeArrivalFromDeparture(departureTime, rt.estimated_duration_mins);
-      setArrivalTime(arr.hhmm);
-      setArrivalManualOverride(false);
-      if (!vehicleRegNo) {
-        setVehicleRegNo(defaultRegNoForRoute(rt));
-      }
-      if (!rt.return_route_id) {
-        setIncludeReturn(false);
-      }
+      const nextTimes = getRouteDefaultTimes(rt);
+      const nextWeekdays = getRouteDefaultWeekdays(rt);
+      setDepartureTimes(nextTimes);
+      setWeekdays(nextWeekdays);
+      const sug = suggestReturnClock(rt, nextTimes[0], delayBufferMins);
+      setReturnDepartureTime(sug.timeHHMM);
+      setReturnDayOffset(sug.dayOffset);
+      if (!vehicleRegNo) setVehicleRegNo(defaultRegNoForRoute(rt));
+      if (!rt.return_route_id) setIncludeReturn(false);
     }
   };
 
-  const handleDepartureChange = (nextDep: string) => {
-    setDepartureTime(nextDep);
-    if (!arrivalManualOverride) {
-      const arr = computeArrivalFromDeparture(nextDep, selectedRoute?.estimated_duration_mins);
-      setArrivalTime(arr.hhmm);
-    }
-  };
+  // True route seat count & fare range (NOT parent vehicle total_seats!)
+  const trueSeatCount = useMemo(
+    () => getEffectiveRouteSeatCount(selectedRoute),
+    [selectedRoute]
+  );
+
+  const routeFareRange = useMemo(
+    () => getRouteFareRange(selectedRoute, fareMode, effectiveFareDelta),
+    [selectedRoute, fareMode, effectiveFareDelta]
+  );
+
+  const primaryDepDate = mode === 'single' ? selectedDates[0] || todayYmd : startDate || todayYmd;
+  const primaryDepTime = departureTimes[0] || '06:30';
+
+  const outboundTimeline = useMemo(
+    () =>
+      deriveRouteTimeline(
+        selectedRoute,
+        primaryDepDate,
+        primaryDepTime,
+        delayBufferMins,
+        fareMode,
+        effectiveFareDelta
+      ),
+    [selectedRoute, primaryDepDate, primaryDepTime, delayBufferMins, fareMode, effectiveFareDelta]
+  );
+
+  const returnArrivalClock = useMemo(() => {
+    if (!returnRoute) return null;
+    const baseDate = addDaysYmd(primaryDepDate, returnDayOffset);
+    const dur = Math.max(15, Number(returnRoute.estimated_duration_mins || 120));
+    return addMinutesToClock(baseDate, returnDepartureTime, dur + delayBufferMins);
+  }, [returnRoute, primaryDepDate, returnDayOffset, returnDepartureTime, delayBufferMins]);
 
   const routeOptions = useMemo<CustomSelectOption[]>(
     () =>
-      routes.map((rt) => ({
-        value: rt.id,
-        label: rt.route_name,
-        description: `${rt.origin_city} → ${rt.destination_city} · ${rt.total_seats} seats · ₹${rt.base_fare_inr}`,
-      })),
+      routes.map((rt) => {
+        const seats = getEffectiveRouteSeatCount(rt);
+        const fr = getRouteFareRange(rt);
+        return {
+          value: rt.id,
+          label: rt.route_name,
+          description: `${seats} seats · ${formatDurationCompact(rt.estimated_duration_mins)} · ${fr.label}`,
+        };
+      }),
     [routes]
   );
 
@@ -409,21 +420,45 @@ export function PublishDepartureModal({
     [delegatedDrivers]
   );
 
-  // Live bulk schedule preview (computes exact publish vs skip count before submit)
-  const bulkPreview = useMemo(() => {
-    if (!startDate || !endDate || weekdays.length === 0) {
-      return { totalDates: 0, toPublish: 0, toSkip: 0, returnToPublish: 0, returnToSkip: 0, rangeDays: 0 };
+  // Live combined impact preview (matches SQL RPC logic exactly!)
+  const publishPreview = useMemo(() => {
+    const empty = {
+      outboundNew: 0,
+      returnNew: 0,
+      skippedExisting: 0,
+      skippedPast: 0,
+      totalNew: 0,
+      rangeDays: 0,
+    };
+    if (!selectedRoute || departureTimes.length === 0) return empty;
+
+    let targetDates: string[] = [];
+    let rangeDays = 0;
+
+    if (mode === 'single') {
+      targetDates = Array.from(new Set(selectedDates)).sort();
+      rangeDays = targetDates.length;
+    } else {
+      if (!startDate || !endDate || weekdays.length === 0) return empty;
+      rangeDays = daysBetweenInclusive(startDate, endDate);
+      if (rangeDays <= 0 || rangeDays > 60) return { ...empty, rangeDays };
+      const wdSet = new Set(weekdays);
+      const skipSet = new Set(skipDates);
+      for (let i = 0; i < rangeDays; i += 1) {
+        const ymd = addDaysYmd(startDate, i);
+        const dow = new Date(`${ymd}T00:00:00Z`).getUTCDay();
+        if (wdSet.has(dow) && !skipSet.has(ymd)) {
+          targetDates.push(ymd);
+        }
+      }
     }
-    const rangeDays = daysBetweenInclusive(startDate, endDate);
-    if (rangeDays <= 0 || rangeDays > 60) {
-      return { totalDates: 0, toPublish: 0, toSkip: 0, returnToPublish: 0, returnToSkip: 0, rangeDays };
-    }
-    const existingSet = new Set(
+
+    const existingOut = new Set(
       schedules
-        .filter((s) => s.route_id === routeId)
+        .filter((s) => s.route_id === selectedRoute.id)
         .map((s) => `${s.travel_date}|${normalizeTimeHHMM(s.departure_time)}`)
     );
-    const existingRetSet = returnRoute
+    const existingRet = returnRoute
       ? new Set(
           schedules
             .filter((s) => s.route_id === returnRoute.id)
@@ -431,108 +466,105 @@ export function PublishDepartureModal({
         )
       : new Set<string>();
 
-    const depKey = normalizeTimeHHMM(departureTime);
+    let outboundNew = 0;
+    let returnNew = 0;
+    let skippedExisting = 0;
+    let skippedPast = 0;
     const retKey = normalizeTimeHHMM(returnDepartureTime);
-    const weekdaySet = new Set(weekdays);
 
-    let toPublish = 0;
-    let toSkip = 0;
-    let returnToPublish = 0;
-    let returnToSkip = 0;
-
-    for (let i = 0; i < rangeDays; i += 1) {
-      const ymd = addDaysYmd(startDate, i);
-      const dow = new Date(`${ymd}T00:00:00Z`).getUTCDay();
-      if (!weekdaySet.has(dow)) continue;
-      if (existingSet.has(`${ymd}|${depKey}`)) {
-        toSkip += 1;
-      } else {
-        toPublish += 1;
+    for (const ymd of targetDates) {
+      for (const dep of departureTimes) {
+        const depKey = normalizeTimeHHMM(dep);
+        if (isDepartureInPastIst(ymd, depKey)) {
+          skippedPast += 1;
+        } else if (existingOut.has(`${ymd}|${depKey}`)) {
+          skippedExisting += 1;
+        } else {
+          outboundNew += 1;
+        }
       }
       if (includeReturn && returnRoute) {
-        if (existingRetSet.has(`${ymd}|${retKey}`)) {
-          returnToSkip += 1;
+        const retDate = addDaysYmd(ymd, returnDayOffset);
+        if (isDepartureInPastIst(retDate, retKey)) {
+          skippedPast += 1;
+        } else if (existingRet.has(`${retDate}|${retKey}`)) {
+          skippedExisting += 1;
         } else {
-          returnToPublish += 1;
+          returnNew += 1;
         }
       }
     }
 
     return {
-      totalDates: toPublish + toSkip,
-      toPublish: toPublish + returnToPublish,
-      toSkip: toSkip + returnToSkip,
-      returnToPublish,
-      returnToSkip,
+      outboundNew,
+      returnNew,
+      skippedExisting,
+      skippedPast,
+      totalNew: outboundNew + returnNew,
       rangeDays,
     };
   }, [
+    selectedRoute,
+    returnRoute,
+    mode,
+    selectedDates,
     startDate,
     endDate,
     weekdays,
-    schedules,
-    routeId,
-    returnRoute,
-    departureTime,
-    returnDepartureTime,
+    skipDates,
+    departureTimes,
     includeReturn,
+    returnDepartureTime,
+    returnDayOffset,
+    schedules,
   ]);
 
-  // Strict field validation
+  // Validation
   const fieldErrors = useMemo(() => {
     const errs: Record<string, string> = {};
-    if (!routeId || !selectedRoute) {
-      errs.routeId = 'Select a route to publish.';
-    }
-    const parsedFare = Number(fareInr);
-    if (!fareInr.trim() || !Number.isFinite(parsedFare) || parsedFare <= 0) {
-      errs.fareInr = 'Enter a valid seat fare greater than ₹0.';
-    }
-    if (!departureTime || !/^\d{2}:\d{2}$/.test(departureTime)) {
-      errs.departureTime = 'Select a valid departure time.';
-    }
+    if (!routeId || !selectedRoute) errs.routeId = 'Select a route to publish.';
+    if (departureTimes.length === 0) errs.departureTimes = 'Add at least one departure time.';
     if (driverPhone.trim() && !isValidCountryPhone(driverPhone)) {
       errs.driverPhone = 'Enter a valid 10-digit driver phone number.';
     }
     if (mode === 'single') {
-      if (!travelDate) {
-        errs.travelDate = 'Select a travel date.';
-      } else if (travelDate < todayYmd) {
-        errs.travelDate = 'Travel date cannot be in the past.';
+      if (selectedDates.length === 0) errs.selectedDates = 'Pick at least one travel date.';
+      else if (selectedDates.some((d) => d < todayYmd)) {
+        errs.selectedDates = 'Travel dates cannot be in the past.';
       }
     } else {
       if (!startDate) errs.startDate = 'Select a start date.';
       else if (startDate < todayYmd) errs.startDate = 'Start date cannot be in the past.';
       if (!endDate) errs.endDate = 'Select an end date.';
-      else if (startDate && endDate < startDate) {
-        errs.endDate = 'End date must be on or after start date.';
-      } else if (startDate && daysBetweenInclusive(startDate, endDate) > 60) {
-        errs.endDate = 'Bulk range cannot exceed 60 days.';
+      else if (startDate && endDate < startDate) errs.endDate = 'End date must be on or after start date.';
+      else if (startDate && daysBetweenInclusive(startDate, endDate) > 60) {
+        errs.endDate = 'Recurring range cannot exceed 60 days.';
       }
-      if (weekdays.length === 0) {
-        errs.weekdays = 'Pick at least one operating weekday.';
-      }
+      if (weekdays.length === 0) errs.weekdays = 'Pick at least one operating day.';
     }
     return errs;
-  }, [
-    routeId,
-    selectedRoute,
-    fareInr,
-    departureTime,
-    driverPhone,
-    mode,
-    travelDate,
-    todayYmd,
-    startDate,
-    endDate,
-    weekdays,
-  ]);
+  }, [routeId, selectedRoute, departureTimes, driverPhone, mode, selectedDates, todayYmd, startDate, endDate, weekdays]);
 
   const errorList = useMemo(() => Object.values(fieldErrors), [fieldErrors]);
   const isValid = errorList.length === 0;
+  const showErr = (k: string) => Boolean((touched[k] || submitAttempted) && fieldErrors[k]);
 
-  const showErr = (field: string) =>
-    Boolean((touched[field] || submitAttempted) && fieldErrors[field]);
+  const addDepartureTime = (hhmm: string) => {
+    setTouched((t) => ({ ...t, departureTimes: true }));
+    setDepartureTimes((prev) => Array.from(new Set([...prev, hhmm])).sort());
+  };
+
+  const replaceDepartureTime = (idx: number, hhmm: string) => {
+    setDepartureTimes((prev) => {
+      const copy = [...prev];
+      copy[idx] = hhmm;
+      return Array.from(new Set(copy)).sort();
+    });
+  };
+
+  const removeDepartureTime = (idx: number) => {
+    setDepartureTimes((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
+  };
 
   const toggleWeekday = (dayId: number) => {
     setTouched((t) => ({ ...t, weekdays: true }));
@@ -549,29 +581,16 @@ export function PublishDepartureModal({
     setTouched((t) => ({ ...t, startDate: true, endDate: true }));
   };
 
-  const persistExtraScheduleFields = async (
-    targetRouteId: string,
-    sDate: string,
-    eDate: string,
-    depHHMM: string,
-    arrHHMM: string,
-    reg: string | null,
-    drvName: string | null,
-    drvPhone: string | null
-  ) => {
-    const updatePayload: Record<string, string | null> = {
-      arrival_time: arrHHMM ? `${arrHHMM}:00` : null,
-      vehicle_reg_no: reg,
-      driver_name: drvName,
-      driver_phone: drvPhone,
-    };
-    await supabase
-      .from('bus_schedules')
-      .update(updatePayload)
-      .eq('route_id', targetRouteId)
-      .gte('travel_date', sDate)
-      .lte('travel_date', eDate)
-      .eq('departure_time', `${depHHMM}:00`);
+  const handleToggleReturn = () => {
+    setIncludeReturn((prev) => {
+      const next = !prev;
+      if (next && selectedRoute) {
+        const sug = suggestReturnClock(selectedRoute, departureTimes[0] || '06:30', delayBufferMins);
+        setReturnDepartureTime(sug.timeHHMM);
+        setReturnDayOffset(sug.dayOffset);
+      }
+      return next;
+    });
   };
 
   const handleSubmit = async () => {
@@ -583,112 +602,85 @@ export function PublishDepartureModal({
 
     setIsSubmitting(true);
     try {
-      const resolvedFare = Math.max(0, Number(fareInr || selectedRoute.base_fare_inr || 0));
       const cleanReg = vehicleRegNo.trim() || null;
       const cleanDriverName = driverName.trim() || null;
       const cleanDriverPhone = driverPhone.trim() || null;
+      const safeFareMode: FareAdjustmentMode = fareMode;
+      const safeFareVal = safeFareMode === 'route_default' ? 0 : effectiveFareDelta;
 
       if (mode === 'single') {
-        const resolvedHubId = isRealHubUuid(selectedRoute.hub_id)
-          ? selectedRoute.hub_id
-          : isRealHubUuid(hubId)
-            ? hubId
-            : null;
+        const sortedDates = Array.from(new Set(selectedDates)).sort();
+        let totalOut = 0;
+        let totalRet = 0;
+        let totalSkipExist = 0;
+        let totalSkipPast = 0;
 
-        const insertSingle = async (
-          rt: BusRouteRecord,
-          depHHMM: string,
-          arrHHMM: string
-        ) => {
-          const basePayload = {
-            route_id: rt.id,
-            listing_id: rt.listing_id ?? listingId ?? null,
-            vehicle_listing_id: rt.vehicle_listing_id ?? vehicleListingId ?? null,
-            hub_id: isRealHubUuid(rt.hub_id) ? rt.hub_id : resolvedHubId,
-            travel_date: travelDate,
-            departure_time: `${depHHMM}:00`,
-            arrival_time: arrHHMM ? `${arrHHMM}:00` : null,
-            fare_inr: resolvedFare,
-            total_seats: rt.total_seats,
-            vehicle_reg_no: cleanReg,
-            driver_name: cleanDriverName,
-            driver_phone: cleanDriverPhone,
-            status: 'scheduled',
-          };
-          const fullPayload = {
-            ...basePayload,
-            seat_pricing_mode: rt.seat_pricing_mode || 'per_seat',
-            seat_matrix_snapshot:
-              rt.seat_pricing_mode === 'per_person' ? [] : rt.seat_matrix_json || [],
-          };
-          let { error } = await supabase.from('bus_schedules').insert(fullPayload);
-          if (error && /seat_pricing_mode|seat_matrix_snapshot/i.test(error.message || '')) {
-            const retry = await supabase.from('bus_schedules').insert(basePayload);
-            error = retry.error;
-          }
+        for (const d of sortedDates) {
+          const { data, error } = await supabase.rpc('generate_recurring_bus_schedules', {
+            p_route_id: selectedRoute.id,
+            p_start_date: d,
+            p_end_date: d,
+            p_weekdays: [0, 1, 2, 3, 4, 5, 6],
+            p_departure_times: departureTimes,
+            p_skip_dates: [],
+            p_delay_buffer_mins: delayBufferMins,
+            p_fare_adjustment_mode: safeFareMode,
+            p_fare_adjustment_value: safeFareVal,
+            p_include_return_leg: Boolean(includeReturn && returnRoute),
+            p_return_departure_time:
+              includeReturn && returnRoute ? `${returnDepartureTime}:00` : null,
+            p_return_day_offset: returnDayOffset,
+            p_vehicle_reg_no: cleanReg,
+            p_driver_name: cleanDriverName,
+            p_driver_phone: cleanDriverPhone,
+          });
           if (error) throw error;
-        };
-
-        await insertSingle(selectedRoute, departureTime, arrivalTime);
-
-        if (includeReturn && returnRoute) {
-          await insertSingle(returnRoute, returnDepartureTime, returnAutoArrival.hhmm);
-          onNotify(
-            'success',
-            `Published outbound (${formatClockTime12h(departureTime)}) & return (${formatClockTime12h(returnDepartureTime)}) departures for ${travelDate}.`
-          );
-        } else {
-          onNotify(
-            'success',
-            `Published departure for ${travelDate} at ${formatClockTime12h(departureTime)}.`
-          );
+          const r = (data || {}) as Record<string, number>;
+          totalOut += Number(r.outbound_created ?? 0);
+          totalRet += Number(r.return_created ?? 0);
+          totalSkipExist += Number(r.skipped_existing ?? 0);
+          totalSkipPast += Number(r.skipped_past ?? 0);
         }
+
+        const total = totalOut + totalRet;
+        const skipped = totalSkipExist + totalSkipPast;
+        onNotify(
+          'success',
+          `Published ${total} ${total === 1 ? 'departure' : 'departures'}${
+            totalRet > 0 ? ` (${totalOut} outbound + ${totalRet} return)` : ''
+          }${skipped > 0 ? ` · ${skipped} skipped` : ''}`
+        );
       } else {
         const { data, error } = await supabase.rpc('generate_recurring_bus_schedules', {
           p_route_id: selectedRoute.id,
           p_start_date: startDate,
           p_end_date: endDate,
           p_weekdays: weekdays,
-          p_departure_time: departureTime,
-          p_fare_inr: resolvedFare,
+          p_departure_times: departureTimes,
+          p_skip_dates: skipDates,
+          p_delay_buffer_mins: delayBufferMins,
+          p_fare_adjustment_mode: safeFareMode,
+          p_fare_adjustment_value: safeFareVal,
           p_include_return_leg: Boolean(includeReturn && returnRoute),
           p_return_departure_time:
-            includeReturn && returnRoute ? returnDepartureTime : null,
+            includeReturn && returnRoute ? `${returnDepartureTime}:00` : null,
+          p_return_day_offset: returnDayOffset,
+          p_vehicle_reg_no: cleanReg,
+          p_driver_name: cleanDriverName,
+          p_driver_phone: cleanDriverPhone,
         });
         if (error) throw error;
 
-        // Best-effort sync for arrival_time, vehicle_reg_no, driver_name & driver_phone
-        await persistExtraScheduleFields(
-          selectedRoute.id,
-          startDate,
-          endDate,
-          departureTime,
-          arrivalTime,
-          cleanReg,
-          cleanDriverName,
-          cleanDriverPhone
-        );
-        if (includeReturn && returnRoute) {
-          await persistExtraScheduleFields(
-            returnRoute.id,
-            startDate,
-            endDate,
-            returnDepartureTime,
-            returnAutoArrival.hhmm,
-            cleanReg,
-            cleanDriverName,
-            cleanDriverPhone
-          );
-        }
-
-        const res = (data || {}) as { total_created?: number; total_skipped?: number };
-        const created = Number(res.total_created ?? 0);
-        const skipped = Number(res.total_skipped ?? 0);
+        const r = (data || {}) as Record<string, number>;
+        const outC = Number(r.outbound_created ?? 0);
+        const retC = Number(r.return_created ?? 0);
+        const total = outC + retC;
+        const skipped = Number(r.skipped_existing ?? 0) + Number(r.skipped_past ?? 0);
         onNotify(
           'success',
-          `Published ${created} ${created === 1 ? 'departure' : 'departures'}${
-            skipped > 0 ? ` (${skipped} skipped)` : ''
-          }`
+          `Published ${total} ${total === 1 ? 'departure' : 'departures'}${
+            retC > 0 ? ` (${outC} outbound + ${retC} return)` : ''
+          }${skipped > 0 ? ` · ${skipped} skipped` : ''}`
         );
       }
 
@@ -697,7 +689,7 @@ export function PublishDepartureModal({
     } catch (err) {
       onNotify(
         'error',
-        err instanceof Error ? err.message : 'Failed to publish departure.'
+        err instanceof Error ? err.message : 'Failed to publish departures.'
       );
     } finally {
       setIsSubmitting(false);
@@ -708,13 +700,9 @@ export function PublishDepartureModal({
     selectedRoute?.seat_pricing_mode === 'per_person' ? 'Open' : '2D Map';
 
   const submitLabel =
-    mode === 'bulk'
-      ? bulkPreview.toPublish > 0
-        ? `Publish ${bulkPreview.toPublish} ${bulkPreview.toPublish === 1 ? 'Departure' : 'Departures'}`
-        : 'Publish Departures'
-      : includeReturn && returnRoute
-        ? 'Publish Both Legs'
-        : 'Publish Departure';
+    publishPreview.totalNew > 0
+      ? `Publish ${publishPreview.totalNew} ${publishPreview.totalNew === 1 ? 'Departure' : 'Departures'}`
+      : 'Publish Departures';
 
   return (
     <FormModal
@@ -733,7 +721,7 @@ export function PublishDepartureModal({
       maxWidthClassName="max-w-xl"
     >
       <div className="space-y-4 text-xs" data-testid="publish-departure-modal-body">
-        {/* Segmented Mode Toggle (layoutId) */}
+        {/* 2 Clean Modes */}
         <div
           className="grid grid-cols-2 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-1"
           role="tablist"
@@ -741,8 +729,8 @@ export function PublishDepartureModal({
         >
           {(
             [
-              { id: 'single', label: 'Single Date', icon: CalendarDays },
-              { id: 'bulk', label: 'Multiple Days (Bulk)', icon: CalendarRange },
+              { id: 'single', label: 'Single / Selected Dates', shortLabel: 'Single Dates', icon: CalendarDays },
+              { id: 'bulk', label: 'Recurring (Multiple Days)', shortLabel: 'Recurring', icon: CalendarRange },
             ] as const
           ).map((tab) => {
             const active = mode === tab.id;
@@ -755,7 +743,7 @@ export function PublishDepartureModal({
                 aria-selected={active}
                 data-testid={`publish-mode-tab-${tab.id}`}
                 onClick={() => setMode(tab.id)}
-                className={`relative min-h-[42px] rounded-xl px-2.5 text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                className={`relative min-h-[42px] rounded-xl px-2 text-[11px] sm:text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                   active
                     ? 'text-[hsl(var(--color-primary-foreground))]'
                     : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
@@ -770,13 +758,14 @@ export function PublishDepartureModal({
                   />
                 )}
                 <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
-                <span className="relative z-10 truncate">{tab.label}</span>
+                <span className="relative z-10 sm:hidden whitespace-nowrap">{tab.shortLabel}</span>
+                <span className="relative z-10 hidden sm:inline truncate">{tab.label}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Route Selector + Read-Only Summary Pill */}
+        {/* Route Selector + TRUE Route Summary Pill */}
         <div className="space-y-2">
           <CustomSelectModal
             label="Select Route *"
@@ -793,57 +782,67 @@ export function PublishDepartureModal({
           {selectedRoute && (
             <div
               data-testid="publish-route-summary-pill"
-              className="flex items-start gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/75 px-3 py-2 text-[11px] text-[var(--ps-text-muted)]"
+              className="flex items-start gap-2.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/80 px-3 py-2.5 text-[11px] text-[var(--ps-text-muted)]"
             >
               <BusFront className="h-4 w-4 shrink-0 text-[var(--ps-accent)] mt-0.5" />
-              <div className="min-w-0 leading-snug">
-                <span className="font-bold text-[var(--ps-text)]">
-                  {parentVehicle?.title || selectedRoute.vehicle_title || selectedRoute.route_name}
-                </span>
-                {vehicleRegNo || parentVehicle?.vehicle_reg_no ? (
-                  <>
-                    {' '}
-                    ·{' '}
-                    <span className="font-mono font-semibold text-[var(--ps-text)]">
-                      {vehicleRegNo || parentVehicle?.vehicle_reg_no}
-                    </span>
-                  </>
-                ) : null}
-                {' '}
-                · {selectedRoute.total_seats} seats ({seatModeLabel}) ·{' '}
-                {formatDurationCompact(selectedRoute.estimated_duration_mins)} · Base ₹
-                {selectedRoute.base_fare_inr}
+              <div className="min-w-0 leading-snug space-y-0.5">
+                <div className="font-extrabold text-[var(--ps-text)] truncate">
+                  {selectedRoute.route_name}
+                </div>
+                <div>
+                  {parentVehicle?.title || selectedRoute.vehicle_title || 'Linked Vehicle'}
+                  {vehicleRegNo || parentVehicle?.vehicle_reg_no ? (
+                    <>
+                      {' '}
+                      ·{' '}
+                      <span className="font-mono font-bold text-[var(--ps-text)]">
+                        {vehicleRegNo || parentVehicle?.vehicle_reg_no}
+                      </span>
+                    </>
+                  ) : null}
+                  {' '}
+                  ·{' '}
+                  <strong className="text-[var(--ps-text)]">
+                    {trueSeatCount} seats
+                  </strong>{' '}
+                  ({seatModeLabel}) · {formatDurationCompact(selectedRoute.estimated_duration_mins)} ·{' '}
+                  <strong className="text-[var(--ps-text)]">{routeFareRange.label}</strong>
+                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* Single Date Controls */}
+        {/* Single / Selected Dates */}
         {mode === 'single' && (
-          <div className="space-y-2.5">
+          <div className="space-y-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/50 p-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { label: 'Today', offset: 0 },
                   { label: 'Tomorrow', offset: 1 },
-                  { label: '+2 Days', offset: 2 },
+                  { label: '+2d', offset: 2 },
                 ] as const
               ).map((chip) => {
-                const targetYmd = addDaysYmd(todayYmd, chip.offset);
-                const active = travelDate === targetYmd;
+                const target = addDaysYmd(todayYmd, chip.offset);
+                const active = selectedDates.includes(target);
                 return (
                   <button
                     key={chip.label}
                     type="button"
                     data-testid={`publish-quick-date-${chip.offset}`}
                     onClick={() => {
-                      setTravelDate(targetYmd);
-                      setTouched((t) => ({ ...t, travelDate: true }));
+                      setTouched((t) => ({ ...t, selectedDates: true }));
+                      setSelectedDates((prev) =>
+                        prev.includes(target) && prev.length > 1
+                          ? prev.filter((d) => d !== target)
+                          : Array.from(new Set([...prev, target])).sort()
+                      );
                     }}
                     className={`min-h-[38px] rounded-full border px-3 text-[11px] font-bold transition-colors cursor-pointer ${
                       active
                         ? 'border-[var(--ps-accent)] bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50'
                     }`}
                   >
                     {chip.label}
@@ -852,30 +851,55 @@ export function PublishDepartureModal({
               })}
             </div>
 
-            <div>
-              <CustomDateTimeInput
-                id="publish-single-date"
-                label="Travel Date *"
-                mode="date"
-                value={travelDate}
-                onChange={(val) => {
-                  setTravelDate(val || todayYmd);
-                  setTouched((t) => ({ ...t, travelDate: true }));
-                }}
-                clearable={false}
-              />
-              {showErr('travelDate') && (
-                <p className="mt-1 text-[11px] font-semibold text-rose-500">
-                  {fieldErrors.travelDate}
-                </p>
-              )}
+            <div className="flex items-end gap-2">
+              <div className="flex-1 min-w-0">
+                <CustomDateTimeInput
+                  id="publish-add-date"
+                  label="Add Travel Date"
+                  mode="date"
+                  value={dateToAdd}
+                  onChange={(val) => {
+                    const clean = val && val >= todayYmd ? val : todayYmd;
+                    setDateToAdd(clean);
+                    setSelectedDates((prev) => Array.from(new Set([...prev, clean])).sort());
+                    setTouched((t) => ({ ...t, selectedDates: true }));
+                  }}
+                  clearable={false}
+                />
+              </div>
             </div>
+
+            {selectedDates.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {selectedDates.map((d) => (
+                  <span
+                    key={d}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] tabular-nums"
+                  >
+                    {formatShortDate(d)}
+                    {selectedDates.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${d}`}
+                        onClick={() => setSelectedDates((prev) => prev.filter((x) => x !== d))}
+                        className="ml-0.5 rounded-full p-0.5 hover:bg-[var(--ps-surface)] cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
+            {showErr('selectedDates') && (
+              <p className="text-[11px] font-semibold text-rose-500">{fieldErrors.selectedDates}</p>
+            )}
           </div>
         )}
 
-        {/* Multiple Days (Bulk) Controls */}
+        {/* Recurring (Multiple Days) */}
         {mode === 'bulk' && (
-          <div className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/60 p-3">
+          <div className="space-y-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)]/50 p-3">
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
@@ -908,7 +932,7 @@ export function PublishDepartureModal({
                     : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50'
                 }`}
               >
-                Custom Range
+                Custom
               </button>
             </div>
 
@@ -916,20 +940,20 @@ export function PublishDepartureModal({
               <div>
                 <CustomDateTimeInput
                   id="bulk-start-date"
-                  label="Start Date *"
+                  label="Start Date * (IST)"
                   mode="date"
                   value={startDate}
                   onChange={(val) => {
-                    setStartDate(val || todayYmd);
+                    const next = val && val >= todayYmd ? val : todayYmd;
+                    setStartDate(next);
+                    if (endDate < next) setEndDate(next);
                     setActiveRangePreset('custom');
                     setTouched((t) => ({ ...t, startDate: true }));
                   }}
                   clearable={false}
                 />
                 {showErr('startDate') && (
-                  <p className="mt-1 text-[11px] font-semibold text-rose-500">
-                    {fieldErrors.startDate}
-                  </p>
+                  <p className="mt-1 text-[11px] font-semibold text-rose-500">{fieldErrors.startDate}</p>
                 )}
               </div>
               <div>
@@ -939,25 +963,21 @@ export function PublishDepartureModal({
                   mode="date"
                   value={endDate}
                   onChange={(val) => {
-                    setEndDate(val || todayYmd);
+                    setEndDate(val || startDate || todayYmd);
                     setActiveRangePreset('custom');
                     setTouched((t) => ({ ...t, endDate: true }));
                   }}
                   clearable={false}
                 />
                 {showErr('endDate') && (
-                  <p className="mt-1 text-[11px] font-semibold text-rose-500">
-                    {fieldErrors.endDate}
-                  </p>
+                  <p className="mt-1 text-[11px] font-semibold text-rose-500">{fieldErrors.endDate}</p>
                 )}
               </div>
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-bold text-[var(--ps-text)]">
-                  Operating Days *
-                </span>
+                <span className="text-[11px] font-bold text-[var(--ps-text)]">Operating Days *</span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -991,7 +1011,6 @@ export function PublishDepartureModal({
                   </button>
                 </div>
               </div>
-
               <div className="grid grid-cols-7 gap-1">
                 {WEEKDAYS.map((w) => {
                   const active = weekdays.includes(w.id);
@@ -1018,91 +1037,201 @@ export function PublishDepartureModal({
                 <p className="text-[11px] font-semibold text-rose-500">{fieldErrors.weekdays}</p>
               )}
             </div>
+
+            {/* Skip Dates (Holidays / Bandhs) */}
+            <div className="space-y-1.5 pt-1 border-t border-[var(--ps-border)]/70">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--ps-text-muted)]">
+                <CalendarOff className="h-3.5 w-3.5 shrink-0" />
+                <span>Skip Dates (Optional holidays / bandhs)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <CustomDateTimeInput
+                    id="bulk-skip-date-input"
+                    mode="date"
+                    value={skipDateInput}
+                    onChange={(val) => {
+                      if (!val) return;
+                      setSkipDateInput(val);
+                      setSkipDates((prev) => Array.from(new Set([...prev, val])).sort());
+                    }}
+                    clearable={false}
+                  />
+                </div>
+              </div>
+              {skipDates.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {skipDates.map((sd) => (
+                    <span
+                      key={sd}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums"
+                    >
+                      Skip {formatShortDate(sd)}
+                      <button
+                        type="button"
+                        aria-label={`Remove skip date ${sd}`}
+                        onClick={() => setSkipDates((prev) => prev.filter((x) => x !== sd))}
+                        className="ml-0.5 rounded-full p-0.5 hover:bg-rose-500/20 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {/* Shared Departure, Auto-Calculated Arrival & Fare Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <CustomSelectModal
-              label="Departure Time *"
-              value={departureTime}
-              onChange={(val) => {
-                handleDepartureChange(val);
-                setTouched((t) => ({ ...t, departureTime: true }));
-              }}
-              options={BASE_TIME_OPTIONS}
-              testId="publish-departure-time-select"
-            />
-            {showErr('departureTime') && (
-              <p className="mt-1 text-[11px] font-semibold text-rose-500">
-                {fieldErrors.departureTime}
-              </p>
-            )}
+        {/* Multiple Departure Time Chips (5-min CustomTimePicker) */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[var(--ps-text)]">Departure Time(s) *</span>
+            <span className="text-[10px] text-[var(--ps-text-muted)]">5-min precision</span>
           </div>
-
-          <div>
-            <CustomSelectModal
-              label={`Est. Arrival Time${effectiveDayOffset > 0 ? ` (+${effectiveDayOffset} day)` : ''}`}
-              value={arrivalTime}
-              onChange={(val) => {
-                setArrivalTime(val);
-                setArrivalManualOverride(true);
-              }}
-              options={arrivalTimeOptions}
-              testId="publish-arrival-time-select"
-            />
-            <p className="mt-1 flex items-center gap-1 text-[10px] text-[var(--ps-text-muted)]">
-              <Clock className="h-3 w-3 shrink-0" />
-              {arrivalManualOverride ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {departureTimes.map((t, idx) => (
+              <span
+                key={`${t}-${idx}`}
+                className="inline-flex min-h-[40px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] overflow-hidden"
+              >
                 <button
                   type="button"
-                  onClick={() => {
-                    setArrivalManualOverride(false);
-                    setArrivalTime(autoArrival.hhmm);
-                  }}
-                  className="font-semibold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                  data-testid={`publish-dep-time-chip-${idx}`}
+                  onClick={() => setEditingTimeIdx(idx)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-extrabold text-[var(--ps-text)] hover:text-[var(--ps-accent)] tabular-nums cursor-pointer"
                 >
-                  Reset to auto ({formatClockTime12h(autoArrival.hhmm)})
+                  <Clock className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                  <span>{formatClockTime12h(t)}</span>
                 </button>
-              ) : (
-                <span>
-                  Auto +{formatDurationCompact(selectedRoute?.estimated_duration_mins)}
-                </span>
-              )}
-            </p>
-          </div>
-
-          <div>
-            <label
-              htmlFor="publish-seat-fare"
-              className="mb-1 block font-bold text-[var(--ps-text-muted)]"
+                {departureTimes.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Remove departure time ${formatClockTime12h(t)}`}
+                    onClick={() => removeDepartureTime(idx)}
+                    className="inline-flex min-h-[40px] w-8 items-center justify-center border-l border-[var(--ps-border)] text-[var(--ps-text-muted)] hover:text-rose-500 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </span>
+            ))}
+            <button
+              type="button"
+              data-testid="publish-add-dep-time-btn"
+              onClick={() => setIsAddTimePickerOpen(true)}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-dashed border-[var(--ps-accent)]/60 bg-[var(--ps-accent-soft)]/50 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent-soft)] cursor-pointer"
             >
-              Seat Fare (₹) *
-            </label>
-            <input
-              id="publish-seat-fare"
-              data-testid="publish-seat-fare-input"
-              type="number"
-              min={1}
-              step="1"
-              value={fareInr}
-              onChange={(e) => {
-                setFareInr(e.target.value);
-                setTouched((t) => ({ ...t, fareInr: true }));
-              }}
-              placeholder={selectedRoute ? String(selectedRoute.base_fare_inr) : '350'}
-              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)]"
-            />
-            <p className="mt-1 text-[10px] text-[var(--ps-text-muted)]">
-              {showErr('fareInr') ? (
-                <span className="font-semibold text-rose-500">{fieldErrors.fareInr}</span>
-              ) : (
-                'Override for peak/holiday'
-              )}
-            </p>
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Time</span>
+            </button>
           </div>
+          {showErr('departureTimes') && (
+            <p className="text-[11px] font-semibold text-rose-500">{fieldErrors.departureTimes}</p>
+          )}
         </div>
+
+        {/* Derived Read-Only Trip Timeline + Hill / Delay Buffer */}
+        {selectedRoute && (
+          <div
+            data-testid="publish-derived-timeline"
+            className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/55 p-3 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-extrabold text-[var(--ps-text)]">
+                Trip Timeline ({formatClockTime12h(primaryDepTime)} run)
+              </span>
+              <div className="flex items-center gap-1 flex-wrap">
+                <span className="text-[10px] font-bold text-[var(--ps-text-muted)] mr-0.5">
+                  Buffer:
+                </span>
+                {BUFFER_PRESETS.map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    data-testid={`publish-buffer-${b}`}
+                    onClick={() => {
+                      setDelayBufferMins(b);
+                      setShowCustomBuffer(false);
+                      setCustomBufferInput(String(b));
+                    }}
+                    className={`min-h-[30px] rounded-full border px-2 text-[10px] font-extrabold tabular-nums transition-colors cursor-pointer ${
+                      !showCustomBuffer && delayBufferMins === b
+                        ? 'border-[var(--ps-accent)] bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                    }`}
+                  >
+                    +{b}m
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  data-testid="publish-buffer-custom"
+                  onClick={() => setShowCustomBuffer((v) => !v)}
+                  className={`min-h-[30px] rounded-full border px-2 text-[10px] font-extrabold transition-colors cursor-pointer ${
+                    showCustomBuffer
+                      ? 'border-[var(--ps-accent)] bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  Custom
+                </button>
+              </div>
+            </div>
+
+            {showCustomBuffer && (
+              <div className="flex items-center gap-2">
+                <label className="text-[10px] font-bold text-[var(--ps-text-muted)]">
+                  Hill / Delay Buffer (mins):
+                </label>
+                <input
+                  type="number"
+                  min={-60}
+                  max={240}
+                  step={5}
+                  value={customBufferInput}
+                  onChange={(e) => {
+                    setCustomBufferInput(e.target.value);
+                    const n = Number(e.target.value);
+                    if (Number.isFinite(n)) setDelayBufferMins(Math.max(-60, Math.min(240, Math.round(n))));
+                  }}
+                  className="min-h-[36px] w-24 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-bold text-[var(--ps-text)] tabular-nums"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[11px] leading-snug">
+              <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-1 font-semibold text-[var(--ps-text-muted)] tabular-nums">
+                Report {outboundTimeline.reportingLabel}
+              </span>
+              <span className="text-[var(--ps-text-muted)]">→</span>
+              <span className="rounded-lg border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2 py-1 font-extrabold text-[var(--ps-text)] tabular-nums">
+                Depart {outboundTimeline.departureLabel}
+              </span>
+              {outboundTimeline.stops
+                .filter((s) => s.kind === 'waypoint')
+                .map((wp, i) => (
+                  <React.Fragment key={`${wp.stopName}-${i}`}>
+                    <span className="text-[var(--ps-text-muted)]">→</span>
+                    <span className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-1 text-[var(--ps-text)] tabular-nums">
+                      <span className="font-semibold">{wp.stopName}</span>{' '}
+                      <span className="text-[var(--ps-text-muted)]">{wp.etaLabel12h}</span>
+                    </span>
+                  </React.Fragment>
+                ))}
+              <span className="text-[var(--ps-text-muted)]">→</span>
+              <span
+                data-testid="publish-derived-arrival"
+                className="rounded-lg bg-theme-primary px-2.5 py-1 font-extrabold text-[hsl(var(--color-primary-foreground))] tabular-nums"
+              >
+                Arrive {outboundTimeline.arrivalLabel}
+                {outboundTimeline.arrivalDayOffset > 0
+                  ? ` (+${outboundTimeline.arrivalDayOffset}d)`
+                  : ''}
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Linked Return Leg Toggle */}
         {returnRoute && (
@@ -1112,7 +1241,7 @@ export function PublishDepartureModal({
               role="switch"
               aria-checked={includeReturn}
               data-testid="publish-include-return-toggle"
-              onClick={() => setIncludeReturn((v) => !v)}
+              onClick={handleToggleReturn}
               className="flex min-h-[40px] w-full items-center justify-between gap-3 text-left cursor-pointer"
             >
               <div className="min-w-0">
@@ -1138,37 +1267,157 @@ export function PublishDepartureModal({
             </button>
 
             {includeReturn && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[var(--ps-border)]/70">
-                <CustomSelectModal
-                  label="Return Departure Time"
-                  value={returnDepartureTime}
-                  onChange={setReturnDepartureTime}
-                  options={BASE_TIME_OPTIONS}
-                  testId="publish-return-time-select"
-                />
-                <div className="flex flex-col justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                    Return Est. Arrival
-                  </span>
-                  <span className="text-xs font-extrabold text-[var(--ps-text)] tabular-nums">
-                    {formatClockTime12h(returnAutoArrival.hhmm)}
-                    {returnAutoArrival.dayOffset > 0
-                      ? ` (+${returnAutoArrival.dayOffset} day)`
-                      : ''}
-                  </span>
+              <div className="space-y-2.5 pt-2 border-t border-[var(--ps-border)]/70">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <CustomTimePicker
+                    label="Return Departure Time"
+                    value={returnDepartureTime}
+                    onChange={setReturnDepartureTime}
+                    testId="publish-return-time-picker"
+                    title="Return Departure Time"
+                  />
+                  <div className="space-y-1">
+                    <span className="block text-xs font-bold text-[var(--ps-text-muted)]">
+                      Return Day
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-1">
+                      {(
+                        [
+                          { id: 0, label: 'Same day' },
+                          { id: 1, label: 'Next day (+1)' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`publish-return-day-${opt.id}`}
+                          onClick={() => setReturnDayOffset(opt.id)}
+                          className={`min-h-[34px] rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                            returnDayOffset === opt.id
+                              ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                              : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
+                {returnArrivalClock && (
+                  <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
+                    Return Arrival Preview:{' '}
+                    <strong className="text-[var(--ps-text)]">
+                      {returnArrivalClock.label12h}
+                      {returnArrivalClock.dayOffset > 0 ? ` (+${returnArrivalClock.dayOffset}d)` : ''}
+                    </strong>
+                  </p>
+                )}
               </div>
             )}
           </div>
         )}
 
+        {/* Collapsed Optional Special Fare Adjustment */}
+        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/45 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowFareAdjust((v) => !v)}
+            data-testid="publish-fare-adjust-toggle"
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left cursor-pointer"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
+                <Tag className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                <span>Special Fare Adjustment (Peak / Discount)</span>
+              </div>
+              {!showFareAdjust && (
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  {fareMode === 'route_default'
+                    ? `Using route fares (${routeFareRange.label})`
+                    : `${fareDeltaSign > 0 ? '+' : '−'}${fareDeltaValue}${fareMode === 'percent_delta' ? '%' : ' ₹'} → ${routeFareRange.label}`}
+                </p>
+              )}
+            </div>
+            {showFareAdjust ? (
+              <ChevronUp className="h-4 w-4 text-[var(--ps-text-muted)] shrink-0" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-[var(--ps-text-muted)] shrink-0" />
+            )}
+          </button>
+
+          {showFareAdjust && (
+            <div className="border-t border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-2.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'route_default', label: 'Route Fares' },
+                    { id: 'flat_delta', label: '+ / − ₹' },
+                    { id: 'percent_delta', label: '+ / − %' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`publish-fare-mode-${opt.id}`}
+                    onClick={() => setFareMode(opt.id)}
+                    className={`min-h-[38px] rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                      fareMode === opt.id
+                        ? 'border-[var(--ps-accent)] bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {fareMode !== 'route_default' && (
+                <div className="flex items-center gap-2">
+                  <div className="grid grid-cols-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setFareDeltaSign(1)}
+                      className={`min-h-[38px] w-10 rounded-lg text-sm font-black cursor-pointer ${
+                        fareDeltaSign === 1 ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))]' : 'text-[var(--ps-text-muted)]'
+                      }`}
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFareDeltaSign(-1)}
+                      className={`min-h-[38px] w-10 rounded-lg text-sm font-black cursor-pointer ${
+                        fareDeltaSign === -1 ? 'bg-theme-primary text-[hsl(var(--color-primary-foreground))]' : 'text-[var(--ps-text-muted)]'
+                      }`}
+                    >
+                      −
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={fareMode === 'percent_delta' ? 100 : 5000}
+                    value={fareDeltaValue}
+                    onChange={(e) => setFareDeltaValue(e.target.value)}
+                    placeholder={fareMode === 'percent_delta' ? '10' : '50'}
+                    className="min-h-[42px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] tabular-nums"
+                  />
+                </div>
+              )}
+              <p className="text-[11px] font-semibold text-[var(--ps-accent)]">
+                Effective published range: {routeFareRange.label}
+              </p>
+            </div>
+          )}
+        </div>
+
         {/* Collapsible Vehicle & Driver (Optional) */}
-        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/55 overflow-hidden">
+        <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)]/45 overflow-hidden">
           <button
             type="button"
             onClick={() => setIsCrewExpanded((v) => !v)}
             data-testid="publish-crew-toggle"
-            className="flex min-h-[46px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left cursor-pointer"
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left cursor-pointer"
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--ps-text)]">
@@ -1244,55 +1493,81 @@ export function PublishDepartureModal({
                     className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs text-[var(--ps-text)]"
                   />
                 </div>
-                <div>
-                  <PhoneInput
-                    id="publish-driver-phone"
-                    label="Driver Phone"
-                    value={driverPhone}
-                    onChange={(val) => {
-                      setDriverPhone(val);
-                      setTouched((t) => ({ ...t, driverPhone: true }));
-                    }}
-                    error={showErr('driverPhone') ? fieldErrors.driverPhone : undefined}
-                    testId="publish-driver-phone-input"
-                  />
-                </div>
+                <PhoneInput
+                  id="publish-driver-phone"
+                  label="Driver Phone"
+                  value={driverPhone}
+                  onChange={(val) => {
+                    setDriverPhone(val);
+                    setTouched((t) => ({ ...t, driverPhone: true }));
+                  }}
+                  error={showErr('driverPhone') ? fieldErrors.driverPhone : undefined}
+                  testId="publish-driver-phone-input"
+                />
               </div>
             </div>
           )}
         </div>
 
-        {/* Bulk Live Impact Preview Banner */}
-        {mode === 'bulk' && (
-          <div
-            data-testid="bulk-live-preview-banner"
-            className="flex items-start gap-2.5 rounded-2xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)]/55 px-3.5 py-2.5 text-xs text-[var(--ps-text)]"
-          >
-            {bulkPreview.toPublish > 0 ? (
-              <Sparkles className="h-4 w-4 shrink-0 text-[var(--ps-accent)] mt-0.5" />
+        {/* Live Combined Publish Impact Banner */}
+        <div
+          data-testid="bulk-live-preview-banner"
+          className="flex items-start gap-2.5 rounded-2xl border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)]/55 px-3.5 py-2.5 text-xs text-[var(--ps-text)]"
+        >
+          {publishPreview.totalNew > 0 ? (
+            <Sparkles className="h-4 w-4 shrink-0 text-[var(--ps-accent)] mt-0.5" />
+          ) : (
+            <Info className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)] mt-0.5" />
+          )}
+          <div className="min-w-0 leading-snug">
+            {mode === 'bulk' && publishPreview.rangeDays > 60 ? (
+              <span className="font-bold text-rose-500">
+                Date range exceeds 60 days — narrow your dates to continue.
+              </span>
             ) : (
-              <Info className="h-4 w-4 shrink-0 text-[var(--ps-text-muted)] mt-0.5" />
+              <span className="font-bold">
+                {includeReturn && returnRoute
+                  ? `${publishPreview.outboundNew} outbound + ${publishPreview.returnNew} return = ${publishPreview.totalNew} ${
+                      publishPreview.totalNew === 1 ? 'departure' : 'departures'
+                    }`
+                  : `${publishPreview.outboundNew} ${
+                      publishPreview.outboundNew === 1 ? 'departure' : 'departures'
+                    } will be published`}
+                {publishPreview.skippedExisting > 0
+                  ? ` · ${publishPreview.skippedExisting} existing skipped`
+                  : ''}
+                {publishPreview.skippedPast > 0
+                  ? ` · ${publishPreview.skippedPast} past skipped`
+                  : ''}
+              </span>
             )}
-            <div className="min-w-0 leading-snug">
-              {bulkPreview.rangeDays > 60 ? (
-                <span className="font-bold text-rose-500">
-                  Date range exceeds 60 days — narrow your dates to continue.
-                </span>
-              ) : (
-                <span className="font-bold">
-                  {bulkPreview.toPublish}{' '}
-                  {bulkPreview.toPublish === 1 ? 'departure' : 'departures'} will be published
-                  {bulkPreview.toSkip > 0
-                    ? ` · ${bulkPreview.toSkip} existing ${
-                        bulkPreview.toSkip === 1 ? 'date' : 'dates'
-                      } will be skipped`
-                    : ''}
-                </span>
-              )}
-            </div>
           </div>
-        )}
+        </div>
       </div>
+
+      {/* Portal 5-min time pickers (z-[116], Escape closes only picker) */}
+      <CustomTimePicker
+        hideTrigger
+        isOpen={isAddTimePickerOpen}
+        onOpenChange={setIsAddTimePickerOpen}
+        value="14:00"
+        onChange={addDepartureTime}
+        title="Add Departure Time"
+        testId="publish-add-time-picker"
+      />
+      <CustomTimePicker
+        hideTrigger
+        isOpen={editingTimeIdx !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditingTimeIdx(null);
+        }}
+        value={editingTimeIdx !== null ? departureTimes[editingTimeIdx] || '06:30' : '06:30'}
+        onChange={(hhmm) => {
+          if (editingTimeIdx !== null) replaceDepartureTime(editingTimeIdx, hhmm);
+        }}
+        title="Edit Departure Time"
+        testId="publish-edit-time-picker"
+      />
     </FormModal>
   );
 }

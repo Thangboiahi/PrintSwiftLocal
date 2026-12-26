@@ -154,6 +154,10 @@ export interface BusRouteRecord {
   total_seats: number;
   base_fare_inr: number;
   estimated_duration_mins: number | null;
+  default_departure_times?: string[];
+  default_operating_weekdays?: number[];
+  default_turnaround_mins?: number;
+  reporting_time_mins?: number;
   amenities: string[];
   is_active: boolean;
   created_at?: string;
@@ -191,6 +195,24 @@ export interface BusScheduleRecord {
   blocked_seats: string[];
   status: BusScheduleStatus;
   notes: string | null;
+  // v42i series & snapshot metadata
+  schedule_group_id?: string | null;
+  recurrence_rule?: Record<string, unknown> | null;
+  delay_buffer_mins?: number;
+  fare_adjustment_mode?: 'route_default' | 'flat_delta' | 'percent_delta';
+  fare_adjustment_value?: number;
+  stops_snapshot?: Array<{
+    stop_name: string;
+    locality?: string | null;
+    kind: 'origin' | 'waypoint' | 'destination';
+    offset_mins: number;
+    eta_date: string;
+    eta_time: string;
+    day_offset: number;
+    boarding_allowed: boolean;
+    dropping_allowed: boolean;
+    segment_fare_from_origin_inr: number | null;
+  }>;
   created_at?: string;
   updated_at?: string;
   // Joined route + listing metadata

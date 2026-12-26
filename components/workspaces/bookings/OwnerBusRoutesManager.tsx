@@ -35,6 +35,8 @@ import {
   CustomSelectModal,
   type CustomSelectOption,
 } from '@/components/ui/CustomSelectModal';
+import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
+import { CustomTimePicker } from '@/components/ui/CustomTimePicker';
 import { FormModal } from '@/components/ui/FormModal';
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { PhoneInput, isValidCountryPhone } from '@/components/ui/PhoneInput';
@@ -44,6 +46,7 @@ import {
   type DelegatedDriverOption,
   type PublishDepartureMode,
 } from '@/components/workspaces/bookings/PublishDepartureModal';
+import { addDaysYmd } from '@/lib/bookings/schedule-time';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
 import { LiveTripBroadcastButton } from '@/components/workspaces/shared/LiveTripBroadcastButton';
 import {
@@ -206,7 +209,9 @@ export function OwnerBusRoutesManager({
     open: boolean;
     mode: PublishDepartureMode;
     routeId?: string;
+    initialStartDate?: string;
   }>({ open: false, mode: 'single' });
+  const [isAddDefaultTimeOpen, setIsAddDefaultTimeOpen] = useState(false);
   const [counterPay, setCounterPay] = useState<OfflinePaymentValue>({
     method: 'cash',
     amountPaid: '',
@@ -262,6 +267,10 @@ export function OwnerBusRoutesManager({
     boarding_points: BusRoutePoint[];
     dropping_points: BusRoutePoint[];
     waypoints: BusRouteWaypoint[];
+    default_departure_times: string[];
+    default_operating_weekdays: number[];
+    default_turnaround_mins: string;
+    reporting_time_mins: string;
     amenities: string[];
     is_active: boolean;
   }>(() => {
@@ -283,6 +292,10 @@ export function OwnerBusRoutesManager({
       boarding_points: [],
       dropping_points: [],
       waypoints: [],
+      default_departure_times: ['06:30'],
+      default_operating_weekdays: [1, 2, 3, 4, 5, 6],
+      default_turnaround_mins: '120',
+      reporting_time_mins: '30',
       amenities: [],
       is_active: true,
     };
@@ -460,6 +473,14 @@ export function OwnerBusRoutesManager({
           estimated_duration_mins: r.estimated_duration_mins
             ? Number(r.estimated_duration_mins)
             : null,
+          default_departure_times: Array.isArray(r.default_departure_times)
+            ? (r.default_departure_times as unknown[]).map((x) => String(x))
+            : ['06:30'],
+          default_operating_weekdays: Array.isArray(r.default_operating_weekdays)
+            ? (r.default_operating_weekdays as unknown[]).map((x) => Number(x))
+            : [1, 2, 3, 4, 5, 6],
+          default_turnaround_mins: Number(r.default_turnaround_mins ?? 120),
+          reporting_time_mins: Number(r.reporting_time_mins ?? 30),
           amenities: Array.isArray(r.amenities)
             ? (r.amenities as unknown[]).map((a) => String(a))
             : [],
@@ -523,6 +544,17 @@ export function OwnerBusRoutesManager({
           seat_matrix_snapshot: matrixSnap,
           blocked_seats: blocked,
           status: String(s.status || 'scheduled') as BusScheduleRecord['status'],
+          schedule_group_id: s.schedule_group_id ? String(s.schedule_group_id) : null,
+          recurrence_rule:
+            s.recurrence_rule && typeof s.recurrence_rule === 'object'
+              ? (s.recurrence_rule as Record<string, unknown>)
+              : null,
+          delay_buffer_mins: Number(s.delay_buffer_mins ?? 0),
+          fare_adjustment_mode: (s.fare_adjustment_mode || 'route_default') as BusScheduleRecord['fare_adjustment_mode'],
+          fare_adjustment_value: Number(s.fare_adjustment_value ?? 0),
+          stops_snapshot: Array.isArray(s.stops_snapshot)
+            ? (s.stops_snapshot as BusScheduleRecord['stops_snapshot'])
+            : [],
           notes: s.notes ? String(s.notes) : null,
           route: rt,
           booked_seats_count: counts?.booked_count ?? 0,
@@ -646,6 +678,16 @@ export function OwnerBusRoutesManager({
         boarding_points: [...route.boarding_points],
         dropping_points: [...route.dropping_points],
         waypoints: normalizeBusRouteWaypoints(route.waypoints),
+        default_departure_times:
+          Array.isArray(route.default_departure_times) && route.default_departure_times.length > 0
+            ? route.default_departure_times.map((t) => String(t).slice(0, 5))
+            : ['06:30'],
+        default_operating_weekdays:
+          Array.isArray(route.default_operating_weekdays) && route.default_operating_weekdays.length > 0
+            ? [...route.default_operating_weekdays]
+            : [1, 2, 3, 4, 5, 6],
+        default_turnaround_mins: String(route.default_turnaround_mins ?? 120),
+        reporting_time_mins: String(route.reporting_time_mins ?? 30),
         amenities: [...route.amenities],
         is_active: route.is_active,
       });
@@ -702,6 +744,10 @@ export function OwnerBusRoutesManager({
           : [],
         dropping_points: [],
         waypoints: [],
+        default_departure_times: ['06:30'],
+        default_operating_weekdays: [1, 2, 3, 4, 5, 6],
+        default_turnaround_mins: '120',
+        reporting_time_mins: '30',
         amenities: parentVehicle?.features ? [...parentVehicle.features] : [],
         is_active: true,
       });
@@ -793,6 +839,10 @@ export function OwnerBusRoutesManager({
         boarding_points: routeForm.boarding_points,
         dropping_points: routeForm.dropping_points,
         waypoints: routeForm.waypoints,
+        default_departure_times: routeForm.default_departure_times,
+        default_operating_weekdays: routeForm.default_operating_weekdays,
+        default_turnaround_mins: String(routeForm.default_turnaround_mins).trim(),
+        reporting_time_mins: String(routeForm.reporting_time_mins).trim(),
         autoCreateReturnLeg,
         is_active: routeForm.is_active,
       }),
@@ -1204,6 +1254,22 @@ export function OwnerBusRoutesManager({
       const fullPayload = {
         ...basePayload,
         waypoints: cleanWaypoints,
+        default_departure_times:
+          routeForm.default_departure_times.length > 0
+            ? Array.from(new Set(routeForm.default_departure_times)).sort()
+            : ['06:30'],
+        default_operating_weekdays:
+          routeForm.default_operating_weekdays.length > 0
+            ? Array.from(new Set(routeForm.default_operating_weekdays)).sort((a, b) => a - b)
+            : [1, 2, 3, 4, 5, 6],
+        default_turnaround_mins: Math.max(
+          30,
+          Math.min(720, Math.round(Number(routeForm.default_turnaround_mins || 120)))
+        ),
+        reporting_time_mins: Math.max(
+          0,
+          Math.min(180, Math.round(Number(routeForm.reporting_time_mins || 30)))
+        ),
         seat_pricing_mode: effectivePricingMode,
         seat_matrix_rows: Math.max(1, Math.min(20, routeForm.seat_matrix_rows || 8)),
         seat_matrix_cols: Math.max(1, Math.min(8, routeForm.seat_matrix_cols || 5)),
@@ -1327,14 +1393,65 @@ export function OwnerBusRoutesManager({
 
   const openPublishModal = (
     mode: PublishDepartureMode = 'single',
-    preselectedRoute?: BusRouteRecord
+    preselectedRoute?: BusRouteRecord,
+    initialStartDate?: string
   ) => {
     const rt = preselectedRoute || routes[0];
     setPublishModalState({
       open: true,
       mode,
       routeId: rt?.id,
+      initialStartDate,
     });
+  };
+
+  const handleSeriesAction = async (
+    schedule: BusScheduleRecord,
+    scope: 'single' | 'future_series',
+    action: 'cancel' | 'shift_buffer' | 'swap_crew',
+    patch: Record<string, unknown> = {}
+  ) => {
+    if (action === 'cancel') {
+      const ok = await confirm({
+        title:
+          scope === 'future_series'
+            ? 'Cancel this & future departures in series?'
+            : 'Cancel this departure?',
+        description:
+          'Departures with confirmed bookings or past departures are automatically preserved and skipped.',
+        confirmLabel: 'Cancel Departures',
+        variant: 'danger',
+      });
+      if (!ok) return;
+    }
+    try {
+      const { data, error } = await supabase.rpc('manage_schedule_series', {
+        p_schedule_id: schedule.id,
+        p_scope: scope,
+        p_action: action,
+        p_patch: patch,
+      });
+      if (error) throw error;
+      const r = (data || {}) as {
+        affected_count?: number;
+        skipped_active_bookings?: number;
+        skipped_past?: number;
+      };
+      const affected = Number(r.affected_count ?? 0);
+      const skipBook = Number(r.skipped_active_bookings ?? 0);
+      emitNotice(
+        'success',
+        `${action === 'cancel' ? 'Cancelled' : 'Updated'} ${affected} ${
+          affected === 1 ? 'departure' : 'departures'
+        }${skipBook > 0 ? ` (${skipBook} with active bookings skipped)` : ''}.`
+      );
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice(
+        'error',
+        err instanceof Error ? err.message : 'Failed to update schedule series.'
+      );
+    }
   };
 
   const openCounterSeatModal = async (
@@ -1865,22 +1982,100 @@ export function OwnerBusRoutesManager({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-extrabold text-[var(--ps-text)] truncate">
-                      {sc.route?.origin_city || 'Lamka'} →{' '}
-                      {sc.route?.destination_city || 'Destination'}
-                    </p>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="text-sm font-extrabold text-[var(--ps-text)] truncate">
+                        {sc.route?.origin_city || 'Lamka'} →{' '}
+                        {sc.route?.destination_city || 'Destination'}
+                      </p>
+                      {sc.schedule_group_id && (
+                        <span
+                          data-testid={`schedule-series-badge-${sc.id}`}
+                          className="inline-flex items-center rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]"
+                        >
+                          Series
+                        </span>
+                      )}
+                      {Number(sc.delay_buffer_mins || 0) !== 0 && (
+                        <span className="inline-flex items-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
+                          {Number(sc.delay_buffer_mins) > 0 ? '+' : ''}
+                          {sc.delay_buffer_mins}m buf
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-[var(--ps-text-muted)]">
                       {sc.travel_date} ·{' '}
                       <strong className="text-[var(--ps-text)]">
                         {formatClockTime12h(sc.departure_time)}
                       </strong>
+                      {sc.arrival_time ? ` → ${formatClockTime12h(sc.arrival_time)}` : ''}
                       {sc.vehicle_reg_no ? ` · ${sc.vehicle_reg_no}` : ''}
                     </p>
                   </div>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300 tabular-nums shrink-0">
-                    <Users className="h-3 w-3" />
-                    {sc.available_seats_count ?? sc.total_seats}/{sc.total_seats} free
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300 tabular-nums shrink-0">
+                      <Users className="h-3 w-3" />
+                      {sc.available_seats_count ?? sc.total_seats}/{sc.total_seats} free
+                    </span>
+                    <ActionMenuDropdown
+                      showDotsOnly
+                      align="right"
+                      testId={`schedule-actions-${sc.id}`}
+                      items={[
+                        {
+                          id: 'buf-single',
+                          label: 'Only this: Shift +30m buffer',
+                          icon: <Clock className="h-4 w-4" />,
+                          onClick: () =>
+                            void handleSeriesAction(sc, 'single', 'shift_buffer', {
+                              delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
+                            }),
+                        },
+                        ...(sc.schedule_group_id
+                          ? [
+                              {
+                                id: 'buf-series',
+                                label: 'This & future: Shift +30m buffer',
+                                icon: <Clock className="h-4 w-4" />,
+                                onClick: () =>
+                                  void handleSeriesAction(sc, 'future_series', 'shift_buffer', {
+                                    delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
+                                  }),
+                              },
+                            ]
+                          : []),
+                        {
+                          id: 'extend-30',
+                          label: 'Extend series +30d',
+                          icon: <CalendarDays className="h-4 w-4" />,
+                          onClick: () =>
+                            openPublishModal(
+                              'bulk',
+                              sc.route,
+                              addDaysYmd(sc.travel_date, 1)
+                            ),
+                        },
+                        {
+                          id: 'cancel-single',
+                          label: 'Only this: Cancel departure',
+                          icon: <Trash2 className="h-4 w-4" />,
+                          variant: 'danger' as const,
+                          onClick: () => void handleSeriesAction(sc, 'single', 'cancel'),
+                        },
+                        ...(sc.schedule_group_id
+                          ? [
+                              {
+                                id: 'cancel-series',
+                                label: 'This & future: Cancel series',
+                                icon: <Trash2 className="h-4 w-4" />,
+                                variant: 'danger' as const,
+                                onClick: () =>
+                                  void handleSeriesAction(sc, 'future_series', 'cancel'),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ps-text-muted)]">
@@ -2496,6 +2691,132 @@ export function OwnerBusRoutesManager({
                   </span>
                 </label>
               )}
+            </div>
+
+            {/* v42i: Default Schedule Template (prefills Publish Departure modal) */}
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-[11px] font-extrabold text-[var(--ps-text)]">
+                    Default Schedule Template
+                  </h4>
+                  <p className="text-[10px] text-[var(--ps-text-muted)]">
+                    Prefills times, operating days &amp; reporting window whenever you publish departures.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Default Departure Time(s)
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {routeForm.default_departure_times.map((t) => (
+                    <span
+                      key={t}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] tabular-nums"
+                    >
+                      <Clock className="h-3 w-3 text-[var(--ps-accent)]" />
+                      <span>{formatClockTime12h(t)}</span>
+                      {routeForm.default_departure_times.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${formatClockTime12h(t)}`}
+                          onClick={() =>
+                            setRouteForm((p) => ({
+                              ...p,
+                              default_departure_times: p.default_departure_times.filter(
+                                (x) => x !== t
+                              ),
+                            }))
+                          }
+                          className="ml-0.5 text-[var(--ps-text-muted)] hover:text-rose-500 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    data-testid="route-add-default-time-btn"
+                    onClick={() => setIsAddDefaultTimeOpen(true)}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-dashed border-[var(--ps-accent)]/60 bg-[var(--ps-accent-soft)]/50 px-2.5 text-[11px] font-bold text-[var(--ps-accent)] cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Add Time</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                  Operating Days
+                </span>
+                <div className="grid grid-cols-7 gap-1">
+                  {(['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const).map((lbl, dow) => {
+                    const active = routeForm.default_operating_weekdays.includes(dow);
+                    return (
+                      <button
+                        key={`${lbl}-${dow}`}
+                        type="button"
+                        onClick={() =>
+                          setRouteForm((p) => {
+                            const exists = p.default_operating_weekdays.includes(dow);
+                            if (exists && p.default_operating_weekdays.length <= 1) return p;
+                            return {
+                              ...p,
+                              default_operating_weekdays: exists
+                                ? p.default_operating_weekdays.filter((d) => d !== dow)
+                                : [...p.default_operating_weekdays, dow].sort((a, b) => a - b),
+                            };
+                          })
+                        }
+                        className={`min-h-[36px] rounded-lg border text-[11px] font-extrabold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[var(--ps-accent)] bg-theme-primary text-[hsl(var(--color-primary-foreground))]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                    Reporting Time (mins before)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={180}
+                    value={routeForm.reporting_time_mins}
+                    onChange={(e) =>
+                      setRouteForm((p) => ({ ...p, reporting_time_mins: e.target.value }))
+                    }
+                    className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold tabular-nums text-[var(--ps-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                    Return Turnaround (mins)
+                  </label>
+                  <input
+                    type="number"
+                    min={30}
+                    max={720}
+                    value={routeForm.default_turnaround_mins}
+                    onChange={(e) =>
+                      setRouteForm((p) => ({ ...p, default_turnaround_mins: e.target.value }))
+                    }
+                    className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold tabular-nums text-[var(--ps-text)]"
+                  />
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -3561,6 +3882,7 @@ export function OwnerBusRoutesManager({
         onClose={() => setPublishModalState((prev) => ({ ...prev, open: false }))}
         initialMode={publishModalState.mode}
         initialRouteId={publishModalState.routeId}
+        initialStartDate={publishModalState.initialStartDate}
         routes={routes}
         schedules={schedules}
         parentVehicle={parentVehicle}
@@ -3572,6 +3894,22 @@ export function OwnerBusRoutesManager({
         isRealHubUuid={isRealHubUuid}
         onNotify={emitNotice}
         onPublished={() => void loadBusOperations()}
+      />
+      <CustomTimePicker
+        hideTrigger
+        isOpen={isAddDefaultTimeOpen}
+        onOpenChange={setIsAddDefaultTimeOpen}
+        value="14:00"
+        onChange={(hhmm) =>
+          setRouteForm((p) => ({
+            ...p,
+            default_departure_times: Array.from(
+              new Set([...p.default_departure_times, hhmm])
+            ).sort(),
+          }))
+        }
+        title="Add Default Departure Time"
+        testId="route-default-time-picker"
       />
     </div>
   );

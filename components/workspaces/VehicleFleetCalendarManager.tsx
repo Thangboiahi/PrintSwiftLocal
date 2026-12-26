@@ -1523,6 +1523,33 @@ export function VehicleFleetCalendarManager({
         )
         .filter((id): id is string => Boolean(id));
 
+      // v42i safety guard: warn when switching a vehicle with upcoming scheduled runs to Local Charter Only
+      if (selectedListingId !== 'new' && unifiedMode === 'local_charter') {
+        const todayIst = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Kolkata',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date());
+        const { count: upcomingCount } = await supabase
+          .from('bus_schedules')
+          .select('id', { count: 'exact', head: true })
+          .eq('vehicle_listing_id', selectedListingId)
+          .gte('travel_date', todayIst)
+          .in('status', ['scheduled', 'boarding']);
+        if (typeof upcomingCount === 'number' && upcomingCount > 0) {
+          const proceed = await confirm({
+            title: 'Switch to Local Charter Only?',
+            description: `This vehicle has ${upcomingCount} upcoming scheduled ${
+              upcomingCount === 1 ? 'departure' : 'departures'
+            }. Existing published departures remain intact with their saved seat maps, but new seat-route publishing will be paused.`,
+            confirmLabel: 'Switch Anyway',
+            variant: 'warning',
+          });
+          if (!proceed) return;
+        }
+      }
+
       let resolvedThumbUrl = thumbnailUrl.trim();
       let resolvedImageUrls = [...imageUrls];
       let resolvedPanoramaUrl = panoramaUrl.trim();

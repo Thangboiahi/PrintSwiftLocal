@@ -2099,9 +2099,9 @@ export default function OwnerStaffWorkspace({
           {
             id: 'bookings_stays',
             label: canBookingsStays
-              ? 'Bookings, Stays & Bus'
-              : 'Bookings, Stays & Bus 🔒',
-            shortLabel: canBookingsStays ? 'Bookings & Bus' : 'Bookings & Bus 🔒',
+              ? 'Bookings & Stays'
+              : 'Bookings & Stays 🔒',
+            shortLabel: canBookingsStays ? 'Bookings' : 'Bookings 🔒',
             icon: Calendar,
             hidden: isStaffMode && !staffAllowsScope('booking_checkin') && !staffAllowsScope('event_gate_scanner'),
             badge:
@@ -3550,7 +3550,7 @@ export default function OwnerStaffWorkspace({
           </div>
           {!canBookingsStays && (
             <OwnerCapabilityLockCard
-              title="Bookings, Stays & Bus Desk Locked — Existing Bookings Accessible"
+              title="Bookings & Stays Desk Locked — Existing Bookings Accessible"
               entitlementLabel="Booking Slots / Hotel Multi-Room / Bus Seat Matrix"
               description="Existing in-flight reservations and check-ins remain accessible below. Upgrade your plan or stack an Add-On at /pricing to unlock new online slot and stay bookings."
               isStaffMode={isStaffMode}
