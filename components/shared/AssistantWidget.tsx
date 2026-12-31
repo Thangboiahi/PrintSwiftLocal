@@ -128,12 +128,32 @@ const DEFAULT_DOCK_STATE: PersistedDockState = {
   yRatio: 1,
 };
 const LAUNCHER_SIZE = 44;
+const COMPACT_EDGE_TAB_WIDTH = 26;
+const DETAIL_PAGE_DEFAULT_Y_RATIO = 0.04;
 const EDGE_MARGIN = 12;
 /** Below Tailwind `sm` (640px) the opened assistant renders as a bottom sheet. */
 const MOBILE_SHEET_MAX_WIDTH_PX = 640;
 const MOBILE_SHEET_MEDIA_QUERY = `(max-width: ${MOBILE_SHEET_MAX_WIDTH_PX - 0.02}px)`;
 const EDGE_SPRING = { type: 'spring', stiffness: 420, damping: 32 } as const;
 const DRAG_THRESHOLD_PX = 6;
+
+function isMobileDetailRoute(path: string | null | undefined): boolean {
+  if (!path) return false;
+  return (
+    /^\/vehicles\/[^/]+/.test(path) ||
+    /^\/listings\/[^/]+/.test(path) ||
+    /^\/listing\/[^/]+/.test(path) ||
+    /^\/shops\/[^/]+/.test(path) ||
+    /^\/shop\/[^/]+/.test(path) ||
+    /^\/properties\/[^/]+/.test(path) ||
+    /^\/property\/[^/]+/.test(path) ||
+    /^\/stays\/[^/]+/.test(path) ||
+    /^\/venues\/[^/]+/.test(path) ||
+    /^\/places\/[^/]+/.test(path) ||
+    /^\/stands\/[^/]+/.test(path) ||
+    /^\/products\/[^/]+/.test(path)
+  );
+}
 
 function isSafeDeepLink(url: string | null | undefined): url is string {
   if (!url) return false;
@@ -466,6 +486,13 @@ function detectExternalOverlayOpen(isSelfMobileModalLocked: boolean): boolean {
     customPortalLockCount;
   const externalLockCount = Math.max(0, activeCount - selfLockCount);
   if (externalLockCount > 0) return true;
+  if (
+    document.documentElement.getAttribute('data-modal-open') === 'true' &&
+    !isSelfMobileModalLocked &&
+    !guardLockIsSelf
+  ) {
+    return true;
+  }
   const externalDialogs = document.querySelectorAll(
     isAssistantPanelOpen
       ? '[role="dialog"][aria-modal="true"]:not([data-testid="assistant-widget-panel"]):not([data-custom-select-portal="true"]):not([data-portal-modal="true"])'
@@ -511,13 +538,14 @@ function detectFloatingCartOpen(): boolean {
  * bottom navs (including tablet 768x1024), mobile bottom-sheet size controls,
  * or the right-hand listings sidebar on /explore.
  */
-function computeLauncherBounds(dockEdge?: DockSide) {
+function computeLauncherBounds(dockEdge?: DockSide, compactEdgeTab = false) {
+  const launcherWidth = compactEdgeTab ? COMPACT_EDGE_TAB_WIDTH : LAUNCHER_SIZE;
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return {
       viewportW: 1280,
       viewportH: 720,
-      leftX: EDGE_MARGIN,
-      rightX: 1280 - LAUNCHER_SIZE - EDGE_MARGIN,
+      leftX: compactEdgeTab ? 0 : EDGE_MARGIN,
+      rightX: 1280 - launcherWidth - (compactEdgeTab ? 0 : EDGE_MARGIN),
       topY: 84,
       bottomY: 720 - 24 - LAUNCHER_SIZE,
       bottomClearance: 24,
@@ -634,6 +662,24 @@ function computeLauncherBounds(dockEdge?: DockSide) {
     }
   }
 
+  // Clear any sticky/fixed bottom CTA bar on detail pages (e.g., Select Seats / Book Now bars)
+  if (viewportW < 1024) {
+    const bottomCtaEls = document.querySelectorAll(
+      '[data-sticky-cta="true"], [data-bottom-cta="true"], [data-testid*="sticky-cta"], [data-testid*="bottom-cta"], [data-testid*="booking-bar"]'
+    );
+    bottomCtaEls.forEach((node) => {
+      const rect = node.getBoundingClientRect();
+      if (
+        rect.height > 20 &&
+        rect.width > 80 &&
+        rect.top >= viewportH - 220 &&
+        rect.bottom <= viewportH + 4
+      ) {
+        bottomNavHeight = Math.max(bottomNavHeight, viewportH - rect.top);
+      }
+    });
+  }
+
   const bottomClearance = Math.round(bottomNavHeight + (isShortLandscape ? 10 : 12));
   const rawBottomY = viewportH - bottomClearance - LAUNCHER_SIZE;
   const mapBottomLimit =
@@ -642,17 +688,20 @@ function computeLauncherBounds(dockEdge?: DockSide) {
       : rawBottomY;
   const bottomY = Math.max(topY, Math.min(rawBottomY, mapBottomLimit));
 
+  const horizontalMargin = compactEdgeTab ? 0 : EDGE_MARGIN;
   const leftX =
     isExploreSplit && mapRect
-      ? Math.max(leftClearance, Math.round(mapRect.left + EDGE_MARGIN))
-      : leftClearance;
+      ? Math.max(leftClearance, Math.round(mapRect.left + horizontalMargin))
+      : compactEdgeTab && !verticalNavEl
+        ? 0
+        : leftClearance;
 
-  let rightX = Math.max(leftX, viewportW - LAUNCHER_SIZE - EDGE_MARGIN);
+  let rightX = Math.max(leftX, viewportW - launcherWidth - horizontalMargin);
   if (isExploreSplit && sidebarRect && sidebarRect.width > 80) {
     // Never let the FAB overlap the right-hand listings sidebar on /explore
     rightX = Math.max(
       leftX,
-      Math.min(rightX, Math.round(sidebarRect.left - LAUNCHER_SIZE - EDGE_MARGIN))
+      Math.min(rightX, Math.round(sidebarRect.left - launcherWidth - EDGE_MARGIN))
     );
   }
 
@@ -671,17 +720,23 @@ function computeLauncherBounds(dockEdge?: DockSide) {
 
 function dockStateToCoords(
   state: PersistedDockState,
-  preferExploreMapLeft = false
+  preferExploreMapLeft = false,
+  compactDetailTab = false,
+  useDetailQuietDefaultY = false
 ): { x: number; y: number; effectiveEdge: DockSide } {
-  const probe = computeLauncherBounds(state.edge);
+  const probe = computeLauncherBounds(state.edge, compactDetailTab);
   const effectiveEdge: DockSide =
     preferExploreMapLeft && probe.isExploreSplit ? 'left' : state.edge;
   const b =
-    effectiveEdge === state.edge ? probe : computeLauncherBounds(effectiveEdge);
+    effectiveEdge === state.edge
+      ? probe
+      : computeLauncherBounds(effectiveEdge, compactDetailTab);
   const clampedRatio =
     preferExploreMapLeft && b.isExploreSplit
       ? 1
-      : Math.min(1, Math.max(0, Number.isFinite(state.yRatio) ? state.yRatio : 1));
+      : compactDetailTab && useDetailQuietDefaultY
+        ? DETAIL_PAGE_DEFAULT_Y_RATIO
+        : Math.min(1, Math.max(0, Number.isFinite(state.yRatio) ? state.yRatio : 1));
   const span = Math.max(0, b.bottomY - b.topY);
   return {
     x: effectiveEdge === 'left' ? b.leftX : b.rightX,
@@ -690,14 +745,19 @@ function dockStateToCoords(
   };
 }
 
-function resolveNearestHorizontalEdgeDock(x: number, y: number): PersistedDockState {
-  const probe = computeLauncherBounds();
-  const cx = x + LAUNCHER_SIZE / 2;
+function resolveNearestHorizontalEdgeDock(
+  x: number,
+  y: number,
+  compactDetailTab = false
+): PersistedDockState {
+  const launcherWidth = compactDetailTab ? COMPACT_EDGE_TAB_WIDTH : LAUNCHER_SIZE;
+  const probe = computeLauncherBounds(undefined, compactDetailTab);
+  const cx = x + launcherWidth / 2;
   const midpoint = probe.isExploreSplit
-    ? (probe.leftX + probe.rightX + LAUNCHER_SIZE) / 2
+    ? (probe.leftX + probe.rightX + launcherWidth) / 2
     : probe.viewportW / 2;
   const edge: DockSide = cx < midpoint ? 'left' : 'right';
-  const b = computeLauncherBounds(edge);
+  const b = computeLauncherBounds(edge, compactDetailTab);
   const clampedY = Math.min(b.bottomY, Math.max(b.topY, y));
   const span = b.bottomY - b.topY;
   const yRatio = span > 0 ? (clampedY - b.topY) / span : 1;
@@ -997,7 +1057,19 @@ export function AssistantWidget() {
   const snapLauncherTo = useCallback(
     (target: PersistedDockState, withSpring: boolean) => {
       const preferExploreMapLeft = !userDraggedOnExploreRef.current;
-      const pos = dockStateToCoords(target, preferExploreMapLeft);
+      const isDetailCompact = Boolean(
+        typeof window !== 'undefined' &&
+          window.innerWidth < MOBILE_SHEET_MAX_WIDTH_PX &&
+          isMobileDetailRoute(pathname)
+      );
+      const useDetailQuietDefaultY =
+        isDetailCompact && !userDraggedOnExploreRef.current;
+      const pos = dockStateToCoords(
+        target,
+        preferExploreMapLeft,
+        isDetailCompact,
+        useDetailQuietDefaultY
+      );
       launcherPosRef.current = { x: pos.x, y: pos.y };
       if (withSpring) {
         void animate(launcherX, pos.x, EDGE_SPRING);
@@ -1007,7 +1079,7 @@ export function AssistantWidget() {
         launcherY.set(pos.y);
       }
     },
-    [launcherX, launcherY]
+    [launcherX, launcherY, pathname]
   );
 
   useEffect(() => {
@@ -1181,9 +1253,15 @@ export function AssistantWidget() {
     window.setTimeout(() => {
       dragMovedRef.current = false;
     }, 200);
+    const isDetailCompact = Boolean(
+      typeof window !== 'undefined' &&
+        window.innerWidth < MOBILE_SHEET_MAX_WIDTH_PX &&
+        isMobileDetailRoute(pathname)
+    );
     const next = resolveNearestHorizontalEdgeDock(
       launcherX.get(),
-      launcherY.get()
+      launcherY.get(),
+      isDetailCompact
     );
     userDraggedOnExploreRef.current = true;
     dockStateRef.current = next;
@@ -1462,6 +1540,9 @@ export function AssistantWidget() {
         pathname === '/bulletin' ||
         pathname.startsWith('/bulletin/'))
   );
+  const isCompactMobileDetailTab = Boolean(
+    isMobileViewport && isMobileDetailRoute(pathname)
+  );
   const isLauncherHidden =
     isOverlayOpen ||
     (!isOpen &&
@@ -1495,32 +1576,62 @@ export function AssistantWidget() {
               style={{ x: launcherX, y: launcherY, touchAction: 'none' }}
               data-dock-side={dockSide}
               data-dock-y-ratio={dockState.yRatio}
+              data-compact-edge-tab={isCompactMobileDetailTab ? 'true' : 'false'}
               className={`fixed left-0 top-0 select-none ${
                 isLauncherHidden ? 'pointer-events-none' : 'pointer-events-auto'
               } ${isDraggingLauncher ? 'cursor-grabbing' : 'cursor-grab'}`}
             >
-              <button
-                type="button"
-                onClick={handleLauncherClick}
-                aria-label={
-                  channelBadges.total > 0
-                    ? `Open ${shortName} Pocket Hub (${channelBadges.total} updates)`
-                    : `Open ${shortName} Help Assistant (drag to move)`
-                }
-                title={`Open ${shortName} Pocket Hub · drag to snap left or right edge`}
-                data-testid="assistant-docked-tab"
-                className="relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md select-none transition-transform hover:scale-105 active:scale-95"
-              >
-                <BotMessageSquare className="h-5 w-5 text-theme-primary-foreground drop-shadow-sm pointer-events-none" />
-                {formatAssistantBadgeCount(channelBadges.total) && (
-                  <span
-                    data-testid="assistant-fab-unread-badge"
-                    className="pointer-events-none absolute -top-1.5 -right-1.5 inline-flex min-w-[20px] h-5 px-1 items-center justify-center rounded-full bg-rose-600 text-[10px] font-extrabold text-white shadow-sm ring-2 ring-white dark:ring-slate-900 tabular-nums"
-                  >
-                    {formatAssistantBadgeCount(channelBadges.total)}
-                  </span>
-                )}
-              </button>
+              {isCompactMobileDetailTab ? (
+                <button
+                  type="button"
+                  onClick={handleLauncherClick}
+                  aria-label={
+                    channelBadges.total > 0
+                      ? `Open ${shortName} Pocket Hub (${channelBadges.total} updates)`
+                      : `Open ${shortName} Help Assistant`
+                  }
+                  title={`Open ${shortName} Pocket Hub · drag along edge to reposition`}
+                  data-testid="assistant-docked-tab"
+                  className={`relative group flex h-11 min-h-[44px] w-[26px] items-center justify-center border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 text-[var(--ps-accent)] shadow-md backdrop-blur-md select-none transition-colors hover:bg-[var(--ps-surface)] active:scale-95 ${
+                    dockSide === 'left'
+                      ? 'rounded-r-xl border-l-0 pr-0.5'
+                      : 'rounded-l-xl border-r-0 pl-0.5'
+                  }`}
+                >
+                  <BotMessageSquare className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+                  {formatAssistantBadgeCount(channelBadges.total) && (
+                    <span
+                      data-testid="assistant-fab-unread-badge"
+                      className={`pointer-events-none absolute top-1.5 h-2 w-2 rounded-full bg-rose-600 ring-2 ring-[var(--ps-surface)] ${
+                        dockSide === 'left' ? 'right-1' : 'left-1'
+                      }`}
+                    />
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleLauncherClick}
+                  aria-label={
+                    channelBadges.total > 0
+                      ? `Open ${shortName} Pocket Hub (${channelBadges.total} updates)`
+                      : `Open ${shortName} Help Assistant (drag to move)`
+                  }
+                  title={`Open ${shortName} Pocket Hub · drag to snap left or right edge`}
+                  data-testid="assistant-docked-tab"
+                  className="relative group flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-theme-primary text-theme-primary-foreground shadow-lg shadow-theme-primary/25 ring-2 ring-white/25 dark:ring-slate-900/60 backdrop-blur-md select-none transition-transform hover:scale-105 active:scale-95"
+                >
+                  <BotMessageSquare className="h-5 w-5 text-theme-primary-foreground drop-shadow-sm pointer-events-none" />
+                  {formatAssistantBadgeCount(channelBadges.total) && (
+                    <span
+                      data-testid="assistant-fab-unread-badge"
+                      className="pointer-events-none absolute -top-1.5 -right-1.5 inline-flex min-w-[20px] h-5 px-1 items-center justify-center rounded-full bg-rose-600 text-[10px] font-extrabold text-white shadow-sm ring-2 ring-white dark:ring-slate-900 tabular-nums"
+                    >
+                      {formatAssistantBadgeCount(channelBadges.total)}
+                    </span>
+                  )}
+                </button>
+              )}
             </motion.div>
           )
         ) : (

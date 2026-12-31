@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useHydrated } from '@/hooks/useHydrated';
 import {
   BedDouble,
+  Bus,
   CalendarDays,
   HeartPulse,
   Home,
@@ -1087,10 +1088,10 @@ export function InteractiveVectorMap({
               aria-label={`Select property ${item.title}: ${displayPrice} · ${areaText}`}
               className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border-2 shadow-md text-[10px] font-extrabold tracking-tight whitespace-nowrap cursor-pointer transition-all duration-150 ${
                 isSelected
-                  ? 'z-[999] bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
+                  ? 'z-[999] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-surface)] scale-115 ring-2 ring-[var(--ps-accent)]/60 shadow-xl'
                   : isHovered
-                    ? 'z-[500] bg-white text-slate-950 border-violet-600 scale-110 ring-2 ring-violet-500/70 shadow-xl'
-                    : 'z-[200] bg-violet-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-violet-600 hover:scale-110 hover:z-[500]'
+                    ? 'z-[500] bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-accent)] scale-110 ring-2 ring-[var(--ps-accent)]/50 shadow-xl'
+                    : 'z-[200] bg-violet-700 text-white border-white hover:bg-[var(--ps-surface)] hover:text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:scale-110 hover:z-[500]'
               }`}
             >
               {!priceText && <Home className="w-2.5 h-2.5 shrink-0" />}
@@ -1132,8 +1133,8 @@ export function InteractiveVectorMap({
                 aria-label={`Custom map point: ${shape.label}`}
                 className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md border-2 shadow-lg flex items-center gap-1 text-[10px] font-bold transition-transform z-[250] ${
                   isSel
-                    ? 'bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/60'
-                    : 'bg-teal-600 text-white border-white hover:scale-110'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-surface)] scale-115 ring-4 ring-[var(--ps-accent)]/45'
+                    : 'bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-accent)] hover:scale-110'
                 }`}
               >
                 <span>★</span>
@@ -1173,8 +1174,8 @@ export function InteractiveVectorMap({
                 left: `${leftPct}%`,
                 top: `${topPct}%`,
               }}
-              title={`Cluster of ${cluster.items.length} sample listings`}
-              aria-label={`Cluster of ${cluster.items.length} sample listings`}
+              title={`Cluster of ${cluster.items.length} listings`}
+              aria-label={`Cluster of ${cluster.items.length} listings`}
               className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[var(--ps-surface)] text-[var(--ps-text)] border-2 border-[var(--ps-accent)] ring-2 ring-[var(--ps-accent)]/25 shadow-lg flex items-center justify-center text-xs font-bold tabular-nums z-[250] hover:scale-110 active:scale-95 transition-transform cursor-pointer"
             >
               {cluster.items.length}
@@ -1182,11 +1183,28 @@ export function InteractiveVectorMap({
           );
         })}
 
-        {/* Individual Markers (Zillow-style Price Bubbles in Real Estate Mode, Category Pins otherwise) */}
+        {/* Individual Markers (Zillow-style Price Bubbles in Real Estate Mode, Vehicle Route Pills, Category Pins) */}
         {listings.map((item) => {
           // Suppress duplicate standard point marker when an active drawn polygon badge is rendered
           if (activeRealEstatePolygonIds.has(item.id)) return null;
+          const extItem = item as Listing & {
+            entityKind?: 'listing' | 'vehicle';
+            vehicleData?: {
+              booking_mode?: string | null;
+              rate_daily_inr?: number | null;
+              rate_hourly_inr?: number | null;
+              rate_per_km_inr?: number | null;
+              fixed_routes?: Array<{ origin?: string; destination?: string; fare_inr?: number }> | null;
+              liveCorridorLabel?: string | null;
+              liveMinFareInr?: number | null;
+              is_verified?: boolean;
+            };
+          };
+          const isVehiclePin =
+            extItem.entityKind === 'vehicle' ||
+            (item.listing_vertical as string) === 'vehicle_fleet';
           const isRealEstatePin =
+            !isVehiclePin &&
             !item.is_civic_record &&
             (item.listing_vertical === 'real_estate' ||
               item.category === 'real_estate');
@@ -1213,6 +1231,96 @@ export function InteractiveVectorMap({
           }
           const isSelected = selectedListing?.id === item.id;
           const isHovered = hoveredListingId === item.id;
+
+          // Theme-safe Vehicle & Shared Stand Pill Pin (NEVER '· Hire' on per_seat, ZERO bright yellow pills)
+          if (isVehiclePin) {
+            const veh = extItem.vehicleData;
+            const cleanTitle = item.title.replace(/^\[SAMPLE\]\s*/i, '').trim();
+            const isStandCluster = item.id.startsWith('stand:');
+            const bookingMode = String(veh?.booking_mode || item.booking_mode || '').toLowerCase();
+            const isPerSeat = bookingMode === 'per_seat';
+            const liveFare =
+              veh?.liveMinFareInr && Number(veh.liveMinFareInr) > 0
+                ? Math.round(Number(veh.liveMinFareInr))
+                : Array.isArray(veh?.fixed_routes) &&
+                    veh.fixed_routes.length > 0 &&
+                    Number(veh.fixed_routes[0]?.fare_inr) > 0
+                  ? Math.round(Number(veh.fixed_routes[0].fare_inr))
+                  : null;
+            const corridorLabel =
+              veh?.liveCorridorLabel ||
+              (Array.isArray(veh?.fixed_routes) &&
+              veh.fixed_routes[0]?.origin &&
+              veh.fixed_routes[0]?.destination
+                ? `${veh.fixed_routes[0].origin} ↔ ${veh.fixed_routes[0].destination}`
+                : null);
+
+            let pinText: string;
+            if (isStandCluster) {
+              pinText = liveFare
+                ? `${cleanTitle.slice(0, 18)} · ₹${liveFare.toLocaleString('en-IN')}`
+                : cleanTitle.slice(0, 22);
+            } else if (isPerSeat) {
+              const lead = (corridorLabel || cleanTitle).slice(0, 18);
+              pinText = liveFare
+                ? `${lead} · ₹${liveFare.toLocaleString('en-IN')}`
+                : `${lead} · Per-Seat`;
+            } else {
+              const charterRate =
+                veh?.rate_daily_inr && Number(veh.rate_daily_inr) > 0
+                  ? `₹${Math.round(Number(veh.rate_daily_inr)).toLocaleString('en-IN')}/d`
+                  : veh?.rate_hourly_inr && Number(veh.rate_hourly_inr) > 0
+                    ? `₹${Math.round(Number(veh.rate_hourly_inr)).toLocaleString('en-IN')}/h`
+                    : veh?.rate_per_km_inr && Number(veh.rate_per_km_inr) > 0
+                      ? `₹${Math.round(Number(veh.rate_per_km_inr)).toLocaleString('en-IN')}/km`
+                      : liveFare
+                        ? `₹${liveFare.toLocaleString('en-IN')}`
+                        : 'Charter';
+              pinText = `${cleanTitle.slice(0, 14)} · ${charterRate}`;
+            }
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-map-pin="true"
+                data-vehicle-pin="true"
+                data-listing-id={item.id}
+                data-selected={isSelected ? 'true' : 'false'}
+                data-hovered={isHovered ? 'true' : 'false'}
+                onMouseEnter={() => onHoverListing?.(item.id)}
+                onMouseLeave={() => onHoverListing?.(null)}
+                onFocus={() => onHoverListing?.(item.id)}
+                onBlur={() => onHoverListing?.(null)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectListing(item.id);
+                }}
+                style={{
+                  left: `${leftPct}%`,
+                  top: `${topPct}%`,
+                }}
+                title={`${cleanTitle} — ${item.locality}`}
+                aria-label={`Select vehicle marker for ${cleanTitle}`}
+                className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-[10px] font-extrabold tracking-tight whitespace-nowrap shadow-md transition-all duration-150 cursor-pointer ${
+                  isSelected
+                    ? 'z-[999] bg-theme-primary text-[hsl(var(--color-primary-foreground))] border-[var(--ps-surface)] scale-115 ring-2 ring-[var(--ps-accent)]/55 shadow-xl'
+                    : isHovered
+                      ? 'z-[500] bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-accent)] scale-110 ring-2 ring-[var(--ps-accent)]/40 shadow-xl'
+                      : 'z-[230] bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-border)] hover:border-[var(--ps-accent)] hover:scale-110 hover:z-[500]'
+                }`}
+              >
+                <Bus
+                  className={`w-3 h-3 shrink-0 ${
+                    isSelected ? 'text-current' : 'text-[var(--ps-accent)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{pinText}</span>
+              </button>
+            );
+          }
+
           const colors = CATEGORY_COLORS[item.category] ?? DEFAULT_CATEGORY_COLOR;
           const bgColor = colors?.bg || '#3b82f6';
           const rePriceNum = Number(reSummary.price_inr ?? 0);
@@ -1267,11 +1375,11 @@ export function InteractiveVectorMap({
                 aria-label={`Select real estate map marker for ${item.title}`}
                 className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-md transition-all duration-150 flex items-center justify-center gap-1 font-extrabold text-[10px] tracking-tight whitespace-nowrap px-2 py-0.5 ${
                   isSelected
-                    ? 'z-[999] bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/70 shadow-xl'
+                    ? 'z-[999] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-surface)] scale-115 ring-4 ring-[var(--ps-accent)]/45 shadow-xl'
                     : isHovered
-                      ? 'z-[500] bg-slate-950 text-white border-violet-400 scale-110 ring-2 ring-violet-400/70 shadow-xl'
+                      ? 'z-[500] bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-accent)] scale-110 ring-2 ring-[var(--ps-accent)]/50 shadow-xl'
                       : isRealEstateBoosted
-                        ? 'z-[250] bg-violet-600 text-white border-amber-300 ring-2 ring-amber-400/80 hover:bg-violet-700 hover:scale-110 hover:z-[500]'
+                        ? 'z-[250] bg-violet-600 text-white border-[var(--ps-surface)] ring-2 ring-[var(--ps-accent)]/70 hover:bg-violet-700 hover:scale-110 hover:z-[500]'
                         : 'z-[200] bg-violet-600 text-white border-white hover:bg-violet-700 hover:scale-110 hover:z-[500]'
                 }`}
               >
@@ -1307,10 +1415,10 @@ export function InteractiveVectorMap({
                 aria-label={`Select map marker for ${item.title}`}
                 className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-0.5 rounded-full border-2 shadow-md transition-all duration-150 flex items-center justify-center font-extrabold text-[10px] tracking-tight whitespace-nowrap ${
                   isSelected
-                    ? 'z-[999] bg-slate-950 text-amber-300 border-amber-400 scale-115 ring-2 ring-amber-400/80 shadow-xl'
+                    ? 'z-[999] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-surface)] scale-115 ring-2 ring-[var(--ps-accent)]/60 shadow-xl'
                     : isHovered
-                      ? 'z-[500] bg-white text-slate-950 border-slate-950 scale-110 ring-2 ring-emerald-500/70 shadow-xl'
-                      : 'z-[200] bg-emerald-700 text-white border-white hover:bg-white hover:text-slate-950 hover:border-slate-950 hover:scale-110 hover:z-[500]'
+                      ? 'z-[500] bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-accent)] scale-110 ring-2 ring-[var(--ps-accent)]/50 shadow-xl'
+                      : 'z-[200] bg-emerald-700 text-white border-white hover:bg-[var(--ps-surface)] hover:text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:scale-110 hover:z-[500]'
                 }`}
               >
                 <span>{priceBubbleText}</span>
@@ -1372,9 +1480,9 @@ export function InteractiveVectorMap({
                   hotelMinRate !== null ? 'px-2 py-0.5' : 'w-7 h-7'
                 } ${
                   isSelected
-                    ? 'z-[999] bg-amber-400 text-slate-950 border-slate-950 scale-115 ring-4 ring-amber-400/70 shadow-xl'
+                    ? 'z-[999] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] border-[var(--ps-surface)] scale-115 ring-4 ring-[var(--ps-accent)]/45 shadow-xl'
                     : isHovered
-                      ? 'z-[500] bg-slate-950 text-white border-indigo-400 scale-110 ring-2 ring-indigo-400/70 shadow-xl'
+                      ? 'z-[500] bg-[var(--ps-surface)] text-[var(--ps-text)] border-[var(--ps-accent)] scale-110 ring-2 ring-[var(--ps-accent)]/50 shadow-xl'
                       : 'z-[200] bg-indigo-600 text-white border-white hover:bg-indigo-700 hover:scale-110 hover:z-[500]'
                 }`}
               >
@@ -1429,26 +1537,32 @@ export function InteractiveVectorMap({
                 left: `${leftPct}%`,
                 top: `${topPct}%`,
                 backgroundColor: isSelected
-                  ? '#f59e0b'
+                  ? 'var(--ps-accent)'
                   : isHovered
-                    ? '#0f172a'
+                    ? 'var(--ps-surface)'
                     : isOfficialPrintSwift
                       ? 'hsl(var(--color-primary))'
                       : pinAccentColor,
                 borderColor: isSelected
-                  ? '#0f172a'
-                  : isCivicPin
-                    ? '#e2e8f0'
-                    : isBookingVenuePin
-                      ? '#d1fae5'
-                      : isShopPin
-                        ? '#e0f2fe'
-                        : isRestaurantPin
-                          ? '#ffedd5'
-                          : isOfficialPrintSwift
-                            ? '#fbbf24'
-                            : '#ffffff',
-                color: isSelected ? '#0f172a' : '#ffffff',
+                  ? 'var(--ps-surface)'
+                  : isHovered
+                    ? 'var(--ps-accent)'
+                    : isCivicPin
+                      ? '#e2e8f0'
+                      : isBookingVenuePin
+                        ? '#d1fae5'
+                        : isShopPin
+                          ? '#e0f2fe'
+                          : isRestaurantPin
+                            ? '#ffedd5'
+                            : isOfficialPrintSwift
+                              ? 'var(--ps-surface)'
+                              : '#ffffff',
+                color: isSelected
+                  ? 'var(--ps-accent-fg)'
+                  : isHovered
+                    ? 'var(--ps-text)'
+                    : '#ffffff',
               }}
               title={
                 isCivicPin
@@ -1464,15 +1578,15 @@ export function InteractiveVectorMap({
               aria-label={`Select map marker for ${item.title}`}
               className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-lg transition-transform flex items-center justify-center font-bold ${
                 isSelected
-                  ? 'w-9 h-9 z-[999] scale-125 ring-4 ring-amber-400/70 text-[11px]'
+                  ? 'w-9 h-9 z-[999] scale-125 ring-4 ring-[var(--ps-accent)]/45 text-[11px]'
                   : isHovered
-                    ? 'w-8 h-8 z-[500] scale-125 ring-2 ring-white text-[10px]'
+                    ? 'w-8 h-8 z-[500] scale-125 ring-2 ring-[var(--ps-accent)]/45 text-[10px]'
                     : isCivicPin
                       ? 'w-7 h-7 z-[200] ring-2 ring-slate-400/70 hover:scale-125 text-[10px]'
                       : isBookingVenuePin
                         ? 'w-7 h-7 z-[200] ring-2 ring-emerald-400/70 hover:scale-125 text-[10px]'
                         : isOfficialPrintSwift
-                          ? 'w-7 h-7 z-[200] ring-2 ring-amber-400/90 hover:scale-125 text-[10px]'
+                          ? 'w-7 h-7 z-[200] ring-2 ring-[var(--ps-accent)]/70 hover:scale-125 text-[10px]'
                           : 'w-6 h-6 z-[150] hover:scale-125 text-[9px]'
               }`}
             >
@@ -1480,7 +1594,7 @@ export function InteractiveVectorMap({
               {isCivicPin && civicHasAlert ? (
                 <span
                   aria-hidden="true"
-                  className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-white bg-amber-400"
+                  className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-white bg-[var(--ps-accent)]"
                 />
               ) : isCivicPin && isEmergencyCivic ? (
                 <span
@@ -1494,7 +1608,7 @@ export function InteractiveVectorMap({
                 <span
                   aria-hidden="true"
                   className={`absolute -bottom-1 -right-1 h-2.5 w-2.5 rounded-full border border-white ${
-                    isOfficialPrintSwift ? 'bg-amber-400' : 'bg-emerald-500'
+                    isOfficialPrintSwift ? 'bg-[var(--ps-accent)]' : 'bg-emerald-500'
                   }`}
                 />
               )}
@@ -1512,15 +1626,15 @@ export function InteractiveVectorMap({
         <div
           data-map-control="true"
           data-testid="active-polygon-edit-priority-pill"
-          className="absolute bottom-3 left-3 z-25 pointer-events-auto flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-slate-950/90 px-2.5 py-1 text-[10px] font-bold text-amber-300 shadow-md backdrop-blur-md"
+          className="absolute bottom-3 left-3 z-25 pointer-events-auto flex items-center gap-1.5 rounded-lg border border-[var(--ps-accent)]/60 bg-[var(--ps-surface)]/95 px-2.5 py-1 text-[10px] font-bold text-[var(--ps-text)] shadow-md backdrop-blur-md"
         >
-          <PenTool className="w-3 h-3 text-amber-400 shrink-0" />
+          <PenTool className="w-3 h-3 text-[var(--ps-accent)] shrink-0" />
           <span>Active Polygon Edit Mode</span>
           {onTogglePolygonEditTools && (
             <button
               type="button"
               onClick={onTogglePolygonEditTools}
-              className="ml-1 rounded px-1.5 py-0.5 bg-amber-400/20 text-white hover:bg-amber-400/30 transition-colors"
+              className="ml-1 rounded px-1.5 py-0.5 bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] hover:opacity-90 transition-opacity"
             >
               Tools
             </button>
@@ -1543,7 +1657,7 @@ export function InteractiveVectorMap({
                 onClick={onTogglePolygonEditTools}
                 aria-label="Edit property polygon"
                 title="Active Polygon Edit Tools"
-                className="w-7 h-7 rounded-md flex items-center justify-center bg-amber-500 text-slate-950 font-bold"
+                className="w-7 h-7 rounded-md flex items-center justify-center bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] font-bold"
               >
                 <PenTool className="w-3.5 h-3.5" />
               </button>

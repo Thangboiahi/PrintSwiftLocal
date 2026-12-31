@@ -121,7 +121,7 @@ export function MyTicketsPassesTab() {
             *,
             bus_schedules ( travel_date, departure_time, arrival_time ),
             bus_routes ( route_name, origin_city, destination_city, vehicle_category ),
-            listings ( title ),
+            listings!bus_ticket_bookings_listing_id_fkey ( title ),
             vehicle_listings ( title )
           `
           )

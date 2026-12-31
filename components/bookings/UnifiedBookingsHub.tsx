@@ -66,6 +66,7 @@ import {
   addDaysToYmd,
   diffYmdDays,
   formatIstDateTime,
+  formatShortIstDate,
   getTodayIstYmd,
 } from '@/lib/bookings/client-helpers';
 import {
@@ -87,6 +88,7 @@ import {
   useSavedInterests,
   type SavedItemType,
 } from '@/lib/hooks/useSavedInterests';
+import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 import { useAuth } from '@/lib/store';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { resolveRemoteMediaUrl } from '@/lib/supabase/storage';
@@ -321,6 +323,80 @@ function classifyVehicleSubType(
   return 'cab_sedan';
 }
 
+const VEHICLE_CATEGORY_ENUM_LABELS: Record<string, string> = {
+  ac_bus: 'AC Coach Bus',
+  non_ac_bus: 'Intercity Bus',
+  semi_sleeper: 'Semi-Sleeper Bus',
+  sumo_cruiser: 'Intercity Sumo',
+  winger_van: 'Winger / Traveller',
+  bolero_4wd: 'Bolero 4WD',
+  cab_sedan: 'Cab / Sedan',
+  two_wheeler: 'Two-Wheeler',
+};
+
+const LEGACY_PND_TYPE_PATTERN =
+  /\b(mini\s*van|alto|e-?rickshaw|auto\s*\/\s*e-?rickshaw|bike\s*\/\s*scooter|pickup\s*truck)\b/i;
+
+function resolveVehicleCategoryLabel(opts: {
+  subcategoryId?: string | null;
+  categoryId?: string | null;
+  vehicleCategory?: string | null;
+  title?: string | null;
+  seats?: number | null;
+  isScheduled?: boolean;
+  categoryNameById: Map<string, string>;
+}): string {
+  const {
+    subcategoryId,
+    categoryId,
+    vehicleCategory,
+    title,
+    seats,
+    isScheduled,
+    categoryNameById,
+  } = opts;
+  if (subcategoryId) {
+    const subName = categoryNameById.get(subcategoryId);
+    if (subName && !LEGACY_PND_TYPE_PATTERN.test(subName)) {
+      return subName;
+    }
+  }
+  const vcKey = String(vehicleCategory || '').trim().toLowerCase();
+  if (vcKey && VEHICLE_CATEGORY_ENUM_LABELS[vcKey]) {
+    return VEHICLE_CATEGORY_ENUM_LABELS[vcKey];
+  }
+  if (categoryId) {
+    const catName = categoryNameById.get(categoryId);
+    if (
+      catName &&
+      !LEGACY_PND_TYPE_PATTERN.test(catName) &&
+      !/^(vehicles?\s*&\s*fleet|vehicles?|travel)$/i.test(catName.trim())
+    ) {
+      return catName;
+    }
+  }
+  const t = String(title || '').toLowerCase();
+  if (/\b(bus|coach|sleeper|volvo)\b/.test(t) || (Number(seats || 0) >= 18)) {
+    return 'Intercity Bus';
+  }
+  if (/\b(sumo|cruiser)\b/.test(t)) {
+    return 'Intercity Sumo';
+  }
+  if (/\bbolero\b/.test(t)) {
+    return 'Bolero 4WD';
+  }
+  if (/\b(winger|traveller|tempo|force)\b/.test(t)) {
+    return 'Winger / Traveller';
+  }
+  if (/\b(scooty|scooter|activa|bike|bullet|royal\s*enfield|two\s*wheeler)\b/.test(t)) {
+    return 'Two-Wheeler';
+  }
+  if (/\b(swift|dzire|sedan|cab|taxi|innova|ertiga|suv)\b/.test(t)) {
+    return 'Cab / Sedan';
+  }
+  return isScheduled ? 'Intercity Transit' : 'Private Charter';
+}
+
 function computeVehiclePrice(row: Record<string, unknown>): {
   label: string;
   numeric: number;
@@ -353,6 +429,14 @@ function computeVehiclePrice(row: Record<string, unknown>): {
       };
     }
   }
+  if (bookingMode === 'per_seat') {
+    return {
+      label: 'Per-Seat Scheduled',
+      numeric: 999999,
+      hourlyRate,
+      dailyRate,
+    };
+  }
   if (dailyRate) {
     return {
       label: `₹${Math.round(dailyRate).toLocaleString('en-IN')}/day`,
@@ -379,7 +463,7 @@ function computeVehiclePrice(row: Record<string, unknown>): {
     };
   }
   return {
-    label: 'Quote on Request',
+    label: 'Custom Charter',
     numeric: 999999,
     hourlyRate,
     dailyRate,
@@ -480,7 +564,7 @@ export function UnifiedBookingsHub({
   initialQuery = '',
   initialType = 'all',
 }: UnifiedBookingsHubProps) {
-  const { activeHub, hubs, hubLocalities } = useAppConfig();
+  const { activeHub, hubs, hubLocalities, categoriesFlat } = useAppConfig();
   const activeHubId = activeHub?.id || '';
   const activeHubName = activeHub?.name || 'Churachandpur';
   const moduleSwitches = activeHub?.module_switches as
@@ -601,6 +685,16 @@ export function UnifiedBookingsHub({
     return map;
   }, [hubs]);
 
+  const categoryNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of categoriesFlat || []) {
+      if (c?.id && c?.display_name) {
+        map.set(c.id, c.display_name);
+      }
+    }
+    return map;
+  }, [categoriesFlat]);
+
   // Load user's active upcoming passes for signed-in users
   const loadMySchedule = useCallback(async () => {
     if (!user?.id || !isSupabaseConfigured()) {
@@ -690,7 +784,7 @@ export function UnifiedBookingsHub({
             title: String(rtObj?.route_name || 'Inter-City Bus Ticket'),
             subtitle: `${Number(row.seat_count || 1)} seat(s)`,
             whenLabel: sObj?.travel_date
-              ? `${String(sObj.travel_date)} · ${formatClockTime12h(String(sObj.departure_time || ''))}`
+              ? `${formatShortIstDate(String(sObj.travel_date))} · ${formatClockTime12h(String(sObj.departure_time || ''))}`
               : 'Upcoming Trip',
             status: String(row.status || 'confirmed'),
             code: String(row.booking_code || '').slice(0, 12) || 'BUS',
@@ -766,15 +860,15 @@ export function UnifiedBookingsHub({
         .order('created_at', { ascending: false })
         .limit(100);
 
-      let busSchedulesQ = supabase
+      const busSchedulesQ = supabase
         .from('bus_schedules')
         .select(
           `
           *,
           bus_routes!inner (
             *,
-            listings ( id, title, locality, is_verified, phone ),
-            vehicle_listings ( id, title, stand_locality, is_verified, operator_phone, contact_phone, thumbnail_url )
+            listings!bus_routes_listing_id_fkey ( id, title, locality, is_verified, phone, lat, lng ),
+            vehicle_listings ( id, title, stand_locality, is_verified, operator_phone, contact_phone, thumbnail_url, category_id, subcategory_id, vehicle_category, total_seats, lat, lng, booking_mode )
           )
         `
         )
@@ -782,7 +876,15 @@ export function UnifiedBookingsHub({
         .gte('travel_date', todayYmd)
         .order('travel_date', { ascending: true })
         .order('departure_time', { ascending: true })
-        .limit(80);
+        .limit(120);
+
+      const busRoutesQ = supabase
+        .from('bus_routes')
+        .select(
+          'id, vehicle_listing_id, listing_id, hub_id, route_name, origin_city, destination_city, base_fare_inr, total_seats, vehicle_category, seat_pricing_mode, is_active'
+        )
+        .eq('is_active', true)
+        .limit(100);
 
       let eventsQ = supabase
         .from('bulletins')
@@ -804,22 +906,64 @@ export function UnifiedBookingsHub({
         );
       }
 
-      const [vehRes, listRes, busRes, evtRes] = await Promise.allSettled([
-        isHubSwitchActive(moduleSwitches, 'scheduled_vehicles')
-          ? vehiclesQ
-          : Promise.resolve({ data: [], error: null }),
-        bookableListingsQ,
-        isHubSwitchActive(moduleSwitches, 'scheduled_vehicles')
-          ? busSchedulesQ
-          : Promise.resolve({ data: [], error: null }),
-        eventsQ,
-      ]);
+      const [vehRes, listRes, busRes, busRoutesRes, evtRes] =
+        await Promise.allSettled([
+          isHubSwitchActive(moduleSwitches, 'scheduled_vehicles')
+            ? vehiclesQ
+            : Promise.resolve({ data: [], error: null }),
+          bookableListingsQ,
+          isHubSwitchActive(moduleSwitches, 'scheduled_vehicles')
+            ? busSchedulesQ
+            : Promise.resolve({ data: [], error: null }),
+          isHubSwitchActive(moduleSwitches, 'scheduled_vehicles')
+            ? busRoutesQ
+            : Promise.resolve({ data: [], error: null }),
+          eventsQ,
+        ]);
 
       const nowMs = Date.now();
       const nextItems: UnifiedScheduleItem[] = [];
       const nextOccupancy = new Map<string, ResourceOccupancySlice[]>();
 
-      // 1. Travel — Scheduled Inter-City Buses (batched get_bus_schedules_seat_counts)
+      // Build map of active bus_routes by vehicle_listing_id (for fare/corridor even when 0 departures published yet)
+      const routesByVehicleId = new Map<
+        string,
+        Array<{
+          route_name: string;
+          origin_city: string;
+          destination_city: string;
+          base_fare_inr: number;
+          vehicle_category: string | null;
+          seat_pricing_mode: SeatPricingMode;
+        }>
+      >();
+      if (
+        busRoutesRes.status === 'fulfilled' &&
+        !busRoutesRes.value.error &&
+        Array.isArray(busRoutesRes.value.data)
+      ) {
+        for (const rr of busRoutesRes.value.data as Array<Record<string, unknown>>) {
+          const vid = rr.vehicle_listing_id ? String(rr.vehicle_listing_id) : '';
+          if (!vid) continue;
+          const arr = routesByVehicleId.get(vid) || [];
+          arr.push({
+            route_name: String(rr.route_name || ''),
+            origin_city: String(rr.origin_city || activeHubName),
+            destination_city: String(rr.destination_city || ''),
+            base_fare_inr: Number(rr.base_fare_inr ?? 0),
+            vehicle_category: rr.vehicle_category ? String(rr.vehicle_category) : null,
+            seat_pricing_mode:
+              String(rr.seat_pricing_mode || '') === 'per_person'
+                ? 'per_person'
+                : 'per_seat',
+          });
+          routesByVehicleId.set(vid, arr);
+        }
+      }
+
+      const vehicleIdsWithBusSchedules = new Set<string>();
+
+      // 1. Travel — Scheduled Inter-City Buses & Per-Seat Vehicles (batched get_bus_schedules_seat_counts)
       if (
         busRes.status === 'fulfilled' &&
         !busRes.value.error &&
@@ -856,9 +1000,14 @@ export function UnifiedBookingsHub({
           }
         }
 
-        const groupedByRoute = new Map<
+        const groupedByEntity = new Map<
           string,
-          { route: BusRouteRecord; schedules: BusScheduleRecord[] }
+          {
+            route: BusRouteRecord;
+            rawVehicle?: Record<string, unknown>;
+            rawListing?: Record<string, unknown>;
+            schedules: BusScheduleRecord[];
+          }
         >();
 
         for (const row of rawSchedules) {
@@ -944,10 +1093,22 @@ export function UnifiedBookingsHub({
                   : typeof rawVehicle?.contact_phone === 'string'
                     ? rawVehicle.contact_phone
                     : null,
+            vehicle_title:
+              typeof rawVehicle?.title === 'string' ? rawVehicle.title : undefined,
+            vehicle_stand_locality:
+              typeof rawVehicle?.stand_locality === 'string'
+                ? rawVehicle.stand_locality
+                : undefined,
             vehicle_thumbnail_url:
               typeof rawVehicle?.thumbnail_url === 'string'
-                ? rawVehicle.thumbnail_url
+                ? resolveRemoteMediaUrl(rawVehicle.thumbnail_url)
                 : null,
+            vehicle_category_id: rawVehicle?.category_id
+              ? String(rawVehicle.category_id)
+              : null,
+            vehicle_subcategory_id: rawVehicle?.subcategory_id
+              ? String(rawVehicle.subcategory_id)
+              : null,
             custom_pickup_enabled: Boolean(rawRoute.custom_pickup_enabled),
             custom_pickup_fee_inr: Number(rawRoute.custom_pickup_fee_inr ?? 0),
             custom_pickup_fee_mode:
@@ -987,6 +1148,7 @@ export function UnifiedBookingsHub({
             id: schedId,
             route_id: routeRec.id,
             listing_id: routeRec.listing_id,
+            vehicle_listing_id: routeRec.vehicle_listing_id,
             hub_id: routeRec.hub_id,
             travel_date: String(row.travel_date || todayYmd),
             departure_time: String(row.departure_time || '06:00:00'),
@@ -1039,80 +1201,133 @@ export function UnifiedBookingsHub({
             route: routeRec,
           };
 
-          const bucket = groupedByRoute.get(routeRec.id);
+          if (routeRec.vehicle_listing_id) {
+            vehicleIdsWithBusSchedules.add(routeRec.vehicle_listing_id);
+          }
+
+          // Group vehicle-linked outbound/return schedules into ONE clean card per vehicle (fallback to route.id for counter-only bus routes)
+          const groupKey = routeRec.vehicle_listing_id
+            ? `veh:${routeRec.vehicle_listing_id}`
+            : `route:${routeRec.id}`;
+          const bucket = groupedByEntity.get(groupKey);
           if (bucket) {
             bucket.schedules.push(schedRec);
           } else {
-            groupedByRoute.set(routeRec.id, {
+            groupedByEntity.set(groupKey, {
               route: routeRec,
+              rawVehicle,
+              rawListing,
               schedules: [schedRec],
             });
           }
         }
 
-        for (const { route, schedules } of groupedByRoute.values()) {
+        for (const [groupKey, { route, rawVehicle, rawListing, schedules }] of groupedByEntity.entries()) {
+          schedules.sort((a, b) => {
+            const dCmp = (a.travel_date || '').localeCompare(b.travel_date || '');
+            if (dCmp !== 0) return dCmp;
+            return (a.departure_time || '').localeCompare(b.departure_time || '');
+          });
           const first = schedules[0];
+          const primaryRoute = first.route || route;
           const minFare = Math.min(
             ...schedules
-              .map((s) => Number(s.fare_inr || route.base_fare_inr || 0))
+              .map((s) => Number(s.fare_inr || s.route?.base_fare_inr || 0))
               .filter((n) => n > 0),
-            route.base_fare_inr || 999999
+            primaryRoute.base_fare_inr > 0 ? primaryRoute.base_fare_inr : 999999
           );
-          const { title, isSample } = splitSamplePrefix(
-            route.route_name || `${route.origin_city} → ${route.destination_city}`
-          );
+          const displayTitleRaw =
+            primaryRoute.vehicle_title ||
+            primaryRoute.listing_title ||
+            primaryRoute.route_name ||
+            `${primaryRoute.origin_city} → ${primaryRoute.destination_city}`;
+          const { title, isSample } = splitSamplePrefix(displayTitleRaw);
+          const resolvedCategoryPill = resolveVehicleCategoryLabel({
+            subcategoryId:
+              (typeof rawVehicle?.subcategory_id === 'string'
+                ? rawVehicle.subcategory_id
+                : primaryRoute.vehicle_subcategory_id) || null,
+            categoryId:
+              (typeof rawVehicle?.category_id === 'string'
+                ? rawVehicle.category_id
+                : primaryRoute.vehicle_category_id) || null,
+            vehicleCategory:
+              (typeof rawVehicle?.vehicle_category === 'string'
+                ? rawVehicle.vehicle_category
+                : primaryRoute.vehicle_category) || null,
+            title,
+            seats: Number(rawVehicle?.total_seats ?? primaryRoute.total_seats ?? 0),
+            isScheduled: true,
+            categoryNameById,
+          });
+          const vehLat = Number(rawVehicle?.lat ?? rawListing?.lat ?? NaN);
+          const vehLng = Number(rawVehicle?.lng ?? rawListing?.lng ?? NaN);
+          const hasCoords =
+            Number.isFinite(vehLat) &&
+            Number.isFinite(vehLng) &&
+            (vehLat !== 0 || vehLng !== 0);
+          const pricingSuffix =
+            first.seat_pricing_mode === 'per_person' ? 'person' : 'seat';
+
           nextItems.push({
-            id: `bus-${route.id}`,
-            entityId: route.vehicle_listing_id || route.listing_id || route.id,
+            id: `bus-${groupKey}`,
+            entityId:
+              primaryRoute.vehicle_listing_id ||
+              primaryRoute.listing_id ||
+              primaryRoute.id,
             kind: 'bus',
             verticalGroup: 'travel',
             bookingUnits: ['seat'],
             travelMode: 'scheduled',
             title,
             isSample,
-            categoryPill: 'Scheduled Bus',
-            locality: route.listing_locality || route.origin_city,
-            routeLine: `${route.origin_city} → ${route.destination_city}`,
+            categoryPill: resolvedCategoryPill,
+            locality: primaryRoute.listing_locality || primaryRoute.origin_city,
+            routeLine: `${primaryRoute.origin_city} → ${primaryRoute.destination_city}`,
             priceLabel:
               minFare < 999999 && minFare > 0
-                ? `₹${Math.round(minFare).toLocaleString('en-IN')}/seat`
-                : 'Seat Booking',
+                ? `From ₹${Math.round(minFare).toLocaleString('en-IN')}/${pricingSuffix}`
+                : 'Per-Seat Scheduled',
             numericPrice: minFare > 0 ? minFare : 999999,
-            scheduleLine: `${schedules.length} departure${schedules.length === 1 ? '' : 's'} · Next ${formatClockTime12h(first.departure_time)}`,
-            rating: 4.8,
+            scheduleLine: `Next: ${formatShortIstDate(first.travel_date)} · ${formatClockTime12h(first.departure_time)}`,
+            rating: 0,
             reviewCount: 0,
-            verified: Boolean(route.listing_verified),
-            thumbnailUrl: route.vehicle_thumbnail_url || null,
-            phone: route.listing_phone || null,
-            hubId: route.hub_id,
+            verified: Boolean(primaryRoute.listing_verified),
+            thumbnailUrl: primaryRoute.vehicle_thumbnail_url || null,
+            phone: primaryRoute.listing_phone || null,
+            hubId: primaryRoute.hub_id,
             entitled: true,
             hasResources: true,
             resources: [],
             busSchedule: first,
             busSchedules: schedules,
-            primaryCtaLabel: 'Select Seat',
-            primaryHref: route.vehicle_listing_id
-              ? `/vehicles/${encodeURIComponent(route.vehicle_listing_id)}`
-              : route.listing_id
-                ? `/listing/${encodeURIComponent(route.listing_id)}?book=1`
+            primaryCtaLabel: 'Select Seats',
+            primaryHref: primaryRoute.vehicle_listing_id
+              ? `/vehicles/${encodeURIComponent(primaryRoute.vehicle_listing_id)}`
+              : primaryRoute.listing_id
+                ? `/listing/${encodeURIComponent(primaryRoute.listing_id)}?book=1`
                 : '/bookings?tab=vehicles',
-            mapFocusHref: route.vehicle_listing_id
-              ? `/explore?vertical=vehicle_fleet`
-              : route.listing_id
-                ? `/explore?focusListing=${encodeURIComponent(route.listing_id)}`
+            mapFocusHref: hasCoords
+              ? buildInAppDirectionsUrl({ lat: vehLat, lng: vehLng, label: title })
+              : primaryRoute.vehicle_listing_id
+                ? '/explore?vertical=vehicle_fleet'
+                : primaryRoute.listing_id
+                  ? `/explore?focusListing=${encodeURIComponent(primaryRoute.listing_id)}`
+                  : null,
+            pickNDropHref: hasCoords
+              ? `/explore?mode=pick_n_drop&dropoffLat=${encodeURIComponent(String(vehLat))}&dropoffLng=${encodeURIComponent(String(vehLng))}&dropoffLabel=${encodeURIComponent(title)}`
+              : primaryRoute.listing_id
+                ? `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(primaryRoute.listing_id)}`
                 : null,
-            pickNDropHref: route.listing_id
-              ? `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(route.listing_id)}`
-              : null,
-            shareUrl: route.vehicle_listing_id
-              ? `/vehicles/${encodeURIComponent(route.vehicle_listing_id)}`
+            shareUrl: primaryRoute.vehicle_listing_id
+              ? `/vehicles/${encodeURIComponent(primaryRoute.vehicle_listing_id)}`
               : '/bookings?tab=vehicles',
             sortRank: 8,
           });
         }
       }
 
-      // 2. Travel — Scheduled Sumos/Cruisers & Private Vehicle Charters
+      // 2. Travel — Scheduled Sumos/Cruisers (without published schedules yet) & Private Vehicle Charters
       if (
         vehRes.status === 'fulfilled' &&
         !vehRes.value.error &&
@@ -1125,11 +1340,19 @@ export function UnifiedBookingsHub({
             const paidUntilMs = Date.parse(raw.paid_until);
             if (!Number.isNaN(paidUntilMs) && paidUntilMs <= nowMs) continue;
           }
+          const bookingMode = String(raw.booking_mode || 'full_vehicle').toLowerCase();
+          const hasLiveBusSchedules = vehicleIdsWithBusSchedules.has(id);
+
+          // Prevent duplicate broken charter card for per_seat vehicles already rendered with live schedules above
+          if (bookingMode === 'per_seat' && hasLiveBusSchedules) {
+            continue;
+          }
+
           const vtJoin = Array.isArray(raw.vehicle_types)
             ? (raw.vehicle_types[0] as Record<string, unknown> | undefined)
             : (raw.vehicle_types as Record<string, unknown> | undefined);
           const slug = String(vtJoin?.slug || '');
-          const typeName = String(vtJoin?.name || 'Vehicle');
+          const legacyTypeName = String(vtJoin?.name || '');
           const { title, isSample } = splitSamplePrefix(
             String(raw.title || 'Scheduled Ride')
           );
@@ -1146,18 +1369,72 @@ export function UnifiedBookingsHub({
           const destNames = destIds
             .map((did) => hubNameById.get(did))
             .filter((n): n is string => Boolean(n && n !== originName));
-          const routeLine =
-            destNames.length > 0
-              ? `${originName} ↔ ${destNames.join(' / ')}`
-              : `${standBase} Stand`;
+
+          const attachedRoutes = routesByVehicleId.get(id) || [];
           const price = computeVehiclePrice(raw);
           const seats = Number(raw.total_seats ?? 4);
-          const bookingMode = String(raw.booking_mode || 'full_vehicle');
           const fixedRoutes = Array.isArray(raw.fixed_routes)
-            ? (raw.fixed_routes as Array<{ departure_time?: string }>)
+            ? (raw.fixed_routes as Array<{
+                origin?: string;
+                destination?: string;
+                departure_time?: string;
+                fare_inr?: number;
+              }>)
             : [];
+          const hasExplicitCharterRate = Boolean(
+            price.dailyRate ||
+              price.hourlyRate ||
+              (Number(raw.rate_per_km_inr ?? 0) > 0)
+          );
+
+          // For hybrid ('both') vehicles that already have a scheduled card above, only show a separate charter card if charter rates are configured
+          if (bookingMode === 'both' && hasLiveBusSchedules && !hasExplicitCharterRate) {
+            continue;
+          }
+
           const isScheduledVehicle =
-            fixedRoutes.length > 0 || bookingMode === 'per_seat';
+            bookingMode === 'per_seat' ||
+            (bookingMode !== 'full_vehicle' && !hasLiveBusSchedules && (fixedRoutes.length > 0 || attachedRoutes.length > 0));
+
+          const routeMinFare = attachedRoutes
+            .map((r) => Number(r.base_fare_inr || 0))
+            .filter((n) => n > 0)
+            .reduce((min, n) => (min === 0 || n < min ? n : min), 0);
+
+          const resolvedNumericPrice =
+            isScheduledVehicle && routeMinFare > 0
+              ? routeMinFare
+              : price.numeric;
+          const resolvedPriceLabel =
+            isScheduledVehicle && routeMinFare > 0
+              ? `From ₹${Math.round(routeMinFare).toLocaleString('en-IN')}/${
+                  attachedRoutes[0]?.seat_pricing_mode === 'per_person' ? 'person' : 'seat'
+                }`
+              : price.label;
+
+          const routeLine =
+            attachedRoutes[0]?.origin_city && attachedRoutes[0]?.destination_city
+              ? `${attachedRoutes[0].origin_city} → ${attachedRoutes[0].destination_city}`
+              : fixedRoutes[0]?.origin && fixedRoutes[0]?.destination
+                ? `${fixedRoutes[0].origin} → ${fixedRoutes[0].destination}`
+                : destNames.length > 0
+                  ? `${originName} ↔ ${destNames.join(' / ')}`
+                  : `${standBase} Stand`;
+
+          const resolvedCategoryPill = resolveVehicleCategoryLabel({
+            subcategoryId:
+              typeof raw.subcategory_id === 'string' ? raw.subcategory_id : null,
+            categoryId:
+              typeof raw.category_id === 'string' ? raw.category_id : null,
+            vehicleCategory:
+              typeof raw.vehicle_category === 'string'
+                ? raw.vehicle_category
+                : attachedRoutes[0]?.vehicle_category || null,
+            title,
+            seats,
+            isScheduled: isScheduledVehicle,
+            categoryNameById,
+          });
 
           const bookingUnits: BookingCapabilityUnit[] = isScheduledVehicle
             ? ['seat']
@@ -1170,9 +1447,9 @@ export function UnifiedBookingsHub({
           const firstDep =
             typeof fixedRoutes[0]?.departure_time === 'string' &&
             fixedRoutes[0].departure_time.trim()
-              ? `Departs ${fixedRoutes[0].departure_time.trim()}`
+              ? `Departs ${formatClockTime12h(fixedRoutes[0].departure_time.trim())}`
               : isScheduledVehicle
-              ? `${seats} seats · Daily schedule`
+              ? 'No upcoming departures'
               : `${seats} seats · Private charter`;
 
           const lat = Number(raw.lat ?? NaN);
@@ -1191,13 +1468,13 @@ export function UnifiedBookingsHub({
             charterDailyRate: price.dailyRate,
             title,
             isSample,
-            categoryPill: typeName,
+            categoryPill: resolvedCategoryPill,
             locality: standLoc,
             routeLine,
-            priceLabel: price.label,
-            numericPrice: price.numeric,
+            priceLabel: resolvedPriceLabel,
+            numericPrice: resolvedNumericPrice,
             scheduleLine: firstDep,
-            rating: Number(raw.is_verified ? 4.8 : 4.5),
+            rating: 0,
             reviewCount: 0,
             verified: Boolean(raw.is_verified),
             thumbnailUrl:
@@ -1216,17 +1493,17 @@ export function UnifiedBookingsHub({
             vehicleRaw: raw,
             vehicleSubType: classifyVehicleSubType(
               slug,
-              typeName,
+              resolvedCategoryPill || legacyTypeName,
               title,
               Array.isArray(raw.custom_tags)
                 ? (raw.custom_tags as string[])
                 : [],
               seats
             ),
-            primaryCtaLabel: isScheduledVehicle ? 'Book Seat' : 'Book Charter',
+            primaryCtaLabel: isScheduledVehicle ? 'View Route' : 'Book Charter',
             primaryHref: `/vehicles/${encodeURIComponent(id)}`,
             mapFocusHref: hasCoords
-              ? `/explore?focusLat=${encodeURIComponent(String(lat))}&focusLng=${encodeURIComponent(String(lng))}`
+              ? buildInAppDirectionsUrl({ lat, lng, label: title })
               : null,
             pickNDropHref: hasCoords
               ? `/explore?mode=pick_n_drop&dropoffLat=${encodeURIComponent(String(lat))}&dropoffLng=${encodeURIComponent(String(lng))}&dropoffLabel=${encodeURIComponent(title)}`
@@ -1581,7 +1858,15 @@ export function UnifiedBookingsHub({
               virtualTourHref,
               primaryCtaLabel: 'Get Tickets',
               primaryHref: `/listing/${encodeURIComponent(listing.id)}`,
-              mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
+              mapFocusHref:
+                Number.isFinite(listing.coordinates?.lat) &&
+                Number.isFinite(listing.coordinates?.lng)
+                  ? buildInAppDirectionsUrl({
+                      lat: listing.coordinates.lat,
+                      lng: listing.coordinates.lng,
+                      label: title,
+                    })
+                  : `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
               shareUrl: `/listing/${encodeURIComponent(listing.id)}`,
               sortRank: 15,
@@ -1705,7 +1990,15 @@ export function UnifiedBookingsHub({
               primaryHref: liveSlotReady
                 ? `/listing/${encodeURIComponent(listing.id)}?book=1`
                 : `/listing/${encodeURIComponent(listing.id)}#enquire`,
-              mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
+              mapFocusHref:
+                Number.isFinite(listing.coordinates?.lat) &&
+                Number.isFinite(listing.coordinates?.lng)
+                  ? buildInAppDirectionsUrl({
+                      lat: listing.coordinates.lat,
+                      lng: listing.coordinates.lng,
+                      label: title,
+                    })
+                  : `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
               shareUrl: liveSlotReady
                 ? `/listing/${encodeURIComponent(listing.id)}?book=1`
@@ -1783,7 +2076,15 @@ export function UnifiedBookingsHub({
               virtualTourHref,
               primaryCtaLabel: liveStayReady ? 'Select Room' : 'Call / Enquire',
               primaryHref: `/listing/${encodeURIComponent(listing.id)}?book=1`,
-              mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
+              mapFocusHref:
+                Number.isFinite(listing.coordinates?.lat) &&
+                Number.isFinite(listing.coordinates?.lng)
+                  ? buildInAppDirectionsUrl({
+                      lat: listing.coordinates.lat,
+                      lng: listing.coordinates.lng,
+                      label: title,
+                    })
+                  : `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
               shareUrl: `/listing/${encodeURIComponent(listing.id)}?book=1`,
               sortRank: 12,
@@ -1825,7 +2126,15 @@ export function UnifiedBookingsHub({
               virtualTourHref,
               primaryCtaLabel: 'Reserve Table',
               primaryHref: `/listing/${encodeURIComponent(listing.id)}`,
-              mapFocusHref: `/explore?focusListing=${encodeURIComponent(listing.id)}`,
+              mapFocusHref:
+                Number.isFinite(listing.coordinates?.lat) &&
+                Number.isFinite(listing.coordinates?.lng)
+                  ? buildInAppDirectionsUrl({
+                      lat: listing.coordinates.lat,
+                      lng: listing.coordinates.lng,
+                      label: title,
+                    })
+                  : `/explore?focusListing=${encodeURIComponent(listing.id)}`,
               pickNDropHref: `/explore?mode=pick_n_drop&dropoffListingId=${encodeURIComponent(listing.id)}`,
               shareUrl: `/listing/${encodeURIComponent(listing.id)}`,
               sortRank: 16,
@@ -1893,7 +2202,7 @@ export function UnifiedBookingsHub({
             eventDateYmd,
             eventHour: 18,
             eventTimeLabel: '6:00 PM',
-            rating: 4.8,
+            rating: 0,
             reviewCount: 0,
             verified: true,
             thumbnailUrl: imgs[0] ? resolveRemoteMediaUrl(imgs[0]) : null,
@@ -1928,7 +2237,7 @@ export function UnifiedBookingsHub({
     } finally {
       setIsLoading(false);
     }
-  }, [activeHubId, activeHubName, hubNameById, moduleSwitches, todayYmd]);
+  }, [activeHubId, activeHubName, categoryNameById, hubNameById, moduleSwitches, todayYmd]);
 
   useEffect(() => {
     void loadBookingsData();
@@ -1955,28 +2264,36 @@ export function UnifiedBookingsHub({
     return counts;
   }, [items]);
 
-  // Travel route/vehicle filter options (supports /vehicles?type=... AND live routes)
+  // Travel route/corridor & vehicle filter options
   const travelFilterOptions = useMemo<CustomSelectOption[]>(() => {
     const opts: CustomSelectOption[] = [
-      { value: 'all', label: 'All Routes & Vehicles', triggerLabel: 'All Routes' },
-      { value: 'type:bus', label: 'Inter-City Buses', triggerLabel: 'Buses' },
+      { value: 'all', label: 'All Corridors & Vehicles', triggerLabel: 'All Routes' },
+      { value: 'type:bus', label: 'Scheduled Transit & Buses', triggerLabel: 'Scheduled' },
       { value: 'type:cruiser_sumo', label: 'Sumo & Cruisers', triggerLabel: 'Sumo/Cruiser' },
       { value: 'type:cab_sedan', label: 'Cabs & Sedans', triggerLabel: 'Cabs' },
-      { value: 'type:mini_van', label: 'Mini Vans & Pickups', triggerLabel: 'Vans' },
-      { value: 'type:two_wheeler', label: 'Two Wheelers', triggerLabel: '2-Wheelers' },
+      { value: 'type:mini_van', label: 'Bolero & Utility Vans', triggerLabel: 'Bolero/Vans' },
+      { value: 'type:two_wheeler', label: 'Two-Wheelers', triggerLabel: '2-Wheelers' },
     ];
     const seenRoutes = new Set<string>();
+    const addRoute = (routeStr: string | null | undefined) => {
+      const clean = (routeStr || '').trim();
+      if (!clean || seenRoutes.has(clean) || seenRoutes.size >= 12) return;
+      seenRoutes.add(clean);
+      opts.push({
+        value: `route:${clean}`,
+        label: clean,
+        triggerLabel: clean,
+      });
+    };
     for (const item of items) {
-      if (item.verticalGroup !== 'travel' || !item.routeLine) continue;
-      const route = item.routeLine.trim();
-      if (!route || seenRoutes.has(route)) continue;
-      seenRoutes.add(route);
-      if (seenRoutes.size <= 10) {
-        opts.push({
-          value: `route:${route}`,
-          label: route,
-          triggerLabel: route,
-        });
+      if (item.verticalGroup !== 'travel') continue;
+      addRoute(item.routeLine);
+      if (Array.isArray(item.busSchedules)) {
+        for (const s of item.busSchedules) {
+          if (s.route?.origin_city && s.route?.destination_city) {
+            addRoute(`${s.route.origin_city} → ${s.route.destination_city}`);
+          }
+        }
       }
     }
     return opts;
@@ -2008,7 +2325,16 @@ export function UnifiedBookingsHub({
             }
           } else if (routeOrTypeFilter.startsWith('route:')) {
             const targetRoute = routeOrTypeFilter.slice(6);
-            if ((item.routeLine || '').trim() !== targetRoute) {
+            const matchesPrimary = (item.routeLine || '').trim() === targetRoute;
+            const matchesScheduleRoute = Array.isArray(item.busSchedules)
+              ? item.busSchedules.some(
+                  (s) =>
+                    s.route &&
+                    `${s.route.origin_city} → ${s.route.destination_city}`.trim() ===
+                      targetRoute
+                )
+              : false;
+            if (!matchesPrimary && !matchesScheduleRoute) {
               return false;
             }
           }
@@ -2033,16 +2359,31 @@ export function UnifiedBookingsHub({
       }
 
       if (q) {
-        const stopTokens = item.busSchedule?.route
-          ? [
-              ...(item.busSchedule.route.corridor_stops || []),
-              ...(item.busSchedule.route.waypoints || []).map((w) => w.stop_name),
-            ].join(' ')
-          : Array.isArray(item.vehicleRaw?.corridor_stops)
-            ? (item.vehicleRaw.corridor_stops as string[]).join(' ')
-            : '';
+        const allScheduleRoutes = Array.isArray(item.busSchedules)
+          ? item.busSchedules
+              .map((s) => s.route)
+              .filter((r): r is BusRouteRecord => Boolean(r))
+          : item.busSchedule?.route
+            ? [item.busSchedule.route]
+            : [];
+        const stopTokens =
+          allScheduleRoutes.length > 0
+            ? allScheduleRoutes
+                .flatMap((r) => [
+                  r.origin_city,
+                  r.destination_city,
+                  ...(r.corridor_stops || []),
+                  ...(r.waypoints || []).map((w) => w.stop_name),
+                ])
+                .join(' ')
+            : Array.isArray(item.vehicleRaw?.corridor_stops)
+              ? (item.vehicleRaw.corridor_stops as string[]).join(' ')
+              : '';
         const hay = `${item.title} ${item.categoryPill} ${item.locality} ${item.routeLine || ''} ${item.scheduleLine} ${stopTokens}`.toLowerCase();
-        if (!hay.includes(q) && !(item.busSchedule?.route && matchesCorridorSearch(item.busSchedule.route, q, ''))) {
+        if (
+          !hay.includes(q) &&
+          !allScheduleRoutes.some((r) => matchesCorridorSearch(r, q, ''))
+        ) {
           return false;
         }
       }
@@ -2351,54 +2692,72 @@ export function UnifiedBookingsHub({
               </div>
             )}
 
-            {/* TRAVEL: 7-day strip + Scheduled|Charter pill + Route/Vehicle filter */}
+            {/* TRAVEL: 2 sleek compact rows — Row 1: All|Scheduled|Charter + Route/Corridor; Row 2: Date chips (Scheduled/All) */}
             {activeVertical === 'travel' && (
-              <div className="flex w-full items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {rollingDateStrip.slice(0, 5).map((day) => {
-                  const isActive = day.ymd === selectedDate;
-                  return (
-                    <button
-                      key={day.ymd}
-                      type="button"
-                      onClick={() => handleSelectSingleDate(day.ymd)}
-                      className={`inline-flex min-h-[38px] shrink-0 items-center rounded-xl border px-2.5 text-xs font-extrabold transition ${
-                        isActive
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
-                      }`}
-                    >
-                      {day.topLabel}
-                    </button>
-                  );
-                })}
+              <div className="flex w-full flex-col gap-2">
+                {/* Row 1: Mode Switcher + Route / Corridor Filter */}
+                <div className="flex w-full items-center gap-2 min-w-0">
+                  <div className="inline-flex shrink-0 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5">
+                    {(['all', 'scheduled', 'charter'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setTravelModeFilter(mode)}
+                        className={`min-h-[36px] rounded-lg px-2.5 text-[11px] font-extrabold capitalize transition cursor-pointer ${
+                          travelModeFilter === mode
+                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
 
-                <div className="inline-flex shrink-0 items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] p-0.5">
-                  {(['all', 'scheduled', 'charter'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setTravelModeFilter(mode)}
-                      className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-extrabold capitalize transition ${
-                        travelModeFilter === mode
-                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                          : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                      }`}
-                    >
-                      {mode}
-                    </button>
-                  ))}
+                  <div className="min-w-0 flex-1 sm:max-w-[220px]">
+                    <CustomSelectModal
+                      label="Route or Corridor"
+                      hideLabel
+                      value={routeOrTypeFilter}
+                      onChange={setRouteOrTypeFilter}
+                      options={travelFilterOptions}
+                      triggerClassName="!min-h-[40px] !h-[40px] !rounded-xl !px-2.5 !text-xs !font-bold"
+                    />
+                  </div>
                 </div>
 
-                <div className="w-[140px] shrink-0">
-                  <CustomSelectModal
-                    label="Route or Vehicle"
-                    hideLabel
-                    value={routeOrTypeFilter}
-                    onChange={setRouteOrTypeFilter}
-                    options={travelFilterOptions}
-                    triggerClassName="!min-h-[38px] !h-[38px] !rounded-xl !px-2.5 !text-xs !font-bold"
-                  />
-                </div>
+                {/* Row 2: Compact Date Chips + Calendar Picker (visible for Scheduled / All) */}
+                {travelModeFilter !== 'charter' && (
+                  <div className="flex w-full items-center gap-1.5 min-w-0">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      {rollingDateStrip.map((day) => {
+                        const isActive = day.ymd === selectedDate;
+                        return (
+                          <button
+                            key={day.ymd}
+                            type="button"
+                            onClick={() => handleSelectSingleDate(day.ymd)}
+                            className={`inline-flex min-h-[38px] shrink-0 items-center rounded-xl border px-2.5 text-xs font-extrabold transition cursor-pointer ${
+                              isActive
+                                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] hover:border-[var(--ps-text)]/35'
+                            }`}
+                          >
+                            {day.topLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarModal({ open: true, mode: 'single' })}
+                      aria-label="Pick travel departure date"
+                      className="flex h-10 w-10 min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)] transition hover:border-[var(--ps-accent)] cursor-pointer"
+                    >
+                      <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

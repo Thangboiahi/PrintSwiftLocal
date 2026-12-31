@@ -253,6 +253,7 @@ export function VehicleFleetCalendarManager({
   }, [entitlements]);
   const [innerTab, setInnerTab] = useState<'listing' | 'routes' | 'calendar'>('listing');
   const activeView = viewMode === 'both' ? innerTab : viewMode;
+  const [routesRefreshNonce, setRoutesRefreshNonce] = useState(0);
 
   // Live Vehicle Taxonomy (public.categories where entity_type = 'vehicle')
   const [vehicleCategories, setVehicleCategories] = useState<
@@ -2206,13 +2207,22 @@ export function VehicleFleetCalendarManager({
               }`}
             >
               <Calendar className="h-3.5 w-3.5 shrink-0" />
-              <span>Schedule &amp; Calendar ({bookings.length})</span>
+              <span>Charters &amp; Blocks ({bookings.length})</span>
             </button>
           </div>
           <button
             type="button"
-            onClick={() => void loadFleetData()}
-            aria-label="Reload fleet schedule"
+            onClick={() => {
+              void loadFleetData();
+              if (activeView === 'routes') {
+                setRoutesRefreshNonce((n) => n + 1);
+              }
+            }}
+            aria-label={
+              activeView === 'routes'
+                ? 'Refresh routes and departures'
+                : 'Reload fleet schedule'
+            }
             className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -2220,35 +2230,38 @@ export function VehicleFleetCalendarManager({
         </div>
       )}
 
-      {/* Owner -> Pick N Drop Rider Compact 1-Line Bar */}
-      {viewMode === 'both' && pndDriverState.checked && (
+      {/* Owner -> Pick N Drop Driver Ultra-Slim Pill (Vehicle Listings tab only) */}
+      {viewMode === 'both' && activeView === 'listing' && pndDriverState.checked && (
         <>
           {pndDriverState.hasDriverHat ? (
             <div
               data-testid="owner-pnd-driver-switch-banner"
-              className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/8 px-3 py-1.5"
+              className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1"
             >
-              <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[var(--ps-text)]">
-                <Truck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <div className="flex min-w-0 items-center gap-2 text-[11px] font-semibold text-[var(--ps-text)]">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+                />
+                <Truck className="h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)]" />
                 <span className="truncate">Pick N Drop Driver · Active</span>
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
               </div>
               <Link
                 href="/workspace/driver"
                 data-testid="switch-to-driver-console-link"
-                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700"
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors"
               >
                 <span>Driver Console</span>
-                <ArrowRight className="h-3 w-3" />
+                <ArrowRight className="h-3 w-3 shrink-0" />
               </Link>
             </div>
           ) : pndDriverState.pendingAppCode ? (
             <div
               data-testid="owner-pnd-driver-pending-banner"
-              className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/8 px-3 py-1.5"
+              className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1"
             >
-              <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[var(--ps-text)]">
-                <Clock className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+              <div className="flex min-w-0 items-center gap-2 text-[11px] font-semibold text-[var(--ps-text)]">
+                <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
                 <span className="truncate">
                   PnD Driver App ({pndDriverState.pendingAppCode}) ·{' '}
                   {pndDriverState.pendingAppStatus === 'changes_requested'
@@ -2260,18 +2273,18 @@ export function VehicleFleetCalendarManager({
               </div>
               <Link
                 href="/onboarding?track=driver"
-                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-sky-500/40 bg-[var(--ps-surface)] px-3 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-[var(--ps-surface-alt)]"
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors"
               >
                 <span>View</span>
-                <ArrowRight className="h-3 w-3" />
+                <ArrowRight className="h-3 w-3 shrink-0" />
               </Link>
             </div>
           ) : !pndBannerDismissed ? (
             <div
               data-testid="owner-pnd-driver-apply-banner"
-              className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 px-3 py-1.5"
+              className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-1"
             >
-              <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-[var(--ps-text)]">
+              <div className="flex min-w-0 items-center gap-2 text-[11px] font-semibold text-[var(--ps-text)]">
                 <Truck className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
                 <span className="truncate">Stack Pick N Drop Driver Access</span>
               </div>
@@ -2279,16 +2292,16 @@ export function VehicleFleetCalendarManager({
                 <Link
                   href="/onboarding?track=driver"
                   data-testid="apply-pnd-driver-crosslink"
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-3 text-[11px] font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--ps-accent)] px-2.5 text-[11px] font-bold text-[var(--ps-accent-fg)] hover:opacity-95"
                 >
                   <span>Apply</span>
-                  <ArrowRight className="h-3 w-3" />
+                  <ArrowRight className="h-3 w-3 shrink-0" />
                 </Link>
                 <button
                   type="button"
                   onClick={handleDismissPndBanner}
                   aria-label="Dismiss Pick N Drop Driver bar"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -2504,28 +2517,32 @@ export function VehicleFleetCalendarManager({
                           <Car className="h-6 w-6 text-[var(--ps-text-muted)]" />
                         )}
                       </div>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <h3 className="truncate text-sm font-bold text-[var(--ps-text)] max-w-full">
-                            {veh.title}
-                          </h3>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <h3 className="truncate text-sm font-bold leading-snug text-[var(--ps-text)]">
+                          {veh.title}
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                           <span
-                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
                               isActiveVeh
-                                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                                ? 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+                                : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
                             }`}
                           >
+                            <span
+                              aria-hidden="true"
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                isActiveVeh ? 'bg-emerald-500' : 'bg-amber-500'
+                              }`}
+                            />
                             {isActiveVeh ? 'Active' : 'Paused'}
                           </span>
                           {isVerifiedVeh && (
-                            <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                              <ShieldCheck className="h-3 w-3" />
+                            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]">
+                              <ShieldCheck className="h-3 w-3 shrink-0" />
                               Verified
                             </span>
                           )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                           <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 font-semibold text-[var(--ps-text)]">
                             {serviceCatLabel}
                           </span>
@@ -4137,6 +4154,8 @@ export function VehicleFleetCalendarManager({
                     canUseSeatBuilder={canUseSeatBuilder}
                     fleetRoutesEnabled={true}
                     fleetRoutesLimit={null}
+                    hideHeaderRefresh={viewMode === 'both'}
+                    refreshTrigger={routesRefreshNonce}
                     onNotice={onNotice}
                   />
                 );

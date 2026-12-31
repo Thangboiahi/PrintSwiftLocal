@@ -491,12 +491,6 @@ export function WorkspaceNavShell({
               )}
             />
           </div>
-          <WorkspaceHelpButton
-            roleId={resolvedGuideRole}
-            activeTab={activeContext.item?.label || activeId}
-            compact
-            testId={`${testIdPrefix}-mobile-help-btn`}
-          />
         </div>
       </div>
 

@@ -197,9 +197,15 @@ import {
   PropertyType,
   ResponsiveLayoutProfile,
 } from '@/lib/types';
-import { ListingThumbnail, SelectedListingCard } from './SelectedListingCard';
+import {
+  ListingThumbnail,
+  SelectedListingCard,
+  SelectedVehiclePreviewCard,
+} from './SelectedListingCard';
 import { ListingSummarySheetActionsContext } from './ListingSummarySheetShell';
 import { buildInAppDirectionsUrl } from '@/lib/map/directions';
+import { formatShortIstDate, getTodayIstYmd } from '@/lib/bookings/client-helpers';
+import { formatClockTime12h } from '@/lib/bookings/bus-types';
 import { ListingFeed } from '@/components/listings/ListingFeed';
 import { InteractiveVectorMap } from '@/components/shared/InteractiveVectorMap';
 import {
@@ -364,13 +370,82 @@ type ExploreVehicleRow = VehicleListingRecord & {
   available_seats?: number | null;
   destination_hub_ids?: string[] | null;
   features?: string[] | null;
+  category_id?: string | null;
+  subcategory_id?: string | null;
+  vehicle_category?: string | null;
+  resolvedCategoryLabel?: string | null;
+  liveCorridorLabel?: string | null;
+  liveMinFareInr?: number | null;
+  nextDepartureLabel?: string | null;
+  seatPricingMode?: 'per_seat' | 'per_person';
 };
 
 type ExploreDirectoryListing = Listing & {
   entityKind?: 'listing' | 'vehicle';
   detailHref?: string;
+  price?: number;
   vehicleData?: ExploreVehicleRow;
 };
+
+const EXPLORE_VEHICLE_CATEGORY_LABELS: Record<string, string> = {
+  ac_bus: 'AC Coach Bus',
+  non_ac_bus: 'Intercity Bus',
+  semi_sleeper: 'Semi-Sleeper Bus',
+  sumo_cruiser: 'Intercity Sumo',
+  winger_van: 'Winger / Traveller',
+  bolero_4wd: 'Bolero 4WD',
+  cab_sedan: 'Cab / Sedan',
+  two_wheeler: 'Two-Wheeler',
+  per_seat: 'Per-Seat Scheduled',
+  full_vehicle: 'Private Charter',
+  both: 'Scheduled & Charter',
+};
+
+function isExploreBusVehicle(veh: ExploreVehicleRow | null | undefined): boolean {
+  if (!veh) return false;
+  const cat = String(veh.vehicle_category || '').toLowerCase();
+  if (cat === 'ac_bus' || cat === 'non_ac_bus' || cat === 'semi_sleeper') {
+    return true;
+  }
+  if (Number(veh.total_seats || 0) >= 14) return true;
+  const hay = `${veh.title || ''} ${veh.resolvedCategoryLabel || ''}`.toLowerCase();
+  return /\b(bus|coach|sleeper|volvo|traveller)\b/.test(hay);
+}
+
+function humanizeExploreVehicleCategory(
+  veh: ExploreVehicleRow,
+  categoryNameById?: Map<string, string>
+): string {
+  if (veh.subcategory_id && categoryNameById) {
+    const subName = categoryNameById.get(veh.subcategory_id);
+    if (subName && !/\b(mini\s*van|alto)\b/i.test(subName)) {
+      return subName;
+    }
+  }
+  const vcKey = String(veh.vehicle_category || '').trim().toLowerCase();
+  if (vcKey && EXPLORE_VEHICLE_CATEGORY_LABELS[vcKey]) {
+    return EXPLORE_VEHICLE_CATEGORY_LABELS[vcKey];
+  }
+  if (veh.category_id && categoryNameById) {
+    const catName = categoryNameById.get(veh.category_id);
+    if (
+      catName &&
+      !/\b(mini\s*van|alto)\b/i.test(catName) &&
+      !/^(vehicles?\s*&\s*fleet|vehicles?|travel)$/i.test(catName.trim())
+    ) {
+      return catName;
+    }
+  }
+  const t = String(veh.title || '').toLowerCase();
+  if (/\b(bus|coach|sleeper|volvo)\b/.test(t) || Number(veh.total_seats || 0) >= 18) {
+    return 'Intercity Bus';
+  }
+  if (/\b(sumo|cruiser)\b/.test(t)) return 'Intercity Sumo';
+  if (/\bbolero\b/.test(t)) return 'Bolero 4WD';
+  if (/\b(winger|traveller|tempo|force)\b/.test(t)) return 'Winger / Traveller';
+  const modeKey = String(veh.booking_mode || '').toLowerCase();
+  return EXPLORE_VEHICLE_CATEGORY_LABELS[modeKey] || 'Fleet Vehicle';
+}
 
 function isVehicleFleetListing(item: Listing | null | undefined): boolean {
   if (!item) return false;
@@ -398,23 +473,36 @@ function hasValidVehicleCoords(lat: unknown, lng: unknown): boolean {
 }
 
 function formatVehicleRateShort(veh: ExploreVehicleRow): string {
+  const isPerSeat = veh.booking_mode === 'per_seat';
+  const liveFare =
+    veh.liveMinFareInr && Number(veh.liveMinFareInr) > 0
+      ? Math.round(Number(veh.liveMinFareInr))
+      : Array.isArray(veh.fixed_routes) &&
+          veh.fixed_routes.length > 0 &&
+          Number(veh.fixed_routes[0]?.fare_inr) > 0
+        ? Math.round(Number(veh.fixed_routes[0].fare_inr))
+        : null;
+  const seatUnit = veh.seatPricingMode === 'per_person' ? 'person' : 'seat';
+
+  if (isPerSeat) {
+    if (liveFare) {
+      return `From ₹${liveFare.toLocaleString('en-IN')}/${seatUnit}`;
+    }
+    return 'Per-Seat Scheduled';
+  }
   if (veh.rate_daily_inr && Number(veh.rate_daily_inr) > 0) {
-    return `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/day`;
+    return `₹${Math.round(Number(veh.rate_daily_inr)).toLocaleString('en-IN')}/day`;
   }
   if (veh.rate_hourly_inr && Number(veh.rate_hourly_inr) > 0) {
-    return `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/hr`;
+    return `₹${Math.round(Number(veh.rate_hourly_inr)).toLocaleString('en-IN')}/hr`;
   }
   if (veh.rate_per_km_inr && Number(veh.rate_per_km_inr) > 0) {
-    return `₹${Number(veh.rate_per_km_inr).toLocaleString('en-IN')}/km`;
+    return `₹${Math.round(Number(veh.rate_per_km_inr)).toLocaleString('en-IN')}/km`;
   }
-  if (
-    Array.isArray(veh.fixed_routes) &&
-    veh.fixed_routes.length > 0 &&
-    Number(veh.fixed_routes[0]?.fare_inr) > 0
-  ) {
-    return `From ₹${Number(veh.fixed_routes[0].fare_inr).toLocaleString('en-IN')}`;
+  if (liveFare) {
+    return `From ₹${liveFare.toLocaleString('en-IN')}/${seatUnit}`;
   }
-  return veh.booking_mode === 'per_seat' ? 'Per-Seat Route' : 'Custom Charter';
+  return 'Private Charter';
 }
 
 const DESKTOP_PANEL_OPEN_STORAGE_KEY =
@@ -790,7 +878,13 @@ function ExploreGoogleMapRefBridge({
   }, [map, mapRef]);
   useEffect(() => {
     if (!map) return;
-    map.setOptions({ clickableIcons: false, keyboardShortcuts: false });
+    const baseOpts = {
+      clickableIcons: false,
+      keyboardShortcuts: false,
+      rotateControl: false,
+      cameraControl: false,
+    } as google.maps.MapOptions;
+    map.setOptions(baseOpts);
     if (!clientStyles || clientStyles.length === 0) return;
     if (
       lastAppliedStylesRef.current?.map === map &&
@@ -800,9 +894,8 @@ function ExploreGoogleMapRefBridge({
     }
     lastAppliedStylesRef.current = { map, styles: clientStyles };
     map.setOptions({
+      ...baseOpts,
       styles: clientStyles,
-      clickableIcons: false,
-      keyboardShortcuts: false,
     });
   }, [map, clientStyles]);
   return null;
@@ -1449,41 +1542,70 @@ const ClusteredMarkerItem = React.memo(function ClusteredMarkerItem({
     const cleanTitle = listing.title.replace(/^\[SAMPLE\]\s*/i, '');
 
     if (isVehiclePin) {
-      const veh = (listing as ExploreDirectoryListing).vehicleData;
-      const shortRate = veh
-        ? veh.rate_daily_inr && Number(veh.rate_daily_inr) > 0
-          ? `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/d`
-          : veh.rate_hourly_inr && Number(veh.rate_hourly_inr) > 0
-            ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/h`
-            : veh.rate_per_km_inr && Number(veh.rate_per_km_inr) > 0
-              ? `₹${Number(veh.rate_per_km_inr).toLocaleString('en-IN')}/km`
-              : Array.isArray(veh.fixed_routes) && veh.fixed_routes.length > 0 && Number(veh.fixed_routes[0]?.fare_inr) > 0
-                ? `₹${Number(veh.fixed_routes[0].fare_inr).toLocaleString('en-IN')}`
-                : 'Hire'
-        : 'Hire';
+      const extListing = listing as ExploreDirectoryListing;
+      const veh = extListing.vehicleData;
+      const isStandCluster = listing.id.startsWith('stand:');
+      const isPerSeat = String(veh?.booking_mode || '').toLowerCase() === 'per_seat';
+      const liveFare =
+        veh?.liveMinFareInr && Number(veh.liveMinFareInr) > 0
+          ? Math.round(Number(veh.liveMinFareInr))
+          : Array.isArray(veh?.fixed_routes) &&
+              veh.fixed_routes.length > 0 &&
+              Number(veh.fixed_routes[0]?.fare_inr) > 0
+            ? Math.round(Number(veh.fixed_routes[0].fare_inr))
+            : extListing.price && Number(extListing.price) > 0
+              ? Math.round(Number(extListing.price))
+              : null;
+      const corridorLead = veh?.liveCorridorLabel || cleanTitle;
+
+      let pinText: string;
+      let shortRate: string;
+      if (isStandCluster) {
+        shortRate = liveFare ? `From ₹${liveFare.toLocaleString('en-IN')}` : 'Shared Stand';
+        pinText = liveFare
+          ? `${cleanTitle.slice(0, 18)} · ₹${liveFare.toLocaleString('en-IN')}`
+          : cleanTitle.slice(0, 22);
+      } else if (isPerSeat) {
+        shortRate = liveFare ? `₹${liveFare.toLocaleString('en-IN')}` : 'Per-Seat';
+        pinText = `${corridorLead.slice(0, 18)} · ${shortRate}`;
+      } else {
+        shortRate = veh
+          ? veh.rate_daily_inr && Number(veh.rate_daily_inr) > 0
+            ? `₹${Math.round(Number(veh.rate_daily_inr)).toLocaleString('en-IN')}/d`
+            : veh.rate_hourly_inr && Number(veh.rate_hourly_inr) > 0
+              ? `₹${Math.round(Number(veh.rate_hourly_inr)).toLocaleString('en-IN')}/h`
+              : veh.rate_per_km_inr && Number(veh.rate_per_km_inr) > 0
+                ? `₹${Math.round(Number(veh.rate_per_km_inr)).toLocaleString('en-IN')}/km`
+                : liveFare
+                  ? `₹${liveFare.toLocaleString('en-IN')}`
+                  : 'Charter'
+          : 'Charter';
+        pinText = `${cleanTitle.slice(0, 14)} · ${shortRate}`;
+      }
+
       return {
         iconSpec: buildPricePillSvgIcon({
-          text: `${cleanTitle.slice(0, 14)} · ${shortRate}`,
+          text: pinText,
           iconKey: 'car',
           fillColor: isSelected
-            ? '#fbbf24'
+            ? '#0f172a'
             : isHovered
               ? '#ffffff'
-              : '#0f172a',
+              : '#18181b',
           textColor: isSelected
-            ? '#020617'
+            ? '#ffffff'
             : isHovered
               ? '#0f172a'
-              : '#fcd34d',
+              : '#f8fafc',
           borderColor: isSelected
-            ? '#020617'
+            ? '#ffffff'
             : isHovered
               ? '#0f172a'
-              : '#ffffff',
+              : '#e2e8f0',
           ringColor: isSelected
-            ? 'rgba(251,191,36,0.75)'
+            ? 'rgba(15,23,42,0.45)'
             : veh?.is_verified
-              ? 'rgba(16,185,129,0.65)'
+              ? 'rgba(148,163,184,0.45)'
               : null,
           isSelected,
           isHovered,
@@ -2650,10 +2772,11 @@ export function DiscoveryWorkspace({
     const loadVehicles = async () => {
       setIsVehiclesLoading(true);
       try {
+        const todayYmd = getTodayIstYmd();
         let vehicleQuery = supabase
           .from('vehicle_listings')
           .select(
-            'id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, corridor_stops, advance_percent, with_driver, thumbnail_url, image_urls, is_active, is_verified, origin_hub_id, vehicle_reg_no, available_seats, owner_id, stand_mode, transport_stand_id, counter_listing_id, counter_link_status'
+            'id, title, description, stand_locality, lat, lng, booking_mode, total_seats, pricing_model, rate_hourly_inr, rate_daily_inr, rate_per_km_inr, fixed_routes, corridor_stops, advance_percent, with_driver, thumbnail_url, image_urls, is_active, is_verified, origin_hub_id, vehicle_reg_no, available_seats, owner_id, stand_mode, transport_stand_id, counter_listing_id, counter_link_status, category_id, subcategory_id, vehicle_category'
           )
           .eq('is_active', true);
 
@@ -2661,7 +2784,7 @@ export function DiscoveryWorkspace({
           vehicleQuery = vehicleQuery.eq('origin_hub_id', activeHubId);
         }
 
-        const [hideSample, res, standsRes] = await Promise.all([
+        const [hideSample, res, standsRes, routesRes, schedRes] = await Promise.all([
           fetchHideSampleDataFlag(),
           vehicleQuery
             .order('is_verified', { ascending: false })
@@ -2671,6 +2794,23 @@ export function DiscoveryWorkspace({
             .from('transport_stands')
             .select('id, slug, name, address, lat, lng')
             .eq('is_active', true),
+          supabase
+            .from('bus_routes')
+            .select(
+              'id, vehicle_listing_id, origin_city, destination_city, base_fare_inr, seat_pricing_mode, vehicle_category, is_active'
+            )
+            .eq('is_active', true)
+            .limit(120),
+          supabase
+            .from('bus_schedules')
+            .select(
+              'id, route_id, vehicle_listing_id, travel_date, departure_time, fare_inr, seat_pricing_mode, status'
+            )
+            .in('status', ['scheduled', 'boarding'])
+            .gte('travel_date', todayYmd)
+            .order('travel_date', { ascending: true })
+            .order('departure_time', { ascending: true })
+            .limit(160),
         ]);
         if (active && !standsRes.error && Array.isArray(standsRes.data)) {
           const map: Record<string, { id: string; slug?: string | null; name: string; address: string | null; lat: number; lng: number }> = {};
@@ -2680,18 +2820,158 @@ export function DiscoveryWorkspace({
           setTransportStandsById(map);
         }
         if (!active || res.error) return;
+
+        // Index active bus_routes by route id and vehicle_listing_id
+        const routeById = new Map<
+          string,
+          {
+            vehicle_listing_id: string;
+            origin_city: string;
+            destination_city: string;
+            base_fare_inr: number;
+            seat_pricing_mode: 'per_seat' | 'per_person';
+            vehicle_category: string | null;
+          }
+        >();
+        const routesByVehicleId = new Map<
+          string,
+          Array<{
+            origin_city: string;
+            destination_city: string;
+            base_fare_inr: number;
+            seat_pricing_mode: 'per_seat' | 'per_person';
+            vehicle_category: string | null;
+          }>
+        >();
+        if (!routesRes.error && Array.isArray(routesRes.data)) {
+          for (const rr of routesRes.data as Array<Record<string, unknown>>) {
+            const rid = String(rr.id || '');
+            const vid = rr.vehicle_listing_id ? String(rr.vehicle_listing_id) : '';
+            if (!rid || !vid) continue;
+            const rec = {
+              vehicle_listing_id: vid,
+              origin_city: String(rr.origin_city || ''),
+              destination_city: String(rr.destination_city || ''),
+              base_fare_inr: Number(rr.base_fare_inr ?? 0),
+              seat_pricing_mode: (
+                String(rr.seat_pricing_mode || '') === 'per_person'
+                  ? 'per_person'
+                  : 'per_seat'
+              ) as 'per_seat' | 'per_person',
+              vehicle_category: rr.vehicle_category ? String(rr.vehicle_category) : null,
+            };
+            routeById.set(rid, rec);
+            const list = routesByVehicleId.get(vid) || [];
+            list.push(rec);
+            routesByVehicleId.set(vid, list);
+          }
+        }
+
+        const nextScheduleByVehicleId = new Map<
+          string,
+          {
+            travel_date: string;
+            departure_time: string;
+            fare_inr: number;
+            corridor: string | null;
+            seat_pricing_mode: 'per_seat' | 'per_person';
+          }
+        >();
+        const minSchedFareByVehicleId = new Map<string, number>();
+
+        if (!schedRes.error && Array.isArray(schedRes.data)) {
+          for (const sr of schedRes.data as Array<Record<string, unknown>>) {
+            const rid = sr.route_id ? String(sr.route_id) : '';
+            const linkedRoute = rid ? routeById.get(rid) : undefined;
+            const vid = sr.vehicle_listing_id
+              ? String(sr.vehicle_listing_id)
+              : linkedRoute?.vehicle_listing_id || '';
+            if (!vid) continue;
+            const fare = Number(sr.fare_inr ?? linkedRoute?.base_fare_inr ?? 0);
+            if (Number.isFinite(fare) && fare > 0) {
+              const prevMin = minSchedFareByVehicleId.get(vid);
+              if (!prevMin || fare < prevMin) {
+                minSchedFareByVehicleId.set(vid, fare);
+              }
+            }
+            if (!nextScheduleByVehicleId.has(vid)) {
+              const corridor =
+                linkedRoute?.origin_city && linkedRoute?.destination_city
+                  ? `${linkedRoute.origin_city} → ${linkedRoute.destination_city}`
+                  : null;
+              nextScheduleByVehicleId.set(vid, {
+                travel_date: String(sr.travel_date || ''),
+                departure_time: String(sr.departure_time || ''),
+                fare_inr: fare,
+                corridor,
+                seat_pricing_mode:
+                  String(sr.seat_pricing_mode || linkedRoute?.seat_pricing_mode || '') ===
+                  'per_person'
+                    ? 'per_person'
+                    : 'per_seat',
+              });
+            }
+          }
+        }
+
         const rows = ((res.data || []) as unknown as ExploreVehicleRow[]).filter(
           (v) =>
             !hideSample || !String(v.title || '').trim().toUpperCase().startsWith('[SAMPLE]')
         );
         setVehicleListings(
-          rows.map((v) => ({
-            ...v,
-            lat: hasValidVehicleCoords(v.lat, v.lng) ? Number(v.lat) : 0,
-            lng: hasValidVehicleCoords(v.lat, v.lng) ? Number(v.lng) : 0,
-            total_seats: Number(v.total_seats || 4),
-            advance_percent: Number(v.advance_percent || 20),
-          }))
+          rows.map((v) => {
+            const vRoutes = routesByVehicleId.get(v.id) || [];
+            const nextSched = nextScheduleByVehicleId.get(v.id);
+            const routeMinFare = vRoutes
+              .map((r) => r.base_fare_inr)
+              .filter((n) => Number.isFinite(n) && n > 0)
+              .reduce((min, n) => (min === 0 || n < min ? n : min), 0);
+            const schedMinFare = minSchedFareByVehicleId.get(v.id) || 0;
+            const fixedMinFare = Array.isArray(v.fixed_routes)
+              ? v.fixed_routes
+                  .map((fr) => Number(fr?.fare_inr || 0))
+                  .filter((n) => Number.isFinite(n) && n > 0)
+                  .reduce((min, n) => (min === 0 || n < min ? n : min), 0)
+              : 0;
+            const liveMinFareInr =
+              schedMinFare > 0
+                ? schedMinFare
+                : routeMinFare > 0
+                  ? routeMinFare
+                  : fixedMinFare > 0
+                    ? fixedMinFare
+                    : null;
+            const liveCorridorLabel =
+              nextSched?.corridor ||
+              (vRoutes[0]?.origin_city && vRoutes[0]?.destination_city
+                ? `${vRoutes[0].origin_city} → ${vRoutes[0].destination_city}`
+                : Array.isArray(v.fixed_routes) &&
+                    v.fixed_routes[0]?.origin &&
+                    v.fixed_routes[0]?.destination
+                  ? `${v.fixed_routes[0].origin} → ${v.fixed_routes[0].destination}`
+                  : null);
+            const nextDepartureLabel =
+              nextSched?.travel_date && nextSched?.departure_time
+                ? `${formatShortIstDate(nextSched.travel_date)} · ${formatClockTime12h(nextSched.departure_time)}`
+                : null;
+            const seatPricingMode: 'per_seat' | 'per_person' =
+              nextSched?.seat_pricing_mode ||
+              vRoutes[0]?.seat_pricing_mode ||
+              'per_seat';
+
+            return {
+              ...v,
+              lat: hasValidVehicleCoords(v.lat, v.lng) ? Number(v.lat) : 0,
+              lng: hasValidVehicleCoords(v.lat, v.lng) ? Number(v.lng) : 0,
+              total_seats: Number(v.total_seats || 4),
+              advance_percent: Number(v.advance_percent || 20),
+              vehicle_category: v.vehicle_category || vRoutes[0]?.vehicle_category || null,
+              liveMinFareInr,
+              liveCorridorLabel,
+              nextDepartureLabel,
+              seatPricingMode,
+            };
+          })
         );
       } catch {
         // Non-blocking
@@ -6026,6 +6306,16 @@ export function DiscoveryWorkspace({
     activeVerticalAttributes,
   ]);
 
+  const vehicleCategoryNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of categoriesFlat || []) {
+      if (c?.id && c?.display_name) {
+        map.set(c.id, c.display_name);
+      }
+    }
+    return map;
+  }, [categoriesFlat]);
+
   const normalizedVehicleDirectoryListings = useMemo<ExploreDirectoryListing[]>(
     () => {
       const validVehicles = filteredVehicleListings.filter((v) =>
@@ -6074,8 +6364,14 @@ export function DiscoveryWorkspace({
               .map((u) => resolveRemoteMediaUrl(u))
               .filter((u): u is string => Boolean(u))
           : [];
+        const resolvedCat = humanizeExploreVehicleCategory(v, vehicleCategoryNameById);
+        const enrichedVeh: ExploreVehicleRow = {
+          ...v,
+          resolvedCategoryLabel: resolvedCat,
+        };
         const numericPrice = Number(
-          v.rate_daily_inr ||
+          v.liveMinFareInr ||
+            v.rate_daily_inr ||
             v.rate_hourly_inr ||
             v.rate_per_km_inr ||
             (Array.isArray(v.fixed_routes) && v.fixed_routes[0]?.fare_inr
@@ -6088,18 +6384,13 @@ export function DiscoveryWorkspace({
           ownerId: v.owner_id || '',
           title: v.title || 'Vehicle',
           category: 'Vehicles & Fleet' as unknown as ListingCategory,
-          subcategory:
-            v.booking_mode === 'per_seat'
-              ? 'Fixed Route'
-              : v.booking_mode === 'both'
-                ? 'Fixed Route & Charter'
-                : 'Charter / Hire',
+          subcategory: resolvedCat,
           listing_vertical:
             'vehicle_fleet' as unknown as Listing['listing_vertical'],
           locality: v.stand_locality || activeHubName,
           address: v.stand_locality || activeHubName,
           coordinates: { lat: Number(v.lat), lng: Number(v.lng) },
-          shortDescription: v.description || formatVehicleRateShort(v),
+          shortDescription: v.description || formatVehicleRateShort(enrichedVeh),
           fullDescription: v.description || '',
           coverImage: thumbUrl,
           galleryImages: gallery,
@@ -6110,7 +6401,7 @@ export function DiscoveryWorkspace({
           price: Number.isFinite(numericPrice) ? numericPrice : 0,
           entityKind: 'vehicle',
           detailHref: `/vehicles/${encodeURIComponent(v.id)}`,
-          vehicleData: v,
+          vehicleData: enrichedVeh,
         } as unknown as ExploreDirectoryListing;
       };
 
@@ -6131,7 +6422,8 @@ export function DiscoveryWorkspace({
         const clusterId = `stand:${key}`;
         const minFare = group.reduce((min, v) => {
           const fare = Number(
-            (Array.isArray(v.fixed_routes) && v.fixed_routes[0]?.fare_inr) ||
+            v.liveMinFareInr ||
+              (Array.isArray(v.fixed_routes) && v.fixed_routes[0]?.fare_inr) ||
               v.rate_hourly_inr ||
               v.rate_daily_inr ||
               0
@@ -6157,9 +6449,11 @@ export function DiscoveryWorkspace({
           vehicles: group.map((v) => ({
             id: v.id,
             title: v.title || 'Vehicle',
-            category: String(v.vehicle_category || v.booking_mode || 'vehicle'),
+            category: humanizeExploreVehicleCategory(v, vehicleCategoryNameById),
             priceLabel: formatVehicleRateShort(v),
             seats: v.total_seats,
+            routeLine: v.liveCorridorLabel || null,
+            nextDepartureLabel: v.nextDepartureLabel || null,
           })),
         });
         output.push({
@@ -6168,7 +6462,10 @@ export function DiscoveryWorkspace({
           ownerId: first.owner_id || '',
           title: `${standName} · ${group.length} Vehicles`,
           category: 'Vehicles & Fleet' as unknown as ListingCategory,
-          subcategory: minFare > 0 ? `Shared Stand · From ₹${minFare}` : 'Shared Stand',
+          subcategory:
+            minFare > 0
+              ? `Shared Stand · From ₹${Math.round(minFare).toLocaleString('en-IN')}`
+              : 'Shared Stand',
           listing_vertical:
             'vehicle_fleet' as unknown as Listing['listing_vertical'],
           locality: standName,
@@ -6196,7 +6493,13 @@ export function DiscoveryWorkspace({
       standClustersByIdRef.current = clustersMap;
       return output;
     },
-    [filteredVehicleListings, activeHubId, activeHubName, transportStandsById]
+    [
+      filteredVehicleListings,
+      activeHubId,
+      activeHubName,
+      transportStandsById,
+      vehicleCategoryNameById,
+    ]
   );
 
   // Search Suggestions (listings, categories, localities across published directory)
@@ -6797,107 +7100,132 @@ export function DiscoveryWorkspace({
             ? resolveRemoteMediaUrl(veh.thumbnail_url) || undefined
             : undefined;
           const cleanTitle = veh.title.replace(/^\[SAMPLE\]\s*/i, '');
-          const rateLabel = veh.rate_daily_inr
-            ? `₹${Number(veh.rate_daily_inr).toLocaleString('en-IN')}/day`
-            : veh.rate_hourly_inr
-              ? `₹${Number(veh.rate_hourly_inr).toLocaleString('en-IN')}/hr`
-              : Array.isArray(veh.fixed_routes) && veh.fixed_routes.length > 0
-                ? `From ₹${Number(veh.fixed_routes[0].fare_inr).toLocaleString('en-IN')}`
-                : veh.booking_mode === 'per_seat'
-                  ? 'Per-Seat Route'
-                  : 'Custom Charter';
+          const categoryLabel = humanizeExploreVehicleCategory(
+            veh,
+            vehicleCategoryNameById
+          );
+          const rateLabel = formatVehicleRateShort(veh);
+          const isBus = isExploreBusVehicle(veh);
+          const showDriverBadge = !isBus && veh.booking_mode !== 'per_seat';
+          const interhubLabel = (() => {
+            if (veh.liveCorridorLabel) return veh.liveCorridorLabel;
+            if (
+              Array.isArray(veh.destination_hub_ids) &&
+              veh.destination_hub_ids.length > 0
+            ) {
+              const originHubObj = hubs.find((h) => h.id === veh.origin_hub_id);
+              const destNames = veh.destination_hub_ids
+                .map((dId) => hubs.find((h) => h.id === dId)?.name)
+                .filter(Boolean);
+              if (destNames.length > 0) {
+                return `${originHubObj?.name || activeHubName} ↔ ${destNames.join(', ')}`;
+              }
+            }
+            return null;
+          })();
+          const isPerSeatMode = veh.booking_mode === 'per_seat';
 
           return (
             <Link
               key={veh.id}
               href={`/vehicles/${encodeURIComponent(veh.id)}`}
               data-testid={`explore-vehicle-card-${veh.id}`}
-              className="group overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)] transition-all shadow-2xs flex flex-col"
+              className="group overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)] transition-all shadow-2xs p-3 flex flex-col gap-2.5"
             >
-              <div className="relative aspect-[16/10] w-full bg-[var(--ps-bg)] overflow-hidden">
-                {thumb ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={thumb}
-                    alt={cleanTitle}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-                ) : (
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-slate-900 to-slate-800 text-slate-200">
-                    <Car className="h-6 w-6 text-amber-400" />
-                    <span className="text-[10px] font-semibold">
-                      {veh.stand_locality}
-                    </span>
-                  </div>
-                )}
-                <div className="absolute left-2 top-2 flex flex-wrap gap-1">
-                  <span className="rounded-md bg-slate-950/80 px-2 py-0.5 text-[10px] font-bold text-white">
-                    {veh.with_driver ? 'With Driver' : 'Self-Drive'}
-                  </span>
-                  {veh.is_verified && (
-                    <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-600/95 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                      <ShieldCheck className="h-2.5 w-2.5" />
-                      Verified
-                    </span>
+              {/* Compact Horizontal Thumbnail + Identity Row */}
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="relative h-20 w-20 sm:h-[84px] sm:w-[84px] shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex items-center justify-center">
+                  {thumb ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={thumb}
+                      alt={cleanTitle}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                  ) : (
+                    <Bus
+                      className="h-6 w-6 text-[var(--ps-accent)]"
+                      aria-hidden="true"
+                    />
                   )}
                 </div>
-                <span className="absolute right-2 bottom-2 rounded-md bg-slate-950/85 px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-amber-300">
-                  {rateLabel}
-                </span>
-              </div>
 
-              <div className="p-3 space-y-1.5 flex-1 flex flex-col justify-between">
-                <div className="space-y-1">
-                  <h3 className="text-xs sm:text-sm font-bold text-[var(--ps-text)] line-clamp-1 group-hover:text-[var(--ps-accent)] transition-colors">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] whitespace-nowrap">
+                      <Bus
+                        className="h-2.5 w-2.5 text-[var(--ps-accent)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{categoryLabel}</span>
+                    </span>
+                    {showDriverBadge && (
+                      <span className="rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
+                        {veh.with_driver ? 'With Driver' : 'Self-Drive'}
+                      </span>
+                    )}
+                    {veh.is_verified && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-accent)] whitespace-nowrap">
+                        <ShieldCheck className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        <span>Verified</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="text-sm font-bold text-[var(--ps-text)] truncate group-hover:text-[var(--ps-accent)] transition-colors">
                     {cleanTitle}
                   </h3>
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)]">
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
-                      {veh.stand_locality}
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                    <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                      <MapPin
+                        className="h-3 w-3 text-[var(--ps-accent)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{veh.stand_locality}</span>
                     </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Users className="h-3 w-3" />
-                      {veh.total_seats} Seats
+                    <span className="inline-flex items-center gap-1 shrink-0 tabular-nums">
+                      <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>{veh.total_seats} seats</span>
                     </span>
                   </div>
-                  {Array.isArray(veh.destination_hub_ids) &&
-                    veh.destination_hub_ids.length > 0 &&
-                    (() => {
-                      const originHubObj = hubs.find(
-                        (h) => h.id === veh.origin_hub_id
-                      );
-                      const destNames = veh.destination_hub_ids
-                        .map((dId) => hubs.find((h) => h.id === dId)?.name)
-                        .filter(Boolean);
-                      if (destNames.length === 0) return null;
-                      const originName = originHubObj?.name || activeHubName;
-                      return (
-                        <div
-                          data-testid={`explore-vehicle-interhub-badge-${veh.id}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300"
-                        >
-                          <ArrowLeftRight className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate">
-                            {originName} ↔ {destNames.join(', ')}
-                          </span>
-                        </div>
-                      );
-                    })()}
+
+                  {interhubLabel && (
+                    <div
+                      data-testid={`explore-vehicle-interhub-badge-${veh.id}`}
+                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]"
+                    >
+                      <ArrowLeftRight
+                        className="h-2.5 w-2.5 text-[var(--ps-accent)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{interhubLabel}</span>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--ps-border)] text-[11px]">
-                  <span className="text-[var(--ps-text-muted)] truncate">
-                    {veh.booking_mode === 'both'
-                      ? 'Full / Per-Seat'
-                      : veh.booking_mode === 'per_seat'
-                        ? 'Per-Seat'
-                        : 'Full Charter'}
-                  </span>
-                  <span className="font-bold text-[var(--ps-accent)] shrink-0">
-                    Schedule &amp; Book →
-                  </span>
+              </div>
+
+              {/* Compact Bottom Strip: Real Fare + Next Departure + Action */}
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)]/75 text-[11px]">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-extrabold text-[var(--ps-text)] tabular-nums truncate">
+                    {rateLabel}
+                  </div>
+                  {veh.nextDepartureLabel ? (
+                    <div className="inline-flex max-w-full items-center gap-1 text-[10px] font-semibold text-[var(--ps-accent)]">
+                      <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Next: {veh.nextDepartureLabel}</span>
+                    </div>
+                  ) : isPerSeatMode ? (
+                    <div className="text-[10px] font-medium text-[var(--ps-text-muted)] truncate">
+                      Scheduled route
+                    </div>
+                  ) : null}
                 </div>
+                <span className="inline-flex min-h-[36px] shrink-0 items-center rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2.5 text-[11px] font-bold text-[var(--ps-accent)] group-hover:border-[var(--ps-accent)]">
+                  {isPerSeatMode ? 'Select Seats →' : 'View & Book →'}
+                </span>
               </div>
             </Link>
           );
@@ -8659,22 +8987,20 @@ export function DiscoveryWorkspace({
         : undefined;
       const rateLabel = veh ? formatVehicleRateShort(veh) : 'View rates';
       const standLabel = veh?.stand_locality || item.locality || activeHubName;
-      const rawMode = String(
-        veh?.booking_mode || item.booking_mode || ''
-      ).toLowerCase();
-      const modeLabel =
-        rawMode === 'per_seat'
-          ? 'Fixed Route'
-          : rawMode === 'both'
-            ? 'Fixed + Charter'
-            : rawMode === 'full_vehicle'
-              ? 'Charter / Hire'
-              : 'Fleet Vehicle';
+      const isStandCluster = item.id.startsWith('stand:');
+      const categoryBadgeLabel = isStandCluster
+        ? 'Shared Stand'
+        : veh
+          ? veh.resolvedCategoryLabel ||
+            humanizeExploreVehicleCategory(veh, vehicleCategoryNameById)
+          : 'Fleet Vehicle';
       const isVehVerified = Boolean(
         veh?.is_verified ?? item.verificationStatus === 'verified_demo'
       );
       const seatCount =
-        typeof veh?.total_seats === 'number' && veh.total_seats > 0
+        !isStandCluster &&
+        typeof veh?.total_seats === 'number' &&
+        veh.total_seats > 0
           ? veh.total_seats
           : null;
       const detailHref =
@@ -8689,15 +9015,16 @@ export function DiscoveryWorkspace({
           onClick={() => handleSelectListing(item.id)}
           className={`group rounded-2xl border bg-[var(--ps-surface)] p-3 transition-all cursor-pointer ${
             isSelected
-              ? 'border-amber-500 ring-2 ring-amber-500/25 shadow-md'
+              ? 'border-[var(--ps-accent)] ring-2 ring-[var(--ps-accent)]/25 shadow-md'
               : isHovered
                 ? 'border-[var(--ps-accent)]/60 shadow-sm'
                 : 'border-[var(--ps-border)] hover:border-[var(--ps-accent)]/40'
           }`}
         >
           <div className="flex items-start gap-3">
-            <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-slate-900/90 flex items-center justify-center">
+            <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex items-center justify-center">
               {safeThumb ? (
+                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={safeThumb}
                   alt={cleanTitle}
@@ -8705,18 +9032,24 @@ export function DiscoveryWorkspace({
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <Bus className="h-6 w-6 text-amber-400" aria-hidden="true" />
+                <Bus
+                  className="h-6 w-6 text-[var(--ps-accent)]"
+                  aria-hidden="true"
+                />
               )}
             </div>
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                  <Bus className="h-2.5 w-2.5" aria-hidden="true" />
-                  <span>{modeLabel}</span>
+                <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] whitespace-nowrap">
+                  <Bus
+                    className="h-2.5 w-2.5 text-[var(--ps-accent)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{categoryBadgeLabel}</span>
                 </span>
                 {isVehVerified && (
-                  <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                    <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-accent)] whitespace-nowrap">
+                    <ShieldCheck className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
                     <span>Verified</span>
                   </span>
                 )}
@@ -8727,7 +9060,9 @@ export function DiscoveryWorkspace({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)]">
                 <span className="inline-flex items-center gap-1 truncate max-w-full">
                   <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{standLabel}</span>
+                  <span className="truncate">
+                    {veh?.liveCorridorLabel || standLabel}
+                  </span>
                 </span>
                 {seatCount !== null && (
                   <span className="inline-flex items-center gap-1 shrink-0 tabular-nums">
@@ -8740,15 +9075,20 @@ export function DiscoveryWorkspace({
           </div>
 
           <div className="mt-2.5 pt-2.5 border-t border-[var(--ps-border)]/70 flex items-center justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-0.5">
               <div className="text-xs font-extrabold text-[var(--ps-text)] tabular-nums truncate">
                 {rateLabel}
               </div>
-              {veh?.vehicle_reg_no && (
+              {veh?.nextDepartureLabel ? (
+                <div className="inline-flex max-w-full items-center gap-1 text-[10px] font-semibold text-[var(--ps-accent)]">
+                  <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Next: {veh.nextDepartureLabel}</span>
+                </div>
+              ) : veh?.vehicle_reg_no ? (
                 <div className="text-[10px] font-mono text-[var(--ps-text-muted)] truncate">
                   {veh.vehicle_reg_no}
                 </div>
-              )}
+              ) : null}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {hasValidListingCoordinates(item) && (
@@ -11863,6 +12203,7 @@ export function DiscoveryWorkspace({
                 mapTypeControl={false}
                 streetViewControl={false}
                 fullscreenControl={false}
+                rotateControl={false}
                 mapTypeControlOptions={{
                   position:
                     typeof google !== 'undefined' &&
@@ -12324,6 +12665,7 @@ export function DiscoveryWorkspace({
                     (() => {
                       const extSel = selectedListing as ExploreDirectoryListing;
                       const veh = extSel.vehicleData;
+                      const isStandCluster = selectedListing.id.startsWith('stand:');
                       const cleanTitle =
                         splitSamplePrefix(selectedListing.title).title ||
                         selectedListing.title;
@@ -12338,9 +12680,27 @@ export function DiscoveryWorkspace({
                         veh?.stand_locality ||
                         selectedListing.locality ||
                         activeHubName;
-                      const rateLabel = veh
-                        ? formatVehicleRateShort(veh)
-                        : 'View rates';
+                      const rateLabel = isStandCluster
+                        ? extSel.price && Number(extSel.price) > 0
+                          ? `From ₹${Math.round(Number(extSel.price)).toLocaleString('en-IN')}`
+                          : 'Shared Stand'
+                        : veh
+                          ? formatVehicleRateShort(veh)
+                          : 'View rates';
+                      const categoryLabel = isStandCluster
+                        ? 'Shared Stand'
+                        : veh
+                          ? veh.resolvedCategoryLabel ||
+                            humanizeExploreVehicleCategory(veh, vehicleCategoryNameById)
+                          : 'Fleet Vehicle';
+                      const modePillLabel =
+                        !isStandCluster && veh
+                          ? veh.booking_mode === 'per_seat'
+                            ? 'Per-Seat Scheduled'
+                            : veh.booking_mode === 'both'
+                              ? 'Scheduled & Charter'
+                              : 'Private Charter'
+                          : null;
                       const isVehVerified = Boolean(
                         veh?.is_verified ??
                           selectedListing.verificationStatus === 'verified_demo'
@@ -12350,82 +12710,35 @@ export function DiscoveryWorkspace({
                         `/vehicles/${encodeURIComponent(selectedListing.id)}`;
 
                       return (
-                        <div
-                          data-testid="floating-vehicle-preview-card"
-                          className="w-[min(22rem,calc(100vw-24px))] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5"
-                        >
-                          <div className="flex items-start gap-2.5">
-                            <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-slate-900 flex items-center justify-center">
-                              {safeThumb ? (
-                                <img
-                                  src={safeThumb}
-                                  alt={cleanTitle}
-                                  referrerPolicy="no-referrer"
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <Bus
-                                  className="h-6 w-6 text-amber-400"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                                  <Bus className="h-2.5 w-2.5" aria-hidden="true" />
-                                  <span>Vehicles &amp; Fleet</span>
-                                </span>
-                                {isVehVerified && (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                                    <ShieldCheck
-                                      className="h-2.5 w-2.5"
-                                      aria-hidden="true"
-                                    />
-                                    <span>Verified</span>
-                                  </span>
-                                )}
-                              </div>
-                              <div className="mt-0.5 text-sm font-bold text-[var(--ps-text)] truncate">
-                                {cleanTitle}
-                              </div>
-                              <div className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                                {standLabel} · {rateLabel}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={handleClearSelection}
-                              aria-label="Close vehicle preview"
-                              className="min-h-[44px] min-w-[44px] -mr-1.5 -mt-1.5 inline-flex items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer"
-                            >
-                              <X className="h-4 w-4" aria-hidden="true" />
-                            </button>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Link
-                              href={detailHref}
-                              data-testid="floating-vehicle-view-link"
-                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity"
-                            >
-                              <span>View Vehicle &amp; Book</span>
-                            </Link>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleGetDirectionsToListing(selectedListing)
-                              }
-                              aria-label="Get directions to vehicle stand"
-                              className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer"
-                            >
-                              <Navigation
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>Route</span>
-                            </button>
-                          </div>
-                        </div>
+                        <SelectedVehiclePreviewCard
+                          title={cleanTitle}
+                          categoryLabel={categoryLabel}
+                          standLabel={standLabel}
+                          rateLabel={rateLabel}
+                          modePillLabel={modePillLabel}
+                          routeLine={isStandCluster ? null : veh?.liveCorridorLabel || null}
+                          nextDepartureLabel={
+                            isStandCluster ? null : veh?.nextDepartureLabel || null
+                          }
+                          thumbnailUrl={safeThumb}
+                          isVerified={isVehVerified}
+                          detailHref={detailHref}
+                          isStandCluster={isStandCluster}
+                          onOpenStandDrawer={
+                            isStandCluster
+                              ? () => {
+                                  const cluster = standClustersByIdRef.current.get(
+                                    selectedListing.id
+                                  );
+                                  if (cluster) setActiveStandDrawer(cluster);
+                                }
+                              : undefined
+                          }
+                          onDirections={() =>
+                            handleGetDirectionsToListing(selectedListing)
+                          }
+                          onClearSelection={handleClearSelection}
+                        />
                       );
                     })()
                   ) : (

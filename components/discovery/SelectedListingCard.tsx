@@ -2,7 +2,17 @@
 
 import React, { useState } from 'react';
 import Image from 'next/image';
-import { Compass } from 'lucide-react';
+import Link from 'next/link';
+import {
+  Bus,
+  ChevronRight,
+  Clock,
+  Compass,
+  MapPin,
+  Navigation,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { DDoodleLogo } from '@/components/ui/DDoodleLogo';
 import { CardDistanceContext } from '@/components/verticals/CardDistanceContext';
 import { RealEstateMapCard } from '@/components/verticals/real-estate/RealEstateMapCard';
@@ -117,6 +127,157 @@ export function ListingThumbnail({
           <span>360°</span>
         </span>
       )}
+    </div>
+  );
+}
+
+export interface SelectedVehiclePreviewCardProps {
+  title: string;
+  categoryLabel: string;
+  standLabel: string;
+  rateLabel: string;
+  modePillLabel?: string | null;
+  routeLine?: string | null;
+  nextDepartureLabel?: string | null;
+  thumbnailUrl?: string;
+  isVerified?: boolean;
+  detailHref: string;
+  isStandCluster?: boolean;
+  onOpenStandDrawer?: () => void;
+  onDirections: () => void;
+  onClearSelection: () => void;
+}
+
+/**
+ * Floating Map Selected Vehicle Card — keeps locality ellipsis isolated so mode & fare pills
+ * never slice mid-word (`Per-Se...`), and uses theme-safe `--ps-*` semantic tokens for
+ * Light, Dark, Grayscale & Custom 3-Tier Theme parity.
+ */
+export function SelectedVehiclePreviewCard({
+  title,
+  categoryLabel,
+  standLabel,
+  rateLabel,
+  modePillLabel,
+  routeLine,
+  nextDepartureLabel,
+  thumbnailUrl,
+  isVerified = false,
+  detailHref,
+  isStandCluster = false,
+  onOpenStandDrawer,
+  onDirections,
+  onClearSelection,
+}: SelectedVehiclePreviewCardProps) {
+  const showModePill = Boolean(
+    modePillLabel &&
+      modePillLabel.trim().toLowerCase() !== rateLabel.trim().toLowerCase() &&
+      modePillLabel.trim().toLowerCase() !== categoryLabel.trim().toLowerCase()
+  );
+
+  return (
+    <div
+      data-testid="floating-vehicle-preview-card"
+      className="w-[min(22.5rem,calc(100vw-24px))] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5"
+    >
+      <div className="flex items-start gap-2.5">
+        <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex items-center justify-center">
+          {thumbnailUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={thumbnailUrl}
+              alt={title}
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <Bus
+              className="h-6 w-6 text-[var(--ps-accent)]"
+              aria-hidden="true"
+            />
+          )}
+        </div>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] whitespace-nowrap">
+              <Bus className="h-2.5 w-2.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+              <span>{categoryLabel}</span>
+            </span>
+            {showModePill && (
+              <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
+                {modePillLabel}
+              </span>
+            )}
+            {isVerified && (
+              <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-accent)] whitespace-nowrap">
+                <ShieldCheck className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                <span>Verified</span>
+              </span>
+            )}
+          </div>
+          <div className="text-sm font-bold text-[var(--ps-text)] truncate">
+            {title}
+          </div>
+          {/* Locality truncates cleanly on its own flex item so fare/mode never slices mid-word */}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)] min-w-0">
+            <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+              <MapPin className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+              <span className="truncate">{routeLine || standLabel}</span>
+            </span>
+            <span aria-hidden="true" className="opacity-50 shrink-0">
+              ·
+            </span>
+            <span className="shrink-0 whitespace-nowrap font-extrabold text-[var(--ps-text)] tabular-nums">
+              {rateLabel}
+            </span>
+          </div>
+          {nextDepartureLabel && (
+            <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] truncate max-w-full">
+              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">Next: {nextDepartureLabel}</span>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClearSelection}
+          aria-label="Close vehicle preview"
+          className="min-h-[44px] min-w-[44px] -mr-1.5 -mt-1.5 inline-flex items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer shrink-0"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+      <div className="flex items-center gap-2">
+        {isStandCluster && onOpenStandDrawer ? (
+          <button
+            type="button"
+            onClick={onOpenStandDrawer}
+            data-testid="floating-vehicle-view-link"
+            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity cursor-pointer"
+          >
+            <span>View Vehicles at Stand</span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          </button>
+        ) : (
+          <Link
+            href={detailHref}
+            data-testid="floating-vehicle-view-link"
+            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity"
+          >
+            <span>View Vehicle &amp; Book</span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          </Link>
+        )}
+        <button
+          type="button"
+          onClick={onDirections}
+          aria-label="Get directions to vehicle stand"
+          className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer shrink-0"
+        >
+          <Navigation className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Directions</span>
+        </button>
+      </div>
     </div>
   );
 }

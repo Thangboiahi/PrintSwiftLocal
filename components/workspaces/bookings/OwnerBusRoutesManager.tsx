@@ -13,6 +13,7 @@ import {
   Bus,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Edit3,
   ExternalLink,
@@ -22,6 +23,7 @@ import {
   MapPin,
   Plus,
   Printer,
+  Radio,
   RefreshCw,
   Route,
   Search,
@@ -50,6 +52,7 @@ import {
 } from '@/components/workspaces/bookings/PublishDepartureModal';
 import {
   addDaysYmd,
+  addMinutesToClock,
   formatDurationCompact,
   getEffectiveRouteSeatCount,
 } from '@/lib/bookings/schedule-time';
@@ -118,6 +121,8 @@ export interface OwnerBusRoutesManagerProps {
   fleetRoutesEnabled?: boolean;
   fleetRoutesLimit?: number | null;
   planName?: string;
+  hideHeaderRefresh?: boolean;
+  refreshTrigger?: number;
   onNotice?: (notice: {
     type: 'success' | 'error' | 'info';
     text: string;
@@ -125,6 +130,50 @@ export interface OwnerBusRoutesManagerProps {
 }
 
 const CUSTOM_STOP_VALUE = '__custom_stop__';
+
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+function formatHumanDepartureDate(ymd?: string | null): string {
+  if (!ymd) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd.trim());
+  if (!m) return ymd;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (Number.isNaN(dt.getTime())) return ymd;
+  return `${SHORT_WEEKDAYS[dt.getUTCDay()]}, ${d} ${SHORT_MONTHS[dt.getUTCMonth()]}`;
+}
+
+function parseClockMinutes(raw?: string | null): number | null {
+  if (!raw) return null;
+  const match = /^(\d{1,2}):(\d{2})/.exec(raw.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const min = Number(match[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min)) return null;
+  return h * 60 + min;
+}
+
+function computeScheduleArrivalDayOffset(sc: BusScheduleRecord): number {
+  const depMins = parseClockMinutes(sc.departure_time);
+  const arrMins = parseClockMinutes(sc.arrival_time);
+  let offset = 0;
+  const dur = Number(sc.route?.estimated_duration_mins || 0);
+  if (dur > 0 && sc.departure_time) {
+    const derived = addMinutesToClock(
+      sc.travel_date,
+      sc.departure_time,
+      Math.max(0, dur + Number(sc.delay_buffer_mins || 0))
+    );
+    if (derived.dayOffset > 0) offset = derived.dayOffset;
+  }
+  if (depMins !== null && arrMins !== null && arrMins < depMins) {
+    offset = Math.max(1, offset);
+  }
+  return offset;
+}
 
 const REGIONAL_STOP_PRESETS = [
   'Churachandpur (Lamka)',
@@ -193,6 +242,8 @@ export function OwnerBusRoutesManager({
   fleetRoutesEnabled = true,
   fleetRoutesLimit = null,
   planName = 'Current Plan',
+  hideHeaderRefresh = false,
+  refreshTrigger,
   onNotice,
 }: OwnerBusRoutesManagerProps) {
   const isHydrated = useHydrated();
@@ -203,6 +254,14 @@ export function OwnerBusRoutesManager({
   const [routes, setRoutes] = useState<BusRouteRecord[]>([]);
   const [schedules, setSchedules] = useState<BusScheduleRecord[]>([]);
   const [tickets, setTickets] = useState<BusTicketBookingRecord[]>([]);
+  const [departureFilter, setDepartureFilter] = useState<
+    'all' | 'outbound' | 'return' | 'with_bookings' | 'tickets'
+  >('all');
+  const [expandedScheduleIds, setExpandedScheduleIds] = useState<Record<string, boolean>>({});
+  const [futureBroadcastScheduleIds, setFutureBroadcastScheduleIds] = useState<
+    Record<string, boolean>
+  >({});
+  const departuresSectionRef = useRef<HTMLElement | null>(null);
   const [parentVehicle, setParentVehicle] = useState<{
     id: string;
     title: string;
@@ -703,6 +762,17 @@ export function OwnerBusRoutesManager({
   useEffect(() => {
     void loadBusOperations();
   }, [loadBusOperations]);
+
+  const prevRefreshTriggerRef = useRef<number | undefined>(refreshTrigger);
+  useEffect(() => {
+    if (
+      refreshTrigger !== undefined &&
+      refreshTrigger !== prevRefreshTriggerRef.current
+    ) {
+      prevRefreshTriggerRef.current = refreshTrigger;
+      void loadBusOperations();
+    }
+  }, [refreshTrigger, loadBusOperations]);
 
   const buildVehicleInheritedMatrix = useCallback(
     (fare: number) => {
@@ -1911,6 +1981,90 @@ export function OwnerBusRoutesManager({
     return groups;
   }, [routes]);
 
+  const returnRouteIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (const g of corridorGroups) {
+      if (g.returnLeg) ids.add(g.returnLeg.id);
+    }
+    return ids;
+  }, [corridorGroups]);
+
+  const isReturnSchedule = useCallback(
+    (sc: BusScheduleRecord): boolean => {
+      if (returnRouteIdSet.has(sc.route_id)) return true;
+      return /\(return\)/i.test(sc.route?.route_name || '');
+    },
+    [returnRouteIdSet]
+  );
+
+  const ticketsByScheduleId = useMemo(() => {
+    const map = new Map<string, BusTicketBookingRecord[]>();
+    for (const t of tickets) {
+      if (!t.schedule_id) continue;
+      const arr = map.get(t.schedule_id) || [];
+      arr.push(t);
+      map.set(t.schedule_id, arr);
+    }
+    return map;
+  }, [tickets]);
+
+  const departureCounts = useMemo(() => {
+    let outbound = 0;
+    let returnCnt = 0;
+    let withBookings = 0;
+    for (const sc of schedules) {
+      if (isReturnSchedule(sc)) returnCnt += 1;
+      else outbound += 1;
+      const booked = Math.max(
+        Number(sc.booked_seats_count || 0),
+        (ticketsByScheduleId.get(sc.id) || []).filter(
+          (t) => t.status !== 'cancelled' && t.status !== 'no_show'
+        ).length
+      );
+      if (booked > 0) withBookings += 1;
+    }
+    return {
+      all: schedules.length,
+      outbound,
+      return: returnCnt,
+      withBookings,
+    };
+  }, [schedules, isReturnSchedule, ticketsByScheduleId]);
+
+  const visibleSchedules = useMemo(() => {
+    if (departureFilter === 'outbound') {
+      return schedules.filter((sc) => !isReturnSchedule(sc));
+    }
+    if (departureFilter === 'return') {
+      return schedules.filter((sc) => isReturnSchedule(sc));
+    }
+    if (departureFilter === 'with_bookings') {
+      return schedules.filter((sc) => {
+        const booked = Math.max(
+          Number(sc.booked_seats_count || 0),
+          (ticketsByScheduleId.get(sc.id) || []).filter(
+            (t) => t.status !== 'cancelled' && t.status !== 'no_show'
+          ).length
+        );
+        return booked > 0;
+      });
+    }
+    return schedules;
+  }, [schedules, departureFilter, isReturnSchedule, ticketsByScheduleId]);
+
+  const jumpToTicketsView = useCallback((initialQuery?: string) => {
+    if (initialQuery !== undefined) {
+      setTicketSearch(initialQuery);
+    }
+    setDepartureFilter('tickets');
+    if (departuresSectionRef.current) {
+      departuresSectionRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }
+  }, []);
+
   if (isLoading) {
     return (
       <div className="space-y-3" aria-busy="true" aria-label="Loading bus operations">
@@ -1937,13 +2091,13 @@ export function OwnerBusRoutesManager({
 
   return (
     <div data-testid="owner-bus-routes-manager" className="space-y-5">
-      {/* Header Action Strip (v42n: single-row vehicle-neutral, no duplicate Publish button) */}
+      {/* Header Action Strip (v42n/v42o: single-row vehicle-neutral, no duplicate Refresh when embedded) */}
       <div
         data-testid="routes-ops-header"
         className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-3"
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]">
             <Bus className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -1952,8 +2106,16 @@ export function OwnerBusRoutesManager({
             </h3>
             <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
               {corridorGroups.length} {corridorGroups.length === 1 ? 'corridor' : 'corridors'} ·{' '}
-              {schedules.length} upcoming · {tickets.length}{' '}
-              {tickets.length === 1 ? 'ticket' : 'tickets'} ·{' '}
+              {schedules.length} upcoming ·{' '}
+              <button
+                type="button"
+                onClick={() => jumpToTicketsView('')}
+                data-testid="header-tickets-jump-btn"
+                className="font-bold text-[var(--ps-accent)] underline decoration-[var(--ps-accent)]/40 underline-offset-2 hover:opacity-80 cursor-pointer"
+              >
+                {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
+              </button>{' '}
+              ·{' '}
               {!effectiveFleetEnabled ? (
                 <span className="inline-flex items-center gap-0.5 font-semibold text-amber-700 dark:text-amber-300">
                   <Lock className="h-3 w-3" /> Locked
@@ -1985,14 +2147,16 @@ export function OwnerBusRoutesManager({
               <span>New Route</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => void loadBusOperations()}
-            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer"
-            aria-label="Refresh routes and departures"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </button>
+          {!hideHeaderRefresh && (
+            <button
+              type="button"
+              onClick={() => void loadBusOperations()}
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer"
+              aria-label="Refresh routes and departures"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -2144,14 +2308,8 @@ export function OwnerBusRoutesManager({
                   {/* Title + Non-redundant Metadata Line + Badges */}
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800 dark:text-sky-300">
+                      <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-text)]">
                         {BUS_VEHICLE_CATEGORY_LABELS[rt.vehicle_category]}
-                      </span>
-                      <span
-                        data-testid={`corridor-seat-badge-${rt.id}`}
-                        className="rounded bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]"
-                      >
-                        {seatBadgeLabel}
                       </span>
                       {rt.custom_pickup_enabled && (
                         <span
@@ -2182,10 +2340,12 @@ export function OwnerBusRoutesManager({
                         ₹{rt.base_fare_inr}
                       </strong>
                       /{rt.seat_pricing_mode === 'per_person' ? 'person' : 'seat'} ·{' '}
-                      <span className="font-semibold text-[var(--ps-text)]">
-                        {activeSeatCount} seats
-                      </span>{' '}
-                      ({seatModeShort})
+                      <span
+                        data-testid={`corridor-seat-badge-${rt.id}`}
+                        className="font-semibold text-[var(--ps-text)]"
+                      >
+                        {seatBadgeLabel}
+                      </span>
                     </p>
                   </div>
 
@@ -2349,358 +2509,755 @@ export function OwnerBusRoutesManager({
         )}
       </section>
 
-      {/* SECTION 2: UPCOMING SCHEDULES & COUNTER SEAT BLOCKING */}
-      <section className="space-y-2.5">
-        <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] flex items-center gap-1.5">
-          <Clock className="h-3.5 w-3.5" />
-          <span>Upcoming Departures &amp; Counter Seat Controls ({schedules.length})</span>
-        </h4>
-
-        {schedules.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
-            No upcoming departures scheduled yet. Click &ldquo;+ Publish&rdquo; on a route card above to list a departure.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {schedules.map((sc) => (
-              <div
-                key={sc.id}
-                data-testid={`owner-bus-schedule-${sc.id}`}
-                className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 space-y-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <p className="text-sm font-extrabold text-[var(--ps-text)] truncate">
-                        {sc.route?.origin_city || 'Lamka'} →{' '}
-                        {sc.route?.destination_city || 'Destination'}
-                      </p>
-                      {sc.schedule_group_id && (
-                        <span
-                          data-testid={`schedule-series-badge-${sc.id}`}
-                          className="inline-flex items-center rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-accent)]"
-                        >
-                          Series
-                        </span>
-                      )}
-                      {Number(sc.delay_buffer_mins || 0) !== 0 && (
-                        <span className="inline-flex items-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
-                          {Number(sc.delay_buffer_mins) > 0 ? '+' : ''}
-                          {sc.delay_buffer_mins}m buf
-                        </span>
-                      )}
-                      {(() => {
-                        const counts = stopCountsBySchedule[sc.id];
-                        if (!counts || (counts.pickup === 0 && counts.dropoff === 0)) return null;
-                        return (
-                          <button
-                            type="button"
-                            data-testid={`open-dispatch-map-btn-${sc.id}`}
-                            onClick={() =>
-                              setDispatchModalState({
-                                scheduleId: sc.id,
-                                leg: counts.pickup > 0 ? 'pickup' : 'dropoff',
-                              })
-                            }
-                            className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-2.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-accent)] hover:opacity-90 cursor-pointer"
-                          >
-                            <MapPin className="h-3 w-3 shrink-0" />
-                            <span>
-                              {counts.pickup > 0 ? `${counts.pickup} Pickup${counts.pickup === 1 ? '' : 's'}` : ''}
-                              {counts.pickup > 0 && counts.dropoff > 0 ? ' · ' : ''}
-                              {counts.dropoff > 0 ? `${counts.dropoff} Drop${counts.dropoff === 1 ? '' : 's'}` : ''}
-                            </span>
-                          </button>
-                        );
-                      })()}
-                    </div>
-                    <p className="text-xs text-[var(--ps-text-muted)]">
-                      {sc.travel_date} ·{' '}
-                      <strong className="text-[var(--ps-text)]">
-                        {formatClockTime12h(sc.departure_time)}
-                      </strong>
-                      {sc.arrival_time ? ` → ${formatClockTime12h(sc.arrival_time)}` : ''}
-                      {sc.vehicle_reg_no ? ` · ${sc.vehicle_reg_no}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300 tabular-nums shrink-0">
-                      <Users className="h-3 w-3" />
-                      {sc.available_seats_count ?? sc.total_seats}/{sc.total_seats} free
-                    </span>
-                    <ActionMenuDropdown
-                      showDotsOnly
-                      align="right"
-                      testId={`schedule-actions-${sc.id}`}
-                      items={[
-                        {
-                          id: 'buf-single',
-                          label: 'Only this: Shift +30m buffer',
-                          icon: <Clock className="h-4 w-4" />,
-                          onClick: () =>
-                            void handleSeriesAction(sc, 'single', 'shift_buffer', {
-                              delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
-                            }),
-                        },
-                        ...(sc.schedule_group_id
-                          ? [
-                              {
-                                id: 'buf-series',
-                                label: 'This & future: Shift +30m buffer',
-                                icon: <Clock className="h-4 w-4" />,
-                                onClick: () =>
-                                  void handleSeriesAction(sc, 'future_series', 'shift_buffer', {
-                                    delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
-                                  }),
-                              },
-                            ]
-                          : []),
-                        {
-                          id: 'extend-30',
-                          label: 'Extend series +30d',
-                          icon: <CalendarDays className="h-4 w-4" />,
-                          onClick: () =>
-                            openPublishModal(
-                              'bulk',
-                              sc.route,
-                              addDaysYmd(sc.travel_date, 1)
-                            ),
-                        },
-                        {
-                          id: 'cancel-single',
-                          label: 'Only this: Cancel departure',
-                          icon: <Trash2 className="h-4 w-4" />,
-                          variant: 'danger' as const,
-                          onClick: () => void handleSeriesAction(sc, 'single', 'cancel'),
-                        },
-                        ...(sc.schedule_group_id
-                          ? [
-                              {
-                                id: 'cancel-series',
-                                label: 'This & future: Cancel series',
-                                icon: <Trash2 className="h-4 w-4" />,
-                                variant: 'danger' as const,
-                                onClick: () =>
-                                  void handleSeriesAction(sc, 'future_series', 'cancel'),
-                              },
-                            ]
-                          : []),
-                      ]}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ps-text-muted)]">
-                  <span>
-                    Booked: <strong className="text-[var(--ps-text)]">{sc.booked_seats_count || 0}</strong>
-                  </span>
-                  <span>·</span>
-                  <span>
-                    Counter Held:{' '}
-                    <strong className="text-amber-700 dark:text-amber-300">
-                      {sc.blocked_seats.length}
-                    </strong>
-                  </span>
-                  <span>·</span>
-                  <span className="font-mono font-bold text-[var(--ps-text)]">
-                    ₹{sc.fare_inr}/seat
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void openCounterSeatModal(sc, 'block')}
-                    data-testid={`bus-block-seats-btn-${sc.id}`}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-bold text-amber-800 dark:text-amber-200 cursor-pointer"
-                  >
-                    <Lock className="h-3.5 w-3.5" />
-                    <span>Block Counter Seats</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void openCounterSeatModal(sc, 'walkin')}
-                    data-testid={`bus-walkin-ticket-btn-${sc.id}`}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white cursor-pointer"
-                  >
-                    <Ticket className="h-3.5 w-3.5" />
-                    <span>Walk-In Ticket</span>
-                  </button>
-                </div>
-
-                {['scheduled', 'boarding', 'departed'].includes(sc.status) && (
-                  <div className="pt-1 border-t border-[var(--ps-border)] flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      Live Passenger Tracking
-                    </span>
-                    <LiveTripBroadcastButton
-                      entityType="bus_schedule"
-                      entityId={sc.id}
-                      activeStage={sc.status === 'boarding' ? 'at_stop' : 'en_route'}
-                      labelStart="Start Live Trip Broadcast"
-                      labelLive="Live · Stop Broadcast"
-                    />
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* SECTION 3: PASSENGER MANIFEST & 4-DIGIT BOARDING OTP */}
-      <section className="space-y-3">
+      {/* SECTION 2: COMPACT SCANNABLE UPCOMING DEPARTURES + TICKETS SWITCHER */}
+      <section ref={departuresSectionRef} className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] flex items-center gap-1.5">
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>Passenger Manifest &amp; 4-Digit Boarding OTP ({filteredTickets.length})</span>
+            <Clock className="h-3.5 w-3.5" />
+            <span>Upcoming Departures ({schedules.length})</span>
           </h4>
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
-            <input
-              type="search"
-              value={ticketSearch}
-              onChange={(e) => setTicketSearch(e.target.value)}
-              placeholder="Search PNR, passenger, seat…"
-              className="min-h-[40px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-8 pr-3 text-xs text-[var(--ps-text)]"
-            />
-          </div>
         </div>
 
-        {filteredTickets.length === 0 ? (
+        {/* Sleek Filter Strip: All · Outbound · Return · With Bookings · Tickets */}
+        <div
+          data-testid="departures-filter-strip"
+          role="tablist"
+          aria-label="Filter upcoming departures or jump to tickets"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 min-w-0"
+        >
+          {(
+            [
+              { id: 'all', label: `All (${departureCounts.all})` },
+              { id: 'outbound', label: `Outbound (${departureCounts.outbound})` },
+              { id: 'return', label: `Return (${departureCounts.return})` },
+              { id: 'with_bookings', label: `With Bookings (${departureCounts.withBookings})` },
+              { id: 'tickets', label: `Tickets (${tickets.length})`, isTickets: true },
+            ] as Array<{
+              id: 'all' | 'outbound' | 'return' | 'with_bookings' | 'tickets';
+              label: string;
+              isTickets?: boolean;
+            }>
+          ).map((chip) => {
+            const active = departureFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`departures-filter-${chip.id}`}
+                onClick={() => setDepartureFilter(chip.id)}
+                className={`inline-flex min-h-[44px] sm:min-h-[38px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                    : chip.isTickets && tickets.length > 0
+                      ? 'border border-[var(--ps-accent)]/45 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                {chip.isTickets && <Ticket className="h-3.5 w-3.5 shrink-0" />}
+                <span>{chip.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {departureFilter === 'tickets' ? (
+          <div data-testid="tickets-inline-drawer" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-extrabold text-[var(--ps-text)]">
+                <KeyRound className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                <span>Booked Tickets &amp; 4-Digit Boarding OTP ({filteredTickets.length})</span>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+                <input
+                  type="search"
+                  value={ticketSearch}
+                  onChange={(e) => setTicketSearch(e.target.value)}
+                  placeholder="Search PNR, passenger, seat…"
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-8 pr-3 text-xs text-[var(--ps-text)]"
+                />
+              </div>
+            </div>
+
+            {filteredTickets.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
+                {ticketSearch.trim()
+                  ? 'No tickets match your search.'
+                  : 'No bus ticket bookings found yet.'}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredTickets.map((t) => {
+                  const badge = getTicketStatusPill(t.status);
+                  const canBoard = t.status === 'confirmed';
+                  const matchedSch = schedules.find((s) => s.id === t.schedule_id);
+                  const humanDate = formatHumanDepartureDate(
+                    t.travel_date || matchedSch?.travel_date
+                  );
+                  const depRaw = t.departure_time || matchedSch?.departure_time || '';
+                  return (
+                    <div
+                      key={t.id}
+                      data-testid={`bus-manifest-row-${t.booking_code}`}
+                      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-black text-[var(--ps-accent)]">
+                            {t.booking_code}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                          {t.booking_source === 'counter_walkin' && (
+                            <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
+                              Counter Walk-In
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                          {t.passenger_name} · {t.passenger_phone}
+                        </p>
+                        <p className="text-[11px] text-[var(--ps-text-muted)]">
+                          {humanDate ? `${humanDate}` : ''}
+                          {depRaw ? ` · ${formatClockTime12h(depRaw)}` : ''}
+                          {humanDate || depRaw ? ' · ' : ''}
+                          Seats:{' '}
+                          <strong className="font-mono text-[var(--ps-text)]">
+                            {t.seat_numbers.join(', ')}
+                          </strong>{' '}
+                          · Boarding: {t.boarding_point} · ₹{t.total_fare_inr}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrintStub({
+                              ticketCode: t.booking_code,
+                              boardingOtp: null,
+                              routeName:
+                                t.route_name ||
+                                routes.find((r) => r.id === (t.route_id || matchedSch?.route_id))
+                                  ?.route_name ||
+                                'Scheduled Departure',
+                              vehicleTitle: t.operator_name || parentVehicle?.title || null,
+                              vehicleRegNo: matchedSch?.vehicle_reg_no || null,
+                              vehicleId:
+                                t.vehicle_listing_id || matchedSch?.vehicle_listing_id || null,
+                              travelDate: t.travel_date || matchedSch?.travel_date || '',
+                              departureTime: depRaw ? formatClockTime12h(depRaw) : '',
+                              passengerName: t.passenger_name || null,
+                              seats: Array.isArray(t.seat_numbers) ? t.seat_numbers : [],
+                              boardingPoint: t.boarding_point || null,
+                              droppingPoint: t.dropping_point || null,
+                              totalFareInr: Number(t.total_fare_inr || 0),
+                              paidInr:
+                                t.status === 'confirmed' || t.status === 'boarded'
+                                  ? Number(t.total_fare_inr || 0)
+                                  : 0,
+                            });
+                          }}
+                          aria-label={`Print ticket stub for ${t.booking_code}`}
+                          data-testid={`manifest-print-stub-${t.booking_code}`}
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <Printer className="h-3.5 w-3.5 shrink-0" />
+                          <span className="hidden sm:inline">Stub</span>
+                        </button>
+                        {canBoard ? (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={4}
+                              value={otpInputs[t.id] || ''}
+                              onChange={(e) =>
+                                setOtpInputs((prev) => ({
+                                  ...prev,
+                                  [t.id]: e.target.value.replace(/\D/g, '').slice(0, 4),
+                                }))
+                              }
+                              placeholder="4-digit OTP"
+                              aria-label={`Boarding OTP for ${t.booking_code}`}
+                              className="min-h-[44px] w-28 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-center font-mono text-xs font-extrabold tracking-widest text-[var(--ps-text)]"
+                            />
+                            <button
+                              type="button"
+                              disabled={verifyingTicketId === t.id}
+                              onClick={() => void handleVerifyBoardingOtp(t)}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                            >
+                              {verifyingTicketId === t.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="h-4 w-4" />
+                              )}
+                              <span>Board</span>
+                            </button>
+                          </div>
+                        ) : t.status === 'pending_payment' && !isStaffMode ? (
+                          <PaidOfflineButton
+                            domain="bus_ticket"
+                            recordId={t.id}
+                            recordCode={t.booking_code}
+                            totalAmountInr={Number(t.total_fare_inr || 0)}
+                            isStaffMode={isStaffMode}
+                            onConfirmed={() => void loadBusOperations()}
+                          />
+                        ) : (
+                          <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
+                            {t.status === 'boarded' && t.boarded_at
+                              ? `Boarded at ${new Date(t.boarded_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+                              : badge.label}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : visibleSchedules.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
-            No bus ticket bookings found yet.
+            {schedules.length === 0
+              ? 'No upcoming departures scheduled yet. Click "+ Publish" on a route card above to list a departure.'
+              : departureFilter === 'with_bookings'
+                ? 'No upcoming departures have bookings yet.'
+                : `No ${departureFilter} departures scheduled yet.`}
           </div>
         ) : (
-          <div className="space-y-2.5">
-            {filteredTickets.map((t) => {
-              const badge = getTicketStatusPill(t.status);
-              const canBoard =
-                t.status === 'confirmed'; // v37d-part2c: unpaid (pending_payment) tickets cannot board
+          <div
+            data-testid="compact-departures-list"
+            className="divide-y divide-[var(--ps-border)] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden"
+          >
+            {visibleSchedules.map((sc) => {
+              const isRet = isReturnSchedule(sc);
+              const isExpanded = Boolean(expandedScheduleIds[sc.id]);
+              const rowTickets = (ticketsByScheduleId.get(sc.id) || []).filter(
+                (t) => t.status !== 'cancelled' && t.status !== 'no_show'
+              );
+              const bookedCount = Math.max(
+                Number(sc.booked_seats_count || 0),
+                rowTickets.reduce((sum, t) => sum + (t.seat_numbers.length || 1), 0)
+              );
+              const freeCount = sc.available_seats_count ?? Math.max(0, sc.total_seats - bookedCount - sc.blocked_seats.length);
+              const humanDate = formatHumanDepartureDate(sc.travel_date);
+              const dep12h = formatClockTime12h(sc.departure_time);
+              const arr12h = sc.arrival_time ? formatClockTime12h(sc.arrival_time) : '';
+              const dayOffset = computeScheduleArrivalDayOffset(sc);
+              const isTodayOrActive =
+                sc.travel_date === todayYmd ||
+                sc.status === 'boarding' ||
+                sc.status === 'departed';
+              const canBroadcastStatus = ['scheduled', 'boarding', 'departed'].includes(sc.status);
+              const showManualFutureBroadcast = Boolean(futureBroadcastScheduleIds[sc.id]);
+              const stopCounts = stopCountsBySchedule[sc.id];
+
               return (
                 <div
-                  key={t.id}
-                  data-testid={`bus-manifest-row-${t.booking_code}`}
-                  className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  key={sc.id}
+                  data-testid={`owner-bus-schedule-${sc.id}`}
+                  className="px-3 py-2.5 transition-colors hover:bg-[var(--ps-bg)]/40"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-xs font-black text-[var(--ps-accent)]">
-                        {t.booking_code}
-                      </span>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase ${badge.cls}`}
-                      >
-                        {badge.label}
-                      </span>
-                      {t.booking_source === 'counter_walkin' && (
-                        <span className="rounded bg-indigo-500/12 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                          Counter Walk-In
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs font-extrabold text-[var(--ps-text)]">
-                      {t.passenger_name} · {t.passenger_phone}
-                    </p>
-                    <p className="text-[11px] text-[var(--ps-text-muted)]">
-                      Seats:{' '}
-                      <strong className="font-mono text-[var(--ps-text)]">
-                        {t.seat_numbers.join(', ')}
-                      </strong>{' '}
-                      · Boarding: {t.boarding_point} · ₹{t.total_fare_inr}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {/* Compact 2-Line Header */}
+                  <div className="flex items-center justify-between gap-2 min-w-0">
                     <button
                       type="button"
-                      onClick={() => {
-                        const matchedSch = schedules.find((s) => s.id === t.schedule_id);
-                        const depRaw = t.departure_time || matchedSch?.departure_time || '';
-                        setPrintStub({
-                          ticketCode: t.booking_code,
-                          boardingOtp: null,
-                          routeName:
-                            t.route_name ||
-                            routes.find((r) => r.id === (t.route_id || matchedSch?.route_id))?.route_name ||
-                            'Scheduled Departure',
-                          vehicleTitle: t.operator_name || parentVehicle?.title || null,
-                          vehicleRegNo: matchedSch?.vehicle_reg_no || null,
-                          vehicleId: t.vehicle_listing_id || matchedSch?.vehicle_listing_id || null,
-                          travelDate: t.travel_date || matchedSch?.travel_date || '',
-                          departureTime: depRaw ? formatClockTime12h(depRaw) : '',
-                          passengerName: t.passenger_name || null,
-                          seats: Array.isArray(t.seat_numbers) ? t.seat_numbers : [],
-                          boardingPoint: t.boarding_point || null,
-                          droppingPoint: t.dropping_point || null,
-                          totalFareInr: Number(t.total_fare_inr || 0),
-                          paidInr:
-                            t.status === 'confirmed' || t.status === 'boarded'
-                              ? Number(t.total_fare_inr || 0)
-                              : 0,
-                        });
-                      }}
-                      aria-label={`Print ticket stub for ${t.booking_code}`}
-                      data-testid={`manifest-print-stub-${t.booking_code}`}
-                      className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                      onClick={() =>
+                        setExpandedScheduleIds((prev) => ({
+                          ...prev,
+                          [sc.id]: !prev[sc.id],
+                        }))
+                      }
+                      aria-expanded={isExpanded}
+                      data-testid={`schedule-row-toggle-${sc.id}`}
+                      className="flex flex-1 min-w-0 flex-col gap-0.5 py-0.5 text-left cursor-pointer min-h-[44px] justify-center"
                     >
-                      <Printer className="h-3.5 w-3.5 shrink-0" />
-                      <span className="hidden sm:inline">Stub</span>
+                      {/* Row 1: Direction pill + Human date + Booked pill + Chevron */}
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-tight ${
+                            isRet
+                              ? 'border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+                          }`}
+                        >
+                          {isRet ? 'Ret' : 'Out'}
+                        </span>
+                        <span className="text-xs font-extrabold text-[var(--ps-text)] whitespace-nowrap">
+                          {humanDate}
+                        </span>
+                        {sc.travel_date === todayYmd && (
+                          <span className="inline-flex shrink-0 items-center rounded-md bg-[var(--ps-accent)]/15 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[var(--ps-accent)]">
+                            Today
+                          </span>
+                        )}
+                        <span
+                          data-testid={`schedule-booked-pill-${sc.id}`}
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold tabular-nums ${
+                            bookedCount > 0
+                              ? 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          <Users className="h-2.5 w-2.5 shrink-0" />
+                          <span>
+                            {bookedCount}/{sc.total_seats} booked
+                          </span>
+                        </span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)] transition-transform duration-150 ${
+                            isExpanded ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </div>
+
+                      {/* Row 2: Time range (+1d badge on overnight) + Corridor + Fare */}
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)] min-w-0">
+                        <span className="inline-flex items-center font-bold text-[var(--ps-text)] tabular-nums whitespace-nowrap">
+                          {dep12h}
+                          {arr12h ? ` → ${arr12h}` : ''}
+                          {dayOffset > 0 && (
+                            <span
+                              data-testid={`schedule-overnight-badge-${sc.id}`}
+                              className="ml-1 inline-flex items-center rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1 py-px text-[9.5px] font-extrabold text-[var(--ps-text)]"
+                            >
+                              +{dayOffset}d
+                            </span>
+                          )}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate max-w-[180px] sm:max-w-[260px]">
+                          {sc.route?.origin_city || 'Lamka'} → {sc.route?.destination_city || 'Destination'}
+                        </span>
+                        <span aria-hidden="true" className="hidden sm:inline">·</span>
+                        <span className="hidden sm:inline font-mono font-semibold text-[var(--ps-text)] tabular-nums">
+                          ₹{sc.fare_inr}
+                        </span>
+                        {sc.blocked_seats.length > 0 && (
+                          <span className="inline-flex items-center rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-px text-[9.5px] font-bold text-amber-800 dark:text-amber-200 tabular-nums">
+                            {sc.blocked_seats.length} held
+                          </span>
+                        )}
+                      </div>
                     </button>
-                  {canBoard ? (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={4}
-                        value={otpInputs[t.id] || ''}
-                        onChange={(e) =>
-                          setOtpInputs((prev) => ({
-                            ...prev,
-                            [t.id]: e.target.value.replace(/\D/g, '').slice(0, 4),
-                          }))
-                        }
-                        placeholder="4-digit OTP"
-                        aria-label={`Boarding OTP for ${t.booking_code}`}
-                        className="min-h-[44px] w-28 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-center font-mono text-xs font-extrabold tracking-widest text-[var(--ps-text)]"
-                      />
+
+                    {/* Right Quick Controls: Walk-In + ••• */}
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        disabled={verifyingTicketId === t.id}
-                        onClick={() => void handleVerifyBoardingOtp(t)}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                        onClick={() => void openCounterSeatModal(sc, 'walkin')}
+                        data-testid={`bus-walkin-ticket-btn-${sc.id}`}
+                        className="inline-flex min-h-[44px] sm:min-h-[36px] items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-2.5 text-[11px] font-extrabold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer whitespace-nowrap"
                       >
-                        {verifyingTicketId === t.id ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <CheckCircle2 className="h-4 w-4" />
-                        )}
-                        <span>Board</span>
+                        <Ticket className="h-3.5 w-3.5 shrink-0" />
+                        <span>Walk-In</span>
                       </button>
+                      <ActionMenuDropdown
+                        showDotsOnly
+                        align="right"
+                        testId={`schedule-actions-${sc.id}`}
+                        items={[
+                          {
+                            id: 'block-seats',
+                            label: 'Block / Unblock Counter Seats',
+                            icon: <Lock className="h-4 w-4" />,
+                            onClick: () => void openCounterSeatModal(sc, 'block'),
+                          },
+                          ...(!isTodayOrActive && canBroadcastStatus
+                            ? [
+                                {
+                                  id: 'future-live-broadcast',
+                                  label: showManualFutureBroadcast
+                                    ? 'Hide Live Trip Broadcast'
+                                    : 'Start Live Trip Broadcast',
+                                  description: 'Manual GPS broadcast override for this future date',
+                                  icon: <Radio className="h-4 w-4" />,
+                                  onClick: () => {
+                                    setFutureBroadcastScheduleIds((prev) => ({
+                                      ...prev,
+                                      [sc.id]: !prev[sc.id],
+                                    }));
+                                    setExpandedScheduleIds((prev) => ({
+                                      ...prev,
+                                      [sc.id]: true,
+                                    }));
+                                  },
+                                },
+                              ]
+                            : []),
+                          {
+                            id: 'buf-single',
+                            label: 'Only this: Shift +30m buffer',
+                            icon: <Clock className="h-4 w-4" />,
+                            onClick: () =>
+                              void handleSeriesAction(sc, 'single', 'shift_buffer', {
+                                delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
+                              }),
+                          },
+                          ...(sc.schedule_group_id
+                            ? [
+                                {
+                                  id: 'buf-series',
+                                  label: 'This & future: Shift +30m buffer',
+                                  icon: <Clock className="h-4 w-4" />,
+                                  onClick: () =>
+                                    void handleSeriesAction(sc, 'future_series', 'shift_buffer', {
+                                      delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
+                                    }),
+                                },
+                              ]
+                            : []),
+                          {
+                            id: 'extend-30',
+                            label: 'Extend series +30d',
+                            icon: <CalendarDays className="h-4 w-4" />,
+                            onClick: () =>
+                              openPublishModal(
+                                'bulk',
+                                sc.route,
+                                addDaysYmd(sc.travel_date, 1)
+                              ),
+                          },
+                          {
+                            id: 'cancel-single',
+                            label: 'Only this: Cancel departure',
+                            icon: <Trash2 className="h-4 w-4" />,
+                            variant: 'danger' as const,
+                            onClick: () => void handleSeriesAction(sc, 'single', 'cancel'),
+                          },
+                          ...(sc.schedule_group_id
+                            ? [
+                                {
+                                  id: 'cancel-series',
+                                  label: 'This & future: Cancel series',
+                                  icon: <Trash2 className="h-4 w-4" />,
+                                  variant: 'danger' as const,
+                                  onClick: () =>
+                                    void handleSeriesAction(sc, 'future_series', 'cancel'),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </div>
-                  ) : t.status === 'pending_payment' && !isStaffMode ? (
-                    <PaidOfflineButton
-                      domain="bus_ticket"
-                      recordId={t.id}
-                      recordCode={t.booking_code}
-                      totalAmountInr={Number(t.total_fare_inr || 0)}
-                      isStaffMode={isStaffMode}
-                      onConfirmed={() => void loadBusOperations()}
-                    />
-                  ) : (
-                    <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
-                      {t.status === 'boarded' && t.boarded_at
-                        ? `Boarded at ${new Date(t.boarded_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
-                        : badge.label}
-                    </span>
-                  )}
                   </div>
+
+                  {/* Prominent Live Trip Broadcast Strip — Strictly Today / Active Departures ONLY */}
+                  {isTodayOrActive && canBroadcastStatus && (
+                    <div
+                      data-testid={`live-broadcast-row-bar-${sc.id}`}
+                      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                        <Radio className="h-3 w-3 text-[var(--ps-accent)]" />
+                        <span>Live Trip Tracking</span>
+                      </span>
+                      <LiveTripBroadcastButton
+                        entityType="bus_schedule"
+                        entityId={sc.id}
+                        activeStage={sc.status === 'boarding' ? 'at_stop' : 'en_route'}
+                        labelStart="Start Live Trip Broadcast"
+                        labelLive="Live · Stop Broadcast"
+                      />
+                    </div>
+                  )}
+
+                  {/* Smooth Expandable Details & Quick Actions Drawer */}
+                  <AnimatePresence initial={false}>
+                    {isExpanded && (
+                      <motion.div
+                        key={`expand-${sc.id}`}
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18, ease: 'easeOut' }}
+                        className="overflow-hidden"
+                      >
+                        <div className="mt-2.5 pt-2.5 border-t border-[var(--ps-border)] space-y-2.5">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ps-text-muted)] tabular-nums">
+                            <span>
+                              Free: <strong className="text-[var(--ps-text)]">{freeCount}/{sc.total_seats}</strong>
+                            </span>
+                            <span>·</span>
+                            <span>
+                              Counter Held:{' '}
+                              <strong className="text-[var(--ps-text)]">{sc.blocked_seats.length}</strong>
+                            </span>
+                            <span>·</span>
+                            <span className="font-mono font-bold text-[var(--ps-text)]">
+                              ₹{sc.fare_inr}/seat
+                            </span>
+                            {sc.vehicle_reg_no && (
+                              <>
+                                <span>·</span>
+                                <span className="font-mono">{sc.vehicle_reg_no}</span>
+                              </>
+                            )}
+                            {sc.schedule_group_id && (
+                              <span
+                                data-testid={`schedule-series-badge-${sc.id}`}
+                                className="inline-flex items-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text)]"
+                              >
+                                Series
+                              </span>
+                            )}
+                            {Number(sc.delay_buffer_mins || 0) !== 0 && (
+                              <span className="inline-flex items-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                                {Number(sc.delay_buffer_mins) > 0 ? '+' : ''}
+                                {sc.delay_buffer_mins}m buf
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void openCounterSeatModal(sc, 'block')}
+                              data-testid={`bus-block-seats-btn-${sc.id}`}
+                              className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                            >
+                              <Lock className="h-3.5 w-3.5 shrink-0" />
+                              <span>Block Counter Seats</span>
+                            </button>
+
+                            {rowTickets.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  jumpToTicketsView(rowTickets[0]?.booking_code || '')
+                                }
+                                className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15 cursor-pointer"
+                              >
+                                <Ticket className="h-3.5 w-3.5 shrink-0" />
+                                <span>
+                                  View {rowTickets.length}{' '}
+                                  {rowTickets.length === 1 ? 'Ticket' : 'Tickets'}
+                                </span>
+                              </button>
+                            )}
+
+                            {stopCounts && (stopCounts.pickup > 0 || stopCounts.dropoff > 0) && (
+                              <button
+                                type="button"
+                                data-testid={`open-dispatch-map-btn-${sc.id}`}
+                                onClick={() =>
+                                  setDispatchModalState({
+                                    scheduleId: sc.id,
+                                    leg: stopCounts.pickup > 0 ? 'pickup' : 'dropoff',
+                                  })
+                                }
+                                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-3 text-xs font-extrabold text-[var(--ps-accent)] hover:opacity-90 cursor-pointer"
+                              >
+                                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                <span>
+                                  {stopCounts.pickup > 0
+                                    ? `${stopCounts.pickup} Pickup${stopCounts.pickup === 1 ? '' : 's'}`
+                                    : ''}
+                                  {stopCounts.pickup > 0 && stopCounts.dropoff > 0 ? ' · ' : ''}
+                                  {stopCounts.dropoff > 0
+                                    ? `${stopCounts.dropoff} Drop${stopCounts.dropoff === 1 ? '' : 's'}`
+                                    : ''}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Future-date manual broadcast bar — revealed ONLY when explicitly selected via ••• */}
+                          {!isTodayOrActive && showManualFutureBroadcast && canBroadcastStatus && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-1.5">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
+                                Live Broadcast (Manual Override)
+                              </span>
+                              <LiveTripBroadcastButton
+                                entityType="bus_schedule"
+                                entityId={sc.id}
+                                activeStage={sc.status === 'boarding' ? 'at_stop' : 'en_route'}
+                                labelStart="Start Live Trip Broadcast"
+                                labelLive="Live · Stop Broadcast"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               );
             })}
           </div>
         )}
       </section>
+
+      {/* SECTION 3: PASSENGER MANIFEST & 4-DIGIT BOARDING OTP (rendered below when not already focused in Tickets tab) */}
+      {departureFilter !== 'tickets' && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] flex items-center gap-1.5">
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Passenger Manifest &amp; 4-Digit Boarding OTP ({filteredTickets.length})</span>
+            </h4>
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ps-text-muted)]" />
+              <input
+                type="search"
+                value={ticketSearch}
+                onChange={(e) => setTicketSearch(e.target.value)}
+                placeholder="Search PNR, passenger, seat…"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-8 pr-3 text-xs text-[var(--ps-text)]"
+              />
+            </div>
+          </div>
+
+          {filteredTickets.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
+              No bus ticket bookings found yet.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredTickets.map((t) => {
+                const badge = getTicketStatusPill(t.status);
+                const canBoard =
+                  t.status === 'confirmed'; // v37d-part2c: unpaid (pending_payment) tickets cannot board
+                const matchedSch = schedules.find((s) => s.id === t.schedule_id);
+                const humanDate = formatHumanDepartureDate(
+                  t.travel_date || matchedSch?.travel_date
+                );
+                const depRaw = t.departure_time || matchedSch?.departure_time || '';
+                return (
+                  <div
+                    key={t.id}
+                    data-testid={`bus-manifest-row-${t.booking_code}`}
+                    className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-xs font-black text-[var(--ps-accent)]">
+                          {t.booking_code}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                        {t.booking_source === 'counter_walkin' && (
+                          <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
+                            Counter Walk-In
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                        {t.passenger_name} · {t.passenger_phone}
+                      </p>
+                      <p className="text-[11px] text-[var(--ps-text-muted)]">
+                        {humanDate ? `${humanDate}` : ''}
+                        {depRaw ? ` · ${formatClockTime12h(depRaw)}` : ''}
+                        {humanDate || depRaw ? ' · ' : ''}
+                        Seats:{' '}
+                        <strong className="font-mono text-[var(--ps-text)]">
+                          {t.seat_numbers.join(', ')}
+                        </strong>{' '}
+                        · Boarding: {t.boarding_point} · ₹{t.total_fare_inr}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrintStub({
+                            ticketCode: t.booking_code,
+                            boardingOtp: null,
+                            routeName:
+                              t.route_name ||
+                              routes.find((r) => r.id === (t.route_id || matchedSch?.route_id))?.route_name ||
+                              'Scheduled Departure',
+                            vehicleTitle: t.operator_name || parentVehicle?.title || null,
+                            vehicleRegNo: matchedSch?.vehicle_reg_no || null,
+                            vehicleId: t.vehicle_listing_id || matchedSch?.vehicle_listing_id || null,
+                            travelDate: t.travel_date || matchedSch?.travel_date || '',
+                            departureTime: depRaw ? formatClockTime12h(depRaw) : '',
+                            passengerName: t.passenger_name || null,
+                            seats: Array.isArray(t.seat_numbers) ? t.seat_numbers : [],
+                            boardingPoint: t.boarding_point || null,
+                            droppingPoint: t.dropping_point || null,
+                            totalFareInr: Number(t.total_fare_inr || 0),
+                            paidInr:
+                              t.status === 'confirmed' || t.status === 'boarded'
+                                ? Number(t.total_fare_inr || 0)
+                                : 0,
+                          });
+                        }}
+                        aria-label={`Print ticket stub for ${t.booking_code}`}
+                        data-testid={`manifest-print-stub-${t.booking_code}`}
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                      >
+                        <Printer className="h-3.5 w-3.5 shrink-0" />
+                        <span className="hidden sm:inline">Stub</span>
+                      </button>
+                      {canBoard ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={4}
+                            value={otpInputs[t.id] || ''}
+                            onChange={(e) =>
+                              setOtpInputs((prev) => ({
+                                ...prev,
+                                [t.id]: e.target.value.replace(/\D/g, '').slice(0, 4),
+                              }))
+                            }
+                            placeholder="4-digit OTP"
+                            aria-label={`Boarding OTP for ${t.booking_code}`}
+                            className="min-h-[44px] w-28 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-center font-mono text-xs font-extrabold tracking-widest text-[var(--ps-text)]"
+                          />
+                          <button
+                            type="button"
+                            disabled={verifyingTicketId === t.id}
+                            onClick={() => void handleVerifyBoardingOtp(t)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                          >
+                            {verifyingTicketId === t.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="h-4 w-4" />
+                            )}
+                            <span>Board</span>
+                          </button>
+                        </div>
+                      ) : t.status === 'pending_payment' && !isStaffMode ? (
+                        <PaidOfflineButton
+                          domain="bus_ticket"
+                          recordId={t.id}
+                          recordCode={t.booking_code}
+                          totalAmountInr={Number(t.total_fare_inr || 0)}
+                          isStaffMode={isStaffMode}
+                          onConfirmed={() => void loadBusOperations()}
+                        />
+                      ) : (
+                        <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
+                          {t.status === 'boarded' && t.boarded_at
+                            ? `Boarded at ${new Date(t.boarded_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+                            : badge.label}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* SCHEDULED ROUTE CREATE / EDIT 3-STEP FORM MODAL (v42e) */}
       <FormModal
@@ -3872,7 +4429,7 @@ export function OwnerBusRoutesManager({
                     <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
                       {counterModalSchedule.route?.origin_city} →{' '}
                       {counterModalSchedule.route?.destination_city} ·{' '}
-                      {counterModalSchedule.travel_date} ·{' '}
+                      {formatHumanDepartureDate(counterModalSchedule.travel_date)} ·{' '}
                       {formatClockTime12h(counterModalSchedule.departure_time)}
                     </p>
                   </div>

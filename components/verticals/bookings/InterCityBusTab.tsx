@@ -23,7 +23,7 @@ import {
 import { LocalityTreeSelect } from '@/components/ui/LocalityTreeSelect';
 import { BookingsGridSkeleton } from '@/components/shared/Skeletons';
 import { BusSeatBookingModal } from '@/components/verticals/bookings/BusSeatBookingModal';
-import { getTodayIstYmd } from '@/lib/bookings/client-helpers';
+import { formatShortIstDate, getTodayIstYmd } from '@/lib/bookings/client-helpers';
 import {
   BUS_SEAT_LAYOUT_LABELS,
   BUS_VEHICLE_CATEGORY_LABELS,
@@ -76,7 +76,16 @@ interface ScheduleCountRow {
 }
 
 export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
-  const { activeHub, hubLocalities } = useAppConfig();
+  const { activeHub, hubLocalities, categoriesFlat } = useAppConfig();
+  const categoryNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of categoriesFlat || []) {
+      if (c?.id && c?.display_name) {
+        map.set(c.id, c.display_name);
+      }
+    }
+    return map;
+  }, [categoriesFlat]);
   const { user, role } = useAuth();
   const showOperatorDeskLink = Boolean(
     user &&
@@ -115,7 +124,7 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
           *,
           bus_routes!inner (
             *,
-            listings ( id, title, locality, is_verified, phone ),
+            listings!bus_routes_listing_id_fkey ( id, title, locality, is_verified, phone ),
             vehicle_listings ( id, title, stand_locality, lat, lng, is_verified, operator_phone, contact_phone, category_id, subcategory_id, thumbnail_url )
           )
         `
@@ -379,8 +388,8 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
       <section className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 sm:p-4 shadow-2xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300">
-              <Bus className="h-4 w-4" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
+              <Bus className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
               <h2 className="text-xs sm:text-sm font-extrabold text-[var(--ps-text)]">
@@ -396,9 +405,9 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             type="button"
             onClick={() => void loadSchedules()}
             disabled={isLoading}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] cursor-pointer"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-semibold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Refresh</span>
           </button>
         </div>
@@ -471,7 +480,7 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             onClick={() => void loadSchedules()}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Retry</span>
           </button>
         </div>
@@ -480,12 +489,12 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
           data-testid="intercity-bus-empty"
           className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-8 text-center space-y-3"
         >
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
-            <Bus className="h-6 w-6" />
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
+            <Bus className="h-6 w-6" aria-hidden="true" />
           </div>
           <div className="space-y-1">
             <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
-              No scheduled inter-city buses match these filters
+              No scheduled departures match these filters
             </h3>
             <p className="text-xs text-[var(--ps-text-muted)] max-w-md mx-auto">
               Try clearing the travel date or destination filter to see all upcoming departures from Lamka counters. Bus &amp; Sumo operators can publish daily routes from their Owner Desk.
@@ -528,6 +537,12 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             const isSoldOut = avail <= 0;
             const isLowSeats = avail > 0 && avail <= 5;
             const durationLbl = formatDurationMins(route.estimated_duration_mins);
+            const humanTravelDate = formatShortIstDate(sched.travel_date);
+            const subcatLabel =
+              (route.vehicle_subcategory_id &&
+                categoryNameById.get(route.vehicle_subcategory_id)) ||
+              BUS_VEHICLE_CATEGORY_LABELS[route.vehicle_category] ||
+              'Intercity Bus';
 
             return (
               <article
@@ -540,11 +555,11 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/12 border border-sky-500/25 px-2 py-0.5 text-[10px] font-extrabold text-sky-800 dark:text-sky-300">
-                          <Bus className="h-3 w-3" />
-                          {BUS_VEHICLE_CATEGORY_LABELS[route.vehicle_category]}
+                        <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--ps-text)]">
+                          <Bus className="h-3 w-3 text-[var(--ps-accent)]" aria-hidden="true" />
+                          {subcatLabel}
                         </span>
-                        <span className="inline-flex items-center rounded-md bg-[var(--ps-surface-alt)] border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
+                        <span className="inline-flex items-center rounded-md bg-[var(--ps-bg)] border border-[var(--ps-border)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]">
                           {BUS_SEAT_LAYOUT_LABELS[route.seat_layout]}
                         </span>
                       </div>
@@ -562,24 +577,27 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                           </span>
                         )}
                         {route.listing_verified && (
-                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          <ShieldCheck
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]"
+                            aria-label="Verified"
+                          />
                         )}
                       </h3>
                     </div>
 
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold tabular-nums shrink-0 ${
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-extrabold tabular-nums shrink-0 ${
                         isSoldOut
-                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          ? 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
                           : isLowSeats
-                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                            : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                            ? 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
                       }`}
                     >
-                      <Users className="h-3 w-3" />
+                      <Users className="h-3 w-3" aria-hidden="true" />
                       {isSoldOut
                         ? 'Sold Out'
-                        : `${avail} / ${sched.total_seats} Seats Left`}
+                        : `${avail} seats open`}
                     </span>
                   </div>
 
@@ -596,15 +614,15 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
 
                     <div className="flex flex-col items-center shrink-0 px-2">
                       <span className="text-[10px] font-bold text-[var(--ps-text-muted)]">
-                        {durationLbl || sched.travel_date}
+                        {durationLbl || humanTravelDate}
                       </span>
                       <div className="flex items-center gap-1 text-[var(--ps-accent)]">
                         <span className="h-px w-6 bg-[var(--ps-border)]" />
-                        <ArrowRight className="h-3.5 w-3.5" />
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         <span className="h-px w-6 bg-[var(--ps-border)]" />
                       </div>
                       <span className="text-[10px] font-semibold text-[var(--ps-text-muted)]">
-                        {sched.travel_date}
+                        {humanTravelDate}
                       </span>
                     </div>
 
@@ -650,7 +668,7 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                   {route.boarding_points.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                        <MapPin className="h-3 w-3 text-[var(--ps-accent)]" />
+                        <MapPin className="h-3 w-3 text-[var(--ps-accent)]" aria-hidden="true" />
                         Boarding:
                       </span>
                       {route.boarding_points.slice(0, 3).map((pt) => (
@@ -676,7 +694,7 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                           key={am}
                           className="inline-flex items-center gap-1 rounded-full bg-[var(--ps-surface-alt)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)]"
                         >
-                          <Sparkles className="h-2.5 w-2.5 text-[var(--ps-accent)]" />
+                          <Sparkles className="h-2.5 w-2.5 text-[var(--ps-accent)]" aria-hidden="true" />
                           {am}
                         </span>
                       ))}
@@ -693,7 +711,7 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                         : 'Counter Fare'}
                     </p>
                     <p className="font-mono text-lg font-black text-[var(--ps-text)] tabular-nums leading-none">
-                      ₹{sched.fare_inr.toLocaleString('en-IN')}
+                      From ₹{Math.round(sched.fare_inr).toLocaleString('en-IN')}
                       <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
                         /{sched.seat_pricing_mode === 'per_person' ? 'person' : 'seat'}
                       </span>
@@ -707,13 +725,13 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                     data-testid={`bus-select-seats-btn-${sched.id}`}
                     className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-extrabold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 disabled:opacity-45 cursor-pointer"
                   >
-                    <Ticket className="h-4 w-4" />
+                    <Ticket className="h-4 w-4" aria-hidden="true" />
                     <span>
                       {isSoldOut
                         ? 'Sold Out'
                         : sched.seat_pricing_mode === 'per_person'
                           ? 'Book Passengers'
-                          : 'Select Seats & Book'}
+                          : 'Select Seats'}
                     </span>
                   </button>
                 </div>
