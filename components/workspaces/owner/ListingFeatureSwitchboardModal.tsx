@@ -774,7 +774,7 @@ export function ListingFeatureSwitchboardModal({
             .from('restaurant_menu_items')
             .select('id', { count: 'exact', head: true })
             .eq('listing_id', listing.id)
-            .eq('is_available', true),
+            .eq('in_stock', true),
           supabase
             .from('listing_print_profiles')
             .select('rate_card, is_accepting_orders, supports_pick_n_drop')

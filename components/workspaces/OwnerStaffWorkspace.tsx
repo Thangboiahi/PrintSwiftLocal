@@ -76,6 +76,7 @@ import {
   StaffPermission,
 } from '@/lib/types';
 import type { ListingVertical } from '@/lib/verticals/types';
+import { LastOpenedEntityShortcut } from '@/components/workspaces/owner/LastOpenedEntityShortcut';
 import {
   CATEGORY_LABELS,
   PROPERTY_TYPE_LABELS,
@@ -2374,6 +2375,7 @@ export default function OwnerStaffWorkspace({
       {/* TAB 1: OVERVIEW & PLAN */}
       {activeTab === 'overview' && (
         <div className="space-y-5">
+          {!isStaffMode && <LastOpenedEntityShortcut />}
           {!isStaffMode && primaryEntitlementListing?.is_founding_partner && (
             <div data-testid="owner-founding-partner-strip" className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] px-4 py-3 text-xs text-[var(--ps-text)]">
               <FoundingPartnerBadge number={primaryEntitlementListing.founding_partner_number} />

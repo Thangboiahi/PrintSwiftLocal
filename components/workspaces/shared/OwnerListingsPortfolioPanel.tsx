@@ -1619,6 +1619,17 @@ export function OwnerListingsPortfolioPanel({
 
                       <td className="px-3.5 py-3 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          <Link
+                            href={
+                              isProperty
+                                ? `/workspace/owner/properties/${listing.id}`
+                                : `/workspace/owner/listings/${listing.id}`
+                            }
+                            data-testid={`portfolio-open-workspace-${listing.id}`}
+                            className="inline-flex h-8 whitespace-nowrap items-center gap-1 rounded-lg bg-[var(--btn-primary-bg)] px-2.5 text-xs font-extrabold text-[var(--btn-primary-fg)] hover:opacity-95"
+                          >
+                            <span>Workspace →</span>
+                          </Link>
                           {canEdit && (
                             <button
                               type="button"
@@ -1968,6 +1979,17 @@ export function OwnerListingsPortfolioPanel({
                       )}
 
                       <div className="grid grid-cols-2 gap-2 pt-1">
+                        <Link
+                          href={
+                            isProperty
+                              ? `/workspace/owner/properties/${listing.id}`
+                              : `/workspace/owner/listings/${listing.id}`
+                          }
+                          data-testid={`portfolio-open-workspace-mobile-${listing.id}`}
+                          className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3 text-xs font-extrabold text-[var(--btn-primary-fg)] hover:opacity-95"
+                        >
+                          <span>Open Workspace →</span>
+                        </Link>
                         {!isProperty &&
                           !isStaffMode &&
                           onOpenFeatureSwitchboard && (

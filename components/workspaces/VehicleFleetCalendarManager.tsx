@@ -128,11 +128,13 @@ import {
 import { PartnerVehiclesBoard } from '@/components/vehicles/PartnerVehiclesBoard';
 import { PaidOfflineButton } from '@/components/payments/PaidOfflineButton';
 import { toast } from '@/components/ui/ToastProvider';
+import { OwnerRouteLibraryPanel } from '@/components/workspaces/owner/OwnerRouteLibraryPanel';
 
 export interface VehicleFleetCalendarManagerProps {
   /** 'listing' | 'calendar' locks to one view (for DriverWorkspace tabs); 'both' renders internal tabs (for OwnerWorkspace) */
   viewMode?: 'listing' | 'calendar' | 'both';
   driverRecordId?: string | null;
+  lockedVehicleId?: string | null;
   onNotice?: (notice: {
     type: 'success' | 'error' | 'info';
     text: string;
@@ -187,6 +189,7 @@ function formatDateTimeInputDefault(offsetHours: number): string {
 export function VehicleFleetCalendarManager({
   viewMode = 'both',
   driverRecordId = null,
+  lockedVehicleId = null,
   onNotice,
 }: VehicleFleetCalendarManagerProps) {
   const { user: authUser } = useAuth();
@@ -2230,7 +2233,7 @@ export function VehicleFleetCalendarManager({
               }`}
             >
               <Route className="h-3.5 w-3.5 shrink-0" />
-              <span>Routes &amp; 2D Seat Matrix</span>
+              <span>Route Library</span>
             </button>
             <button
               type="button"
@@ -2597,28 +2600,21 @@ export function VehicleFleetCalendarManager({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 border-t border-[var(--ps-border)] pt-2.5">
-                      {hasRoutes ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedListingId(veh.id);
-                            setInnerTab('routes');
-                          }}
-                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/20 cursor-pointer"
-                        >
-                          <Route className="h-3.5 w-3.5" />
-                          <span>Manage Routes</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => openEditVehicleModal(veh)}
-                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                          <span>Edit</span>
-                        </button>
-                      )}
+                      <Link
+                        href={`/workspace/owner/vehicles/${veh.id}`}
+                        data-testid={`fleet-open-workspace-${veh.id}`}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3 text-xs font-extrabold text-[var(--btn-primary-fg)] hover:opacity-95"
+                      >
+                        <span>Open Workspace →</span>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => openEditVehicleModal(veh)}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>Edit</span>
+                      </button>
                       <ActionMenuDropdown
                         showDotsOnly
                         align="right"
@@ -4159,44 +4155,37 @@ export function VehicleFleetCalendarManager({
               </button>
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3">
-                <CustomSelectModal
-                  label="Select Vehicle for Routes & 2D Seat Matrix"
-                  options={myListings.map((l) => ({
-                    value: l.id,
-                    label: l.title,
-                    description: `${l.stand_locality || 'Lamka'} · ${l.total_seats || 4} seats`,
+            <div className="space-y-4">
+              {!lockedVehicleId && (
+                <OwnerRouteLibraryPanel
+                  ownerId={authUserId || null}
+                  vehicles={myListings.map((l) => ({
+                    id: l.id,
+                    title: l.title,
+                    vehicle_reg_no: l.vehicle_reg_no || null,
+                    total_seats: l.total_seats || 4,
                   }))}
-                  value={
-                    selectedListingId !== 'new' &&
-                    myListings.some((l) => l.id === selectedListingId)
-                      ? selectedListingId
-                      : myListings[0].id
-                  }
-                  onChange={(v) => setSelectedListingId(v)}
-                  testId="fleet-routes-vehicle-select"
                 />
-              </div>
-              {(() => {
-                const activeVehicle =
-                  myListings.find((l) => l.id === selectedListingId) ||
-                  myListings[0];
-                return (
-                  <OwnerBusRoutesManager
-                    vehicleListingId={activeVehicle.id}
-                    listingId={activeVehicle.linked_listing_id || null}
-                    listingTitle={activeVehicle.title}
-                    hubId={activeVehicle.origin_hub_id || activeHub?.id || null}
-                    canUseSeatBuilder={canUseSeatBuilder}
-                    fleetRoutesEnabled={true}
-                    fleetRoutesLimit={null}
-                    hideHeaderRefresh={viewMode === 'both'}
-                    refreshTrigger={routesRefreshNonce}
-                    onNotice={onNotice}
-                  />
-                );
-              })()}
+              )}
+              {lockedVehicleId &&
+                (() => {
+                  const activeVehicle = myListings.find((l) => l.id === lockedVehicleId);
+                  if (!activeVehicle) return null;
+                  return (
+                    <OwnerBusRoutesManager
+                      vehicleListingId={activeVehicle.id}
+                      listingId={activeVehicle.linked_listing_id || null}
+                      listingTitle={activeVehicle.title}
+                      hubId={activeVehicle.origin_hub_id || activeHub?.id || null}
+                      canUseSeatBuilder={canUseSeatBuilder}
+                      fleetRoutesEnabled={true}
+                      fleetRoutesLimit={null}
+                      hideHeaderRefresh={viewMode === 'both'}
+                      refreshTrigger={routesRefreshNonce}
+                      onNotice={onNotice}
+                    />
+                  );
+                })()}
             </div>
           )}
         </div>
