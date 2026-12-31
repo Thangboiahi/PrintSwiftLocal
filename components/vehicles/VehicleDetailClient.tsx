@@ -1279,7 +1279,7 @@ export function VehicleDetailClient({
 
   const visibleSchedules = useMemo(() => {
     if (selectedDateKey === 'upcoming') {
-      return directionSchedules.slice(0, 3);
+      return directionSchedules;
     }
     return directionSchedules.filter(
       (s) => String(s.travel_date || '').slice(0, 10) === selectedDateKey
@@ -2737,13 +2737,13 @@ export function VehicleDetailClient({
                         type="button"
                         onClick={() => setSelectedDateKey('upcoming')}
                         data-testid="vehicle-date-chip-upcoming"
-                        className={`shrink-0 min-h-[44px] rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer ${
+                        className={`shrink-0 min-h-[44px] rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                           selectedDateKey === 'upcoming'
                             ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                             : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/50'
                         }`}
                       >
-                        Next {Math.min(3, directionSchedules.length)}
+                        All ({directionSchedules.length})
                       </button>
 
                       {availableDates.map((d) => {
@@ -2789,13 +2789,6 @@ export function VehicleDetailClient({
                         />
                       ))}
 
-                      {selectedDateKey === 'upcoming' &&
-                        directionSchedules.length > 3 && (
-                          <p className="text-[11px] font-medium text-[var(--ps-text-muted)] text-center pt-1">
-                            Showing next 3 of {directionSchedules.length} upcoming
-                            departures — tap a date chip above to view more.
-                          </p>
-                        )}
                     </div>
                   ) : (
                     <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-bg)] p-6 text-center space-y-2.5">

@@ -177,6 +177,27 @@ export interface BusRouteRecord {
   custom_dropoff_area_note?: string | null;
   amenities: string[];
   is_active: boolean;
+  // v42p archive & immutable snapshot fields
+  archived_at?: string | null;
+  archive_reason?: string | null;
+  archive_snapshot?: {
+    route_name?: string | null;
+    origin_city?: string | null;
+    destination_city?: string | null;
+    base_fare_inr?: number;
+    estimated_duration_mins?: number | null;
+    total_seats?: number;
+    vehicle_title?: string | null;
+    vehicle_reg_no?: string | null;
+    waypoints?: BusRouteWaypoint[];
+    boarding_points?: BusRoutePoint[];
+    dropping_points?: BusRoutePoint[];
+    total_trips_run?: number;
+    total_tickets_sold?: number;
+    total_boarded?: number;
+    total_revenue_inr?: number;
+    last_departure_date?: string | null;
+  } | null;
   created_at?: string;
   updated_at?: string;
   // Hydrated join info
@@ -237,6 +258,29 @@ export interface BusScheduleRecord {
   custom_dropoff_enabled?: boolean;
   custom_dropoff_fee_inr?: number;
   custom_dropoff_fee_mode?: 'per_booking' | 'per_seat';
+  // v42p archive fields
+  archived_at?: string | null;
+  archive_reason?: string | null;
+  archive_summary?: {
+    route_name?: string | null;
+    origin_city?: string | null;
+    destination_city?: string | null;
+    vehicle_title?: string | null;
+    vehicle_reg_no?: string | null;
+    driver_name?: string | null;
+    driver_phone?: string | null;
+    travel_date?: string | null;
+    departure_time?: string | null;
+    arrival_time?: string | null;
+    total_seats?: number;
+    booked_seats?: number;
+    boarded_count?: number;
+    cancelled_count?: number;
+    upi_revenue_inr?: number;
+    offline_revenue_inr?: number;
+    counter_commission_inr?: number;
+    stops_snapshot?: unknown[];
+  } | null;
   created_at?: string;
   updated_at?: string;
   // Joined route + listing metadata
@@ -281,6 +325,13 @@ export interface BusTicketBookingRecord {
   custom_dropoff_landmark?: string | null;
   custom_dropoff_fee_inr?: number;
   dropoff_status?: 'pending' | 'dropped_off';
+  // v42p immutable ticket stub snapshot fields
+  travel_date_snapshot?: string | null;
+  departure_time_snapshot?: string | null;
+  route_name_snapshot?: string | null;
+  vehicle_reg_no_snapshot?: string | null;
+  offline_payment_method?: string | null;
+  offline_amount_paid_inr?: number;
   payment_intent_id: string | null;
   boarded_at: string | null;
   notes: string | null;
@@ -293,6 +344,7 @@ export interface BusTicketBookingRecord {
   travel_date?: string;
   departure_time?: string;
   arrival_time?: string | null;
+  vehicle_reg_no?: string | null;
   vehicle_category?: BusVehicleCategory;
   operator_name?: string;
 }

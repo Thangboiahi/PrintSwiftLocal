@@ -119,8 +119,8 @@ export function MyTicketsPassesTab() {
           .select(
             `
             *,
-            bus_schedules ( travel_date, departure_time, arrival_time ),
-            bus_routes ( route_name, origin_city, destination_city, vehicle_category ),
+            bus_schedules ( travel_date, departure_time, arrival_time, vehicle_reg_no ),
+            bus_routes ( route_name, origin_city, destination_city, vehicle_category, reporting_time_mins ),
             listings!bus_ticket_bookings_listing_id_fkey ( title ),
             vehicle_listings ( title )
           `
@@ -208,12 +208,27 @@ export function MyTicketsPassesTab() {
             seat_numbers: Array.isArray(row.seat_numbers)
               ? (row.seat_numbers as unknown[]).map((s) => String(s))
               : [],
-            travel_date: sched?.travel_date ? String(sched.travel_date) : undefined,
+            travel_date: sched?.travel_date
+              ? String(sched.travel_date)
+              : row.travel_date_snapshot
+                ? String(row.travel_date_snapshot)
+                : undefined,
             departure_time: sched?.departure_time
               ? String(sched.departure_time)
-              : undefined,
+              : row.departure_time_snapshot
+                ? String(row.departure_time_snapshot)
+                : undefined,
             arrival_time: sched?.arrival_time ? String(sched.arrival_time) : null,
-            route_name: rt?.route_name ? String(rt.route_name) : undefined,
+            vehicle_reg_no: sched?.vehicle_reg_no
+              ? String(sched.vehicle_reg_no)
+              : row.vehicle_reg_no_snapshot
+                ? String(row.vehicle_reg_no_snapshot)
+                : null,
+            route_name: rt?.route_name
+              ? String(rt.route_name)
+              : row.route_name_snapshot
+                ? String(row.route_name_snapshot)
+                : undefined,
             origin_city: rt?.origin_city ? String(rt.origin_city) : undefined,
             destination_city: rt?.destination_city
               ? String(rt.destination_city)
@@ -531,12 +546,21 @@ export function MyTicketsPassesTab() {
                               setPrintStub({
                                 ticketCode: ticket.booking_code,
                                 boardingOtp: ticket.boarding_otp ?? null,
-                                routeName: ticket.route_name || 'Scheduled Departure',
+                                routeName: ticket.route_name || ticket.route_name_snapshot || 'Scheduled Departure',
+                                originDest:
+                                  ticket.origin_city && ticket.destination_city
+                                    ? `${ticket.origin_city} → ${ticket.destination_city}`
+                                    : ticket.route_name_snapshot || null,
                                 vehicleTitle: ticket.operator_name || null,
-                                travelDate: ticket.travel_date || '',
-                                departureTime: ticket.departure_time
-                                  ? formatClockTime12h(ticket.departure_time)
-                                  : '',
+                                vehicleRegNo: ticket.vehicle_reg_no || ticket.vehicle_reg_no_snapshot || null,
+                                vehicleId: ticket.vehicle_listing_id || null,
+                                travelDate: ticket.travel_date || ticket.travel_date_snapshot || '',
+                                departureTime:
+                                  ticket.departure_time || ticket.departure_time_snapshot
+                                    ? formatClockTime12h(
+                                        String(ticket.departure_time || ticket.departure_time_snapshot)
+                                      )
+                                    : '',
                                 passengerName: ticket.passenger_name || null,
                                 seats: Array.isArray(ticket.seat_numbers)
                                   ? ticket.seat_numbers

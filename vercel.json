@@ -11,6 +11,10 @@
     {
       "path": "/api/system/purge-media",
       "schedule": "30 2 * * *"
+    },
+    {
+      "path": "/api/system/archive-legacy-routes",
+      "schedule": "45 2 * * *"
     }
   ]
 }

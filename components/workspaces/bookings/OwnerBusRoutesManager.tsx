@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  Archive,
   Armchair,
   ArrowLeft,
   ArrowLeftRight,
@@ -50,6 +51,8 @@ import {
   type DelegatedDriverOption,
   type PublishDepartureMode,
 } from '@/components/workspaces/bookings/PublishDepartureModal';
+import { ExtendRouteScheduleModal } from '@/components/workspaces/bookings/ExtendRouteScheduleModal';
+import { ArchiveHistoryModal } from '@/components/workspaces/bookings/ArchiveHistoryModal';
 import {
   addDaysYmd,
   addMinutesToClock,
@@ -438,11 +441,28 @@ export function OwnerBusRoutesManager({
   const [printStub, setPrintStub] = useState<TicketStubData | null>(null);
   const [verifyingTicketId, setVerifyingTicketId] = useState<string | null>(null);
 
+  // v42p: Daywise filter, Extend (+Return), Archive & History, and Series Scope Dialog state
+  const [selectedDateFilter, setSelectedDateFilter] = useState<string>('all');
+  const [archivedRoutes, setArchivedRoutes] = useState<BusRouteRecord[]>([]);
+  const [archivedSchedules, setArchivedSchedules] = useState<BusScheduleRecord[]>([]);
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+  const [restoringRouteId, setRestoringRouteId] = useState<string | null>(null);
+  const [extendModalState, setExtendModalState] = useState<{
+    route: BusRouteRecord;
+    returnRoute: BusRouteRecord | null;
+  } | null>(null);
+  const [seriesScopeDialog, setSeriesScopeDialog] = useState<{
+    schedule: BusScheduleRecord;
+    action: 'shift_buffer' | 'cancel';
+  } | null>(null);
+  const autoArchiveDoneRef = useRef<string | null>(null);
+
   const closeCounterModal = useCallback(() => {
     setCounterModalSchedule(null);
   }, []);
 
   useModalLock(Boolean(counterModalSchedule), closeCounterModal);
+  useModalLock(Boolean(seriesScopeDialog), () => setSeriesScopeDialog(null));
 
   const emitNotice = useCallback(
     (type: 'success' | 'error' | 'info', text: string) => {
@@ -465,7 +485,20 @@ export function OwnerBusRoutesManager({
     setIsLoading(true);
     setMigrationMissing(false);
     try {
-      const [routesRes, schedRes, ticketsRes, parentVehRes, delegRes] = await Promise.all([
+      // v42p: Silently auto-archive completed past departures & stale legacy routes once per vehicle view
+      if (vehicleListingId && autoArchiveDoneRef.current !== vehicleListingId) {
+        autoArchiveDoneRef.current = vehicleListingId;
+        try {
+          await supabase.rpc('archive_legacy_bus_schedules_and_routes', {
+            p_vehicle_listing_id: vehicleListingId,
+            p_inactive_route_days: 90,
+          });
+        } catch {
+          // Non-blocking auto-archive sweep
+        }
+      }
+
+      const [routesRes, schedRes, archSchedRes, ticketsRes, parentVehRes, delegRes] = await Promise.all([
         supabase
           .from('bus_routes')
           .select('*')
@@ -475,16 +508,25 @@ export function OwnerBusRoutesManager({
           .from('bus_schedules')
           .select('*')
           .eq(ownerFilterCol, ownerFilterVal)
+          .is('archived_at', null)
           .gte('travel_date', todayYmd)
           .order('travel_date', { ascending: true })
           .order('departure_time', { ascending: true })
+          .limit(60),
+        supabase
+          .from('bus_schedules')
+          .select('*')
+          .eq(ownerFilterCol, ownerFilterVal)
+          .not('archived_at', 'is', null)
+          .order('travel_date', { ascending: false })
+          .order('departure_time', { ascending: false })
           .limit(60),
         supabase
           .from('bus_ticket_bookings')
           .select('*')
           .eq(ownerFilterCol, ownerFilterVal)
           .order('created_at', { ascending: false })
-          .limit(80),
+          .limit(120),
         vehicleListingId
           ? supabase
               .from('vehicle_listings')
@@ -536,7 +578,9 @@ export function OwnerBusRoutesManager({
       ) {
         setMigrationMissing(true);
         setRoutes([]);
+        setArchivedRoutes([]);
         setSchedules([]);
+        setArchivedSchedules([]);
         setTickets([]);
         return;
       }
@@ -618,11 +662,20 @@ export function OwnerBusRoutesManager({
             ? (r.amenities as unknown[]).map((a) => String(a))
             : [],
           is_active: r.is_active !== false,
+          archived_at: r.archived_at ? String(r.archived_at) : null,
+          archive_reason: r.archive_reason ? String(r.archive_reason) : null,
+          archive_snapshot:
+            r.archive_snapshot && typeof r.archive_snapshot === 'object'
+              ? (r.archive_snapshot as BusRouteRecord['archive_snapshot'])
+              : null,
         };
       });
+      const activeRoutes = routeList.filter((r) => !r.archived_at);
+      const archRoutes = routeList.filter((r) => Boolean(r.archived_at));
       const routeById = new Map(routeList.map((r) => [r.id, r]));
 
       const rawScheds = (schedRes.data || []) as Array<Record<string, unknown>>;
+      const rawArchScheds = (archSchedRes.data || []) as Array<Record<string, unknown>>;
       const schedIds = rawScheds.map((s) => String(s.id));
       const countMap = new Map<string, { booked_count: number; available_count: number }>();
 
@@ -664,7 +717,7 @@ export function OwnerBusRoutesManager({
         setStopCountsBySchedule({});
       }
 
-      const schedList: BusScheduleRecord[] = rawScheds.map((s) => {
+      const mapSched = (s: Record<string, unknown>): BusScheduleRecord => {
         const id = String(s.id);
         const rt = routeById.get(String(s.route_id));
         const counts = countMap.get(id);
@@ -719,14 +772,25 @@ export function OwnerBusRoutesManager({
           custom_dropoff_fee_inr: Number(s.custom_dropoff_fee_inr ?? 0),
           custom_dropoff_fee_mode:
             s.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+          archived_at: s.archived_at ? String(s.archived_at) : null,
+          archive_reason: s.archive_reason ? String(s.archive_reason) : null,
+          archive_summary:
+            s.archive_summary && typeof s.archive_summary === 'object'
+              ? (s.archive_summary as BusScheduleRecord['archive_summary'])
+              : null,
           notes: s.notes ? String(s.notes) : null,
           route: rt,
           booked_seats_count: counts?.booked_count ?? 0,
           available_seats_count:
             counts?.available_count ?? Math.max(0, total - blocked.length),
         };
-      });
-      const schedById = new Map(schedList.map((s) => [s.id, s]));
+      };
+
+      const schedList = rawScheds.map(mapSched);
+      const archSchedList = rawArchScheds.map(mapSched);
+      const schedById = new Map<string, BusScheduleRecord>();
+      for (const s of schedList) schedById.set(s.id, s);
+      for (const s of archSchedList) schedById.set(s.id, s);
 
       const ticketList: BusTicketBookingRecord[] = (
         (ticketsRes.data || []) as Array<Record<string, unknown>>
@@ -738,16 +802,27 @@ export function OwnerBusRoutesManager({
           seat_numbers: Array.isArray(t.seat_numbers)
             ? (t.seat_numbers as unknown[]).map((x) => String(x))
             : [],
-          route_name: rt?.route_name,
-          origin_city: rt?.origin_city,
-          destination_city: rt?.destination_city,
-          travel_date: sc?.travel_date,
-          departure_time: sc?.departure_time,
+          route_name:
+            rt?.route_name ||
+            (t.route_name_snapshot ? String(t.route_name_snapshot) : undefined),
+          origin_city: rt?.origin_city || sc?.archive_summary?.origin_city || undefined,
+          destination_city: rt?.destination_city || sc?.archive_summary?.destination_city || undefined,
+          travel_date:
+            sc?.travel_date ||
+            (t.travel_date_snapshot ? String(t.travel_date_snapshot) : undefined),
+          departure_time:
+            sc?.departure_time ||
+            (t.departure_time_snapshot ? String(t.departure_time_snapshot) : undefined),
+          vehicle_reg_no:
+            sc?.vehicle_reg_no ||
+            (t.vehicle_reg_no_snapshot ? String(t.vehicle_reg_no_snapshot) : null),
         };
       });
 
-      setRoutes(routeList);
+      setRoutes(activeRoutes);
+      setArchivedRoutes(archRoutes);
       setSchedules(schedList);
+      setArchivedSchedules(archSchedList);
       setTickets(ticketList);
     } catch (err) {
       emitNotice(
@@ -1645,6 +1720,52 @@ export function OwnerBusRoutesManager({
     }
   };
 
+  const handleArchiveRoute = async (route: BusRouteRecord) => {
+    const ok = await confirm({
+      title: 'Archive Route?',
+      description: `Move "${route.route_name}" to Archive & History? All past trips, revenue totals, and ticket stubs remain safely preserved and you can restore this route anytime.`,
+      confirmLabel: 'Archive Route',
+      variant: 'warning',
+    });
+    if (!ok) return;
+    try {
+      const { error } = await supabase.rpc('set_bus_route_archive_state', {
+        p_route_id: route.id,
+        p_archive: true,
+        p_include_return: false,
+      });
+      if (error) throw error;
+      emitNotice('success', `Archived "${route.route_name}" with full history preserved.`);
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice(
+        'error',
+        err instanceof Error ? err.message : 'Unable to archive route.'
+      );
+    }
+  };
+
+  const handleRestoreRoute = async (route: BusRouteRecord) => {
+    setRestoringRouteId(route.id);
+    try {
+      const { error } = await supabase.rpc('set_bus_route_archive_state', {
+        p_route_id: route.id,
+        p_archive: false,
+        p_include_return: false,
+      });
+      if (error) throw error;
+      emitNotice('success', `Restored "${route.route_name}".`);
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice(
+        'error',
+        err instanceof Error ? err.message : 'Unable to restore route.'
+      );
+    } finally {
+      setRestoringRouteId(null);
+    }
+  };
+
   const openPublishModal = (
     mode: PublishDepartureMode = 'single',
     preselectedRoute?: BusRouteRecord,
@@ -1942,17 +2063,43 @@ export function OwnerBusRoutesManager({
     }));
   }, [counterModalSchedule]);
 
+  const activeScheduleIds = useMemo(
+    () => new Set(schedules.map((s) => s.id)),
+    [schedules]
+  );
+
+  const archivedScheduleIds = useMemo(
+    () => new Set(archivedSchedules.map((s) => s.id)),
+    [archivedSchedules]
+  );
+
+  const activeTickets = useMemo(() => {
+    return tickets.filter((t) => {
+      if (t.schedule_id && archivedScheduleIds.has(t.schedule_id)) return false;
+      if (t.schedule_id && activeScheduleIds.has(t.schedule_id)) return true;
+      const td = t.travel_date || t.travel_date_snapshot || '';
+      if (td && td < todayYmd) return false;
+      return true;
+    });
+  }, [tickets, activeScheduleIds, archivedScheduleIds, todayYmd]);
+
   const filteredTickets = useMemo(() => {
     const q = ticketSearch.trim().toLowerCase();
-    if (!q) return tickets;
-    return tickets.filter(
+    const base =
+      selectedDateFilter === 'all'
+        ? activeTickets
+        : activeTickets.filter(
+            (t) => (t.travel_date || t.travel_date_snapshot || '') === selectedDateFilter
+          );
+    if (!q) return base;
+    return base.filter(
       (t) =>
         t.booking_code.toLowerCase().includes(q) ||
         t.passenger_name.toLowerCase().includes(q) ||
         t.passenger_phone.toLowerCase().includes(q) ||
         t.seat_numbers.join(',').toLowerCase().includes(q)
     );
-  }, [tickets, ticketSearch]);
+  }, [activeTickets, selectedDateFilter, ticketSearch]);
 
   const corridorGroups = useMemo(() => {
     const seen = new Set<string>();
@@ -2031,7 +2178,7 @@ export function OwnerBusRoutesManager({
     };
   }, [schedules, isReturnSchedule, ticketsByScheduleId]);
 
-  const visibleSchedules = useMemo(() => {
+  const baseDirectionSchedules = useMemo(() => {
     if (departureFilter === 'outbound') {
       return schedules.filter((sc) => !isReturnSchedule(sc));
     }
@@ -2051,6 +2198,35 @@ export function OwnerBusRoutesManager({
     }
     return schedules;
   }, [schedules, departureFilter, isReturnSchedule, ticketsByScheduleId]);
+
+  const daywiseOptions = useMemo(() => {
+    const map = new Map<string, { ymd: string; count: number; hasBookings: boolean }>();
+    for (const sc of baseDirectionSchedules) {
+      const ymd = String(sc.travel_date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) continue;
+      const booked = Math.max(
+        Number(sc.booked_seats_count || 0),
+        (ticketsByScheduleId.get(sc.id) || []).filter(
+          (t) => t.status !== 'cancelled' && t.status !== 'no_show'
+        ).length
+      );
+      const prev = map.get(ymd);
+      if (prev) {
+        prev.count += 1;
+        prev.hasBookings = prev.hasBookings || booked > 0;
+      } else {
+        map.set(ymd, { ymd, count: 1, hasBookings: booked > 0 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.ymd.localeCompare(b.ymd));
+  }, [baseDirectionSchedules, ticketsByScheduleId]);
+
+  const visibleSchedules = useMemo(() => {
+    if (selectedDateFilter === 'all') return baseDirectionSchedules;
+    return baseDirectionSchedules.filter(
+      (sc) => String(sc.travel_date || '').slice(0, 10) === selectedDateFilter
+    );
+  }, [baseDirectionSchedules, selectedDateFilter]);
 
   const jumpToTicketsView = useCallback((initialQuery?: string) => {
     if (initialQuery !== undefined) {
@@ -2113,35 +2289,47 @@ export function OwnerBusRoutesManager({
                 data-testid="header-tickets-jump-btn"
                 className="font-bold text-[var(--ps-accent)] underline decoration-[var(--ps-accent)]/40 underline-offset-2 hover:opacity-80 cursor-pointer"
               >
-                {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
-              </button>{' '}
-              ·{' '}
+                {activeTickets.length} {activeTickets.length === 1 ? 'ticket' : 'tickets'}
+              </button>
               {!effectiveFleetEnabled ? (
-                <span className="inline-flex items-center gap-0.5 font-semibold text-amber-700 dark:text-amber-300">
-                  <Lock className="h-3 w-3" /> Locked
-                </span>
-              ) : (
-                <span
-                  data-testid="bus-routes-quota-pill"
-                  className="font-semibold text-[var(--ps-text)]"
-                >
-                  {resolvedFleetLimit === null
-                    ? 'Unlimited'
-                    : `${routes.length}/${resolvedFleetLimit} legs`}
-                </span>
-              )}
+                <>
+                  {' '}·{' '}
+                  <span className="inline-flex items-center gap-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                    <Lock className="h-3 w-3" /> Locked
+                  </span>
+                </>
+              ) : resolvedFleetLimit !== null ? (
+                <>
+                  {' '}·{' '}
+                  <span
+                    data-testid="bus-routes-quota-pill"
+                    className="font-semibold text-[var(--ps-text)]"
+                  >
+                    {routes.length}/{resolvedFleetLimit} legs
+                  </span>
+                </>
+              ) : null}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setArchiveModalOpen(true)}
+            data-testid="open-archive-history-btn"
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer whitespace-nowrap"
+          >
+            <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)]" />
+            <span>Archive &amp; History ({archivedSchedules.length + archivedRoutes.length})</span>
+          </button>
           {!isStaffMode && (
             <button
               type="button"
               disabled={isRouteCapReached}
               onClick={() => openRouteModal()}
               data-testid="bus-add-route-btn"
-              className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
             >
               <Plus className="h-4 w-4" />
               <span>New Route</span>
@@ -2445,61 +2633,96 @@ export function OwnerBusRoutesManager({
                     <ActionMenuDropdown
                       triggerLabel="More"
                       testId={`corridor-more-menu-${rt.id}`}
-                      items={[
-                        {
-                          id: 'quick-7d',
-                          label: 'Quick Publish Next 7d',
-                          description: 'Recurring schedule preset for next 7 days',
-                          icon: <CalendarDays className="h-3.5 w-3.5" />,
-                          onClick: () => openPublishModal('bulk', rt, undefined, '7'),
-                        },
-                        ...(!isStaffMode
-                          ? [
-                              returnLeg
-                                ? {
-                                    id: 'sync-seat-map',
-                                    label: isViewingReturn
-                                      ? `Copy Outbound (${outboundSeatCount} seats)`
-                                      : `Copy → Return (${outboundSeatCount} seats)`,
-                                    icon: <RefreshCw className="h-3.5 w-3.5" />,
-                                    onClick: () => void handleSyncReturnSeatMap(outbound),
-                                  }
-                                : {
-                                    id: 'create-return',
-                                    label: 'Create Return Leg',
-                                    icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
-                                    onClick: () => void handleCreateReturnLeg(rt),
-                                  },
-                              {
-                                id: 'doorstep',
-                                label: 'Doorstep Pickup & Drop',
-                                icon: <MapPin className="h-3.5 w-3.5" />,
-                                onClick: () => openRouteModal(rt, 'stops'),
-                              },
-                            ]
-                          : []),
-                        ...(publicVehicleId
-                          ? [
-                              {
-                                id: 'view-public',
-                                label: 'View Public Vehicle Page',
-                                icon: <ExternalLink className="h-3.5 w-3.5" />,
-                                href: `/vehicles/${publicVehicleId}`,
-                              },
-                            ]
-                          : []),
-                        ...(!isStaffMode
-                          ? [
-                              {
-                                id: 'delete',
-                                label: deleteLabel,
-                                icon: <Trash2 className="h-3.5 w-3.5" />,
-                                variant: 'danger' as const,
-                                onClick: () => void handleDeleteRoute(rt),
-                              },
-                            ]
-                          : []),
-                      ]}
+                      items={(() => {
+                        const seatsIdentical = Boolean(
+                          returnLeg &&
+                            outboundSeatCount === returnSeatCount &&
+                            JSON.stringify(outbound.seat_matrix_json || []) ===
+                              JSON.stringify(returnLeg.seat_matrix_json || [])
+                        );
+                        const routeHasHistory =
+                          schedules.some((s) => s.route_id === rt.id) ||
+                          archivedSchedules.some((s) => s.route_id === rt.id) ||
+                          tickets.some((t) => t.route_id === rt.id);
+                        return [
+                          {
+                            id: 'extend-return',
+                            label: returnLeg
+                              ? 'Extend Schedule (+Return)'
+                              : 'Extend Schedule',
+                            description: 'Extend upcoming departures cleanly from the last scheduled date',
+                            icon: <CalendarDays className="h-3.5 w-3.5" />,
+                            onClick: () =>
+                              setExtendModalState({
+                                route: outbound,
+                                returnRoute: returnLeg,
+                              }),
+                          },
+                          {
+                            id: 'quick-7d',
+                            label: 'Quick Publish Next 7d',
+                            description: 'Recurring schedule preset for next 7 days',
+                            icon: <Plus className="h-3.5 w-3.5" />,
+                            onClick: () => openPublishModal('bulk', rt, undefined, '7'),
+                          },
+                          ...(!isStaffMode
+                            ? [
+                                returnLeg
+                                  ? !seatsIdentical
+                                    ? {
+                                        id: 'sync-seat-map',
+                                        label: isViewingReturn
+                                          ? 'Copy Seat Map ← Outbound'
+                                          : 'Copy Seat Map → Return',
+                                        icon: <RefreshCw className="h-3.5 w-3.5" />,
+                                        onClick: () => void handleSyncReturnSeatMap(outbound),
+                                      }
+                                    : null
+                                  : {
+                                      id: 'create-return',
+                                      label: 'Create Return Leg',
+                                      icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
+                                      onClick: () => void handleCreateReturnLeg(rt),
+                                    },
+                                {
+                                  id: 'doorstep',
+                                  label: 'Doorstep Pickup & Drop',
+                                  icon: <MapPin className="h-3.5 w-3.5" />,
+                                  onClick: () => openRouteModal(rt, 'stops'),
+                                },
+                              ].filter(Boolean)
+                            : []),
+                          ...(publicVehicleId
+                            ? [
+                                {
+                                  id: 'view-public',
+                                  label: 'View Public Vehicle Page',
+                                  icon: <ExternalLink className="h-3.5 w-3.5" />,
+                                  href: `/vehicles/${publicVehicleId}`,
+                                },
+                              ]
+                            : []),
+                          ...(!isStaffMode
+                            ? [
+                                routeHasHistory
+                                  ? {
+                                      id: 'archive-route',
+                                      label: 'Archive Route',
+                                      icon: <Archive className="h-3.5 w-3.5" />,
+                                      variant: 'danger' as const,
+                                      onClick: () => void handleArchiveRoute(rt),
+                                    }
+                                  : {
+                                      id: 'delete',
+                                      label: deleteLabel,
+                                      icon: <Trash2 className="h-3.5 w-3.5" />,
+                                      variant: 'danger' as const,
+                                      onClick: () => void handleDeleteRoute(rt),
+                                    },
+                              ]
+                            : []),
+                        ] as React.ComponentProps<typeof ActionMenuDropdown>['items'];
+                      })()}
                     />
                   </div>
                 </div>
@@ -2531,7 +2754,7 @@ export function OwnerBusRoutesManager({
               { id: 'outbound', label: `Outbound (${departureCounts.outbound})` },
               { id: 'return', label: `Return (${departureCounts.return})` },
               { id: 'with_bookings', label: `With Bookings (${departureCounts.withBookings})` },
-              { id: 'tickets', label: `Tickets (${tickets.length})`, isTickets: true },
+              { id: 'tickets', label: `Tickets (${activeTickets.length})`, isTickets: true },
             ] as Array<{
               id: 'all' | 'outbound' | 'return' | 'with_bookings' | 'tickets';
               label: string;
@@ -2546,11 +2769,14 @@ export function OwnerBusRoutesManager({
                 role="tab"
                 aria-selected={active}
                 data-testid={`departures-filter-${chip.id}`}
-                onClick={() => setDepartureFilter(chip.id)}
+                onClick={() => {
+                  setDepartureFilter(chip.id);
+                  if (chip.id !== 'tickets') setSelectedDateFilter('all');
+                }}
                 className={`inline-flex min-h-[44px] sm:min-h-[38px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
-                    : chip.isTickets && tickets.length > 0
+                    : chip.isTickets && activeTickets.length > 0
                       ? 'border border-[var(--ps-accent)]/45 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15'
                       : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                 }`}
@@ -2561,6 +2787,59 @@ export function OwnerBusRoutesManager({
             );
           })}
         </div>
+
+        {/* v42p: Horizontal Daywise Pill Selector */}
+        {departureFilter !== 'tickets' && daywiseOptions.length > 0 && (
+          <div
+            data-testid="departures-daywise-pills"
+            role="tablist"
+            aria-label="Filter departures by date"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 min-w-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedDateFilter === 'all'}
+              data-testid="daywise-pill-all"
+              onClick={() => setSelectedDateFilter('all')}
+              className={`inline-flex min-h-[40px] sm:min-h-[34px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors cursor-pointer ${
+                selectedDateFilter === 'all'
+                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              <span>All Days ({baseDirectionSchedules.length})</span>
+            </button>
+            {daywiseOptions.map((d) => {
+              const active = selectedDateFilter === d.ymd;
+              return (
+                <button
+                  key={d.ymd}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`daywise-pill-${d.ymd}`}
+                  onClick={() => setSelectedDateFilter(d.ymd)}
+                  className={`inline-flex min-h-[40px] sm:min-h-[34px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                  }`}
+                >
+                  {d.hasBookings && (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ps-accent)]"
+                    />
+                  )}
+                  <span>
+                    {formatHumanDepartureDate(d.ymd)} ({d.count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {departureFilter === 'tickets' ? (
           <div data-testid="tickets-inline-drawer" className="space-y-3">
@@ -2584,26 +2863,41 @@ export function OwnerBusRoutesManager({
             {filteredTickets.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
                 {ticketSearch.trim()
-                  ? 'No tickets match your search.'
-                  : 'No bus ticket bookings found yet.'}
+                  ? 'No active tickets match your search.'
+                  : 'No active upcoming tickets yet. Check Archive & History for past trip records.'}
               </div>
             ) : (
               <div className="space-y-2.5">
                 {filteredTickets.map((t) => {
                   const badge = getTicketStatusPill(t.status);
                   const canBoard = t.status === 'confirmed';
-                  const matchedSch = schedules.find((s) => s.id === t.schedule_id);
-                  const humanDate = formatHumanDepartureDate(
-                    t.travel_date || matchedSch?.travel_date
-                  );
-                  const depRaw = t.departure_time || matchedSch?.departure_time || '';
+                  const matchedSch =
+                    schedules.find((s) => s.id === t.schedule_id) ||
+                    archivedSchedules.find((s) => s.id === t.schedule_id);
+                  const matchedRt =
+                    routes.find((r) => r.id === (t.route_id || matchedSch?.route_id)) ||
+                    archivedRoutes.find((r) => r.id === (t.route_id || matchedSch?.route_id));
+                  const dateIso = t.travel_date || t.travel_date_snapshot || matchedSch?.travel_date || '';
+                  const humanDate = formatHumanDepartureDate(dateIso);
+                  const depRaw = t.departure_time || t.departure_time_snapshot || matchedSch?.departure_time || '';
+                  const originDestLabel =
+                    t.origin_city && t.destination_city
+                      ? `${t.origin_city} → ${t.destination_city}`
+                      : matchedRt?.origin_city && matchedRt?.destination_city
+                        ? `${matchedRt.origin_city} → ${matchedRt.destination_city}`
+                        : t.route_name || t.route_name_snapshot || '';
+                  const reportMins = Number(matchedRt?.reporting_time_mins ?? 0);
+                  const reportTime =
+                    depRaw && reportMins > 0
+                      ? addMinutesToClock(dateIso, depRaw, -reportMins).label12h
+                      : null;
                   return (
                     <div
                       key={t.id}
                       data-testid={`bus-manifest-row-${t.booking_code}`}
                       className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-mono text-xs font-black text-[var(--ps-accent)]">
                             {t.booking_code}
@@ -2619,18 +2913,27 @@ export function OwnerBusRoutesManager({
                             </span>
                           )}
                         </div>
+                        {(humanDate || depRaw || originDestLabel) && (
+                          <p className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--ps-text)]">
+                            {humanDate && <span>{humanDate}</span>}
+                            {humanDate && depRaw && <span aria-hidden="true">·</span>}
+                            {depRaw && <span>{formatClockTime12h(depRaw)}</span>}
+                            {(humanDate || depRaw) && originDestLabel && <span aria-hidden="true">·</span>}
+                            {originDestLabel && <span className="truncate max-w-[220px]">{originDestLabel}</span>}
+                          </p>
+                        )}
                         <p className="text-xs font-extrabold text-[var(--ps-text)]">
                           {t.passenger_name} · {t.passenger_phone}
                         </p>
-                        <p className="text-[11px] text-[var(--ps-text-muted)]">
-                          {humanDate ? `${humanDate}` : ''}
-                          {depRaw ? ` · ${formatClockTime12h(depRaw)}` : ''}
-                          {humanDate || depRaw ? ' · ' : ''}
+                        <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
                           Seats:{' '}
                           <strong className="font-mono text-[var(--ps-text)]">
                             {t.seat_numbers.join(', ')}
                           </strong>{' '}
-                          · Boarding: {t.boarding_point} · ₹{t.total_fare_inr}
+                          · Boarding: {t.boarding_point} ·{' '}
+                          <strong className="font-mono text-[var(--ps-text)]">
+                            ₹{Number(t.total_fare_inr || 0).toLocaleString('en-IN')}
+                          </strong>
                         </p>
                       </div>
 
@@ -2643,15 +2946,22 @@ export function OwnerBusRoutesManager({
                               boardingOtp: null,
                               routeName:
                                 t.route_name ||
-                                routes.find((r) => r.id === (t.route_id || matchedSch?.route_id))
-                                  ?.route_name ||
+                                t.route_name_snapshot ||
+                                matchedRt?.route_name ||
                                 'Scheduled Departure',
+                              originDest: originDestLabel || null,
                               vehicleTitle: t.operator_name || parentVehicle?.title || null,
-                              vehicleRegNo: matchedSch?.vehicle_reg_no || null,
+                              vehicleRegNo:
+                                t.vehicle_reg_no ||
+                                t.vehicle_reg_no_snapshot ||
+                                matchedSch?.vehicle_reg_no ||
+                                parentVehicle?.vehicle_reg_no ||
+                                null,
                               vehicleId:
                                 t.vehicle_listing_id || matchedSch?.vehicle_listing_id || null,
-                              travelDate: t.travel_date || matchedSch?.travel_date || '',
+                              travelDate: dateIso,
                               departureTime: depRaw ? formatClockTime12h(depRaw) : '',
+                              reportingTime: reportTime || null,
                               passengerName: t.passenger_name || null,
                               seats: Array.isArray(t.seat_numbers) ? t.seat_numbers : [],
                               boardingPoint: t.boarding_point || null,
@@ -2665,10 +2975,10 @@ export function OwnerBusRoutesManager({
                           }}
                           aria-label={`Print ticket stub for ${t.booking_code}`}
                           data-testid={`manifest-print-stub-${t.booking_code}`}
-                          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                         >
                           <Printer className="h-3.5 w-3.5 shrink-0" />
-                          <span className="hidden sm:inline">Stub</span>
+                          <span>Print Stub</span>
                         </button>
                         {canBoard ? (
                           <div className="flex items-center gap-2 shrink-0">
@@ -2713,7 +3023,13 @@ export function OwnerBusRoutesManager({
                         ) : (
                           <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
                             {t.status === 'boarded' && t.boarded_at
-                              ? `Boarded at ${new Date(t.boarded_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+                              ? `Boarded ${new Date(t.boarded_at).toLocaleString('en-IN', {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                  timeZone: 'Asia/Kolkata',
+                                })}`
                               : badge.label}
                           </span>
                         )}
@@ -2728,9 +3044,11 @@ export function OwnerBusRoutesManager({
           <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
             {schedules.length === 0
               ? 'No upcoming departures scheduled yet. Click "+ Publish" on a route card above to list a departure.'
-              : departureFilter === 'with_bookings'
-                ? 'No upcoming departures have bookings yet.'
-                : `No ${departureFilter} departures scheduled yet.`}
+              : selectedDateFilter !== 'all'
+                ? 'No departures match this date filter.'
+                : departureFilter === 'with_bookings'
+                  ? 'No upcoming departures have bookings yet.'
+                  : `No ${departureFilter} departures scheduled yet.`}
           </div>
         ) : (
           <div
@@ -2780,48 +3098,51 @@ export function OwnerBusRoutesManager({
                       data-testid={`schedule-row-toggle-${sc.id}`}
                       className="flex flex-1 min-w-0 flex-col gap-0.5 py-0.5 text-left cursor-pointer min-h-[44px] justify-center"
                     >
-                      {/* Row 1: Direction pill + Human date + Booked pill + Chevron */}
-                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                        <span
-                          className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-tight ${
-                            isRet
-                              ? 'border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
-                          }`}
-                        >
-                          {isRet ? 'Ret' : 'Out'}
-                        </span>
-                        <span className="text-xs font-extrabold text-[var(--ps-text)] whitespace-nowrap">
-                          {humanDate}
-                        </span>
-                        {sc.travel_date === todayYmd && (
-                          <span className="inline-flex shrink-0 items-center rounded-md bg-[var(--ps-accent)]/15 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[var(--ps-accent)]">
-                            Today
+                      {/* Row 1: Strict single-line Direction + Date + Booked + Chevron (never wraps on 390px) */}
+                      <div className="flex items-center justify-between gap-2 flex-nowrap min-w-0 w-full">
+                        <div className="flex items-center gap-1.5 flex-nowrap min-w-0 overflow-hidden">
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-tight whitespace-nowrap ${
+                              isRet
+                                ? 'border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text)]'
+                            }`}
+                          >
+                            {isRet ? 'Ret' : 'Out'}
                           </span>
-                        )}
-                        <span
-                          data-testid={`schedule-booked-pill-${sc.id}`}
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold tabular-nums ${
-                            bookedCount > 0
-                              ? 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]'
-                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
-                          }`}
-                        >
-                          <Users className="h-2.5 w-2.5 shrink-0" />
-                          <span>
-                            {bookedCount}/{sc.total_seats} booked
+                          <span className="text-xs font-extrabold text-[var(--ps-text)] whitespace-nowrap shrink-0">
+                            {humanDate}
                           </span>
-                        </span>
+                          {sc.travel_date === todayYmd && (
+                            <span className="inline-flex shrink-0 items-center rounded-md bg-[var(--ps-accent)]/15 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[var(--ps-accent)] whitespace-nowrap">
+                              Today
+                            </span>
+                          )}
+                          <span
+                            data-testid={`schedule-booked-pill-${sc.id}`}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold tabular-nums whitespace-nowrap ${
+                              bookedCount > 0
+                                ? 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 text-[var(--ps-accent)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            <Users className="h-2.5 w-2.5 shrink-0" />
+                            <span>
+                              {bookedCount}/{sc.total_seats}
+                              <span className="hidden sm:inline"> booked</span>
+                            </span>
+                          </span>
+                        </div>
                         <ChevronDown
-                          className={`h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)] transition-transform duration-150 ${
+                          className={`h-4 w-4 shrink-0 text-[var(--ps-text-muted)] transition-transform duration-150 ${
                             isExpanded ? 'rotate-180' : ''
                           }`}
                           aria-hidden="true"
                         />
                       </div>
 
-                      {/* Row 2: Time range (+1d badge on overnight) + Corridor + Fare */}
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)] min-w-0">
+                      {/* Row 2: Clean clock range (+1d badge on overnight) + fare */}
+                      <div className="flex items-center gap-2 text-[11px] text-[var(--ps-text-muted)] min-w-0">
                         <span className="inline-flex items-center font-bold text-[var(--ps-text)] tabular-nums whitespace-nowrap">
                           {dep12h}
                           {arr12h ? ` → ${arr12h}` : ''}
@@ -2834,20 +3155,20 @@ export function OwnerBusRoutesManager({
                             </span>
                           )}
                         </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="truncate max-w-[180px] sm:max-w-[260px]">
-                          {sc.route?.origin_city || 'Lamka'} → {sc.route?.destination_city || 'Destination'}
-                        </span>
-                        <span aria-hidden="true" className="hidden sm:inline">·</span>
-                        <span className="hidden sm:inline font-mono font-semibold text-[var(--ps-text)] tabular-nums">
-                          ₹{sc.fare_inr}
+                        <span className="font-mono font-semibold text-[var(--ps-text)] tabular-nums whitespace-nowrap">
+                          ₹{Number(sc.fare_inr || 0).toLocaleString('en-IN')}
                         </span>
                         {sc.blocked_seats.length > 0 && (
-                          <span className="inline-flex items-center rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-px text-[9.5px] font-bold text-amber-800 dark:text-amber-200 tabular-nums">
+                          <span className="inline-flex shrink-0 items-center rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-px text-[9.5px] font-bold text-amber-800 dark:text-amber-200 tabular-nums whitespace-nowrap">
                             {sc.blocked_seats.length} held
                           </span>
                         )}
                       </div>
+
+                      {/* Row 3: Corridor origin → destination (zero trailing middle dots) */}
+                      <p className="text-[11px] text-[var(--ps-text-muted)] truncate min-w-0">
+                        {sc.route?.origin_city || 'Lamka'} → {sc.route?.destination_city || 'Destination'}
+                      </p>
                     </button>
 
                     {/* Right Quick Controls: Walk-In + ••• */}
@@ -2872,6 +3193,62 @@ export function OwnerBusRoutesManager({
                             icon: <Lock className="h-4 w-4" />,
                             onClick: () => void openCounterSeatModal(sc, 'block'),
                           },
+                          {
+                            id: 'extend-series',
+                            label: 'Extend Series (+Return)',
+                            icon: <CalendarDays className="h-4 w-4" />,
+                            onClick: () => {
+                              const parentCorridor = corridorGroups.find(
+                                (g) =>
+                                  g.outbound.id === sc.route_id ||
+                                  g.returnLeg?.id === sc.route_id
+                              );
+                              if (parentCorridor) {
+                                setExtendModalState({
+                                  route: parentCorridor.outbound,
+                                  returnRoute: parentCorridor.returnLeg,
+                                });
+                              } else if (sc.route) {
+                                setExtendModalState({
+                                  route: sc.route,
+                                  returnRoute: null,
+                                });
+                              }
+                            },
+                          },
+                          {
+                            id: 'shift-buffer',
+                            label: 'Shift Delay Buffer (+30m)',
+                            icon: <Clock className="h-4 w-4" />,
+                            onClick: () => {
+                              if (sc.schedule_group_id) {
+                                setSeriesScopeDialog({
+                                  schedule: sc,
+                                  action: 'shift_buffer',
+                                });
+                              } else {
+                                void handleSeriesAction(sc, 'single', 'shift_buffer', {
+                                  delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
+                                });
+                              }
+                            },
+                          },
+                          {
+                            id: 'cancel-departure',
+                            label: 'Cancel Departure',
+                            icon: <Trash2 className="h-4 w-4" />,
+                            variant: 'danger' as const,
+                            onClick: () => {
+                              if (sc.schedule_group_id) {
+                                setSeriesScopeDialog({
+                                  schedule: sc,
+                                  action: 'cancel',
+                                });
+                              } else {
+                                void handleSeriesAction(sc, 'single', 'cancel');
+                              }
+                            },
+                          },
                           ...(!isTodayOrActive && canBroadcastStatus
                             ? [
                                 {
@@ -2879,7 +3256,7 @@ export function OwnerBusRoutesManager({
                                   label: showManualFutureBroadcast
                                     ? 'Hide Live Trip Broadcast'
                                     : 'Start Live Trip Broadcast',
-                                  description: 'Manual GPS broadcast override for this future date',
+                                  description: 'Manual override for this future date',
                                   icon: <Radio className="h-4 w-4" />,
                                   onClick: () => {
                                     setFutureBroadcastScheduleIds((prev) => ({
@@ -2891,58 +3268,6 @@ export function OwnerBusRoutesManager({
                                       [sc.id]: true,
                                     }));
                                   },
-                                },
-                              ]
-                            : []),
-                          {
-                            id: 'buf-single',
-                            label: 'Only this: Shift +30m buffer',
-                            icon: <Clock className="h-4 w-4" />,
-                            onClick: () =>
-                              void handleSeriesAction(sc, 'single', 'shift_buffer', {
-                                delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
-                              }),
-                          },
-                          ...(sc.schedule_group_id
-                            ? [
-                                {
-                                  id: 'buf-series',
-                                  label: 'This & future: Shift +30m buffer',
-                                  icon: <Clock className="h-4 w-4" />,
-                                  onClick: () =>
-                                    void handleSeriesAction(sc, 'future_series', 'shift_buffer', {
-                                      delay_buffer_mins: Number(sc.delay_buffer_mins || 0) + 30,
-                                    }),
-                                },
-                              ]
-                            : []),
-                          {
-                            id: 'extend-30',
-                            label: 'Extend series +30d',
-                            icon: <CalendarDays className="h-4 w-4" />,
-                            onClick: () =>
-                              openPublishModal(
-                                'bulk',
-                                sc.route,
-                                addDaysYmd(sc.travel_date, 1)
-                              ),
-                          },
-                          {
-                            id: 'cancel-single',
-                            label: 'Only this: Cancel departure',
-                            icon: <Trash2 className="h-4 w-4" />,
-                            variant: 'danger' as const,
-                            onClick: () => void handleSeriesAction(sc, 'single', 'cancel'),
-                          },
-                          ...(sc.schedule_group_id
-                            ? [
-                                {
-                                  id: 'cancel-series',
-                                  label: 'This & future: Cancel series',
-                                  icon: <Trash2 className="h-4 w-4" />,
-                                  variant: 'danger' as const,
-                                  onClick: () =>
-                                    void handleSeriesAction(sc, 'future_series', 'cancel'),
                                 },
                               ]
                             : []),
@@ -2994,7 +3319,7 @@ export function OwnerBusRoutesManager({
                             </span>
                             <span>·</span>
                             <span className="font-mono font-bold text-[var(--ps-text)]">
-                              ₹{sc.fare_inr}/seat
+                              ₹{Number(sc.fare_inr || 0).toLocaleString('en-IN')}/seat
                             </span>
                             {sc.vehicle_reg_no && (
                               <>
@@ -3018,58 +3343,51 @@ export function OwnerBusRoutesManager({
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void openCounterSeatModal(sc, 'block')}
-                              data-testid={`bus-block-seats-btn-${sc.id}`}
-                              className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                            >
-                              <Lock className="h-3.5 w-3.5 shrink-0" />
-                              <span>Block Counter Seats</span>
-                            </button>
+                          {(rowTickets.length > 0 ||
+                            (stopCounts && (stopCounts.pickup > 0 || stopCounts.dropoff > 0))) && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {rowTickets.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    jumpToTicketsView(rowTickets[0]?.booking_code || '')
+                                  }
+                                  className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15 cursor-pointer"
+                                >
+                                  <Ticket className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    View {rowTickets.length}{' '}
+                                    {rowTickets.length === 1 ? 'Ticket' : 'Tickets'}
+                                  </span>
+                                </button>
+                              )}
 
-                            {rowTickets.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  jumpToTicketsView(rowTickets[0]?.booking_code || '')
-                                }
-                                className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/10 px-3 text-xs font-bold text-[var(--ps-accent)] hover:bg-[var(--ps-accent)]/15 cursor-pointer"
-                              >
-                                <Ticket className="h-3.5 w-3.5 shrink-0" />
-                                <span>
-                                  View {rowTickets.length}{' '}
-                                  {rowTickets.length === 1 ? 'Ticket' : 'Tickets'}
-                                </span>
-                              </button>
-                            )}
-
-                            {stopCounts && (stopCounts.pickup > 0 || stopCounts.dropoff > 0) && (
-                              <button
-                                type="button"
-                                data-testid={`open-dispatch-map-btn-${sc.id}`}
-                                onClick={() =>
-                                  setDispatchModalState({
-                                    scheduleId: sc.id,
-                                    leg: stopCounts.pickup > 0 ? 'pickup' : 'dropoff',
-                                  })
-                                }
-                                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-3 text-xs font-extrabold text-[var(--ps-accent)] hover:opacity-90 cursor-pointer"
-                              >
-                                <MapPin className="h-3.5 w-3.5 shrink-0" />
-                                <span>
-                                  {stopCounts.pickup > 0
-                                    ? `${stopCounts.pickup} Pickup${stopCounts.pickup === 1 ? '' : 's'}`
-                                    : ''}
-                                  {stopCounts.pickup > 0 && stopCounts.dropoff > 0 ? ' · ' : ''}
-                                  {stopCounts.dropoff > 0
-                                    ? `${stopCounts.dropoff} Drop${stopCounts.dropoff === 1 ? '' : 's'}`
-                                    : ''}
-                                </span>
-                              </button>
-                            )}
-                          </div>
+                              {stopCounts && (stopCounts.pickup > 0 || stopCounts.dropoff > 0) && (
+                                <button
+                                  type="button"
+                                  data-testid={`open-dispatch-map-btn-${sc.id}`}
+                                  onClick={() =>
+                                    setDispatchModalState({
+                                      scheduleId: sc.id,
+                                      leg: stopCounts.pickup > 0 ? 'pickup' : 'dropoff',
+                                    })
+                                  }
+                                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-accent)]/40 bg-[var(--ps-accent-soft)] px-3 text-xs font-extrabold text-[var(--ps-accent)] hover:opacity-90 cursor-pointer"
+                                >
+                                  <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    {stopCounts.pickup > 0
+                                      ? `${stopCounts.pickup} Pickup${stopCounts.pickup === 1 ? '' : 's'}`
+                                      : ''}
+                                    {stopCounts.pickup > 0 && stopCounts.dropoff > 0 ? ' · ' : ''}
+                                    {stopCounts.dropoff > 0
+                                      ? `${stopCounts.dropoff} Drop${stopCounts.dropoff === 1 ? '' : 's'}`
+                                      : ''}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          )}
 
                           {/* Future-date manual broadcast bar — revealed ONLY when explicitly selected via ••• */}
                           {!isTodayOrActive && showManualFutureBroadcast && canBroadcastStatus && (
@@ -3119,7 +3437,7 @@ export function OwnerBusRoutesManager({
 
           {filteredTickets.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-5 text-center text-xs text-[var(--ps-text-muted)]">
-              No bus ticket bookings found yet.
+              No active upcoming tickets yet. Check Archive &amp; History for past trip records.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -3127,18 +3445,33 @@ export function OwnerBusRoutesManager({
                 const badge = getTicketStatusPill(t.status);
                 const canBoard =
                   t.status === 'confirmed'; // v37d-part2c: unpaid (pending_payment) tickets cannot board
-                const matchedSch = schedules.find((s) => s.id === t.schedule_id);
-                const humanDate = formatHumanDepartureDate(
-                  t.travel_date || matchedSch?.travel_date
-                );
-                const depRaw = t.departure_time || matchedSch?.departure_time || '';
+                const matchedSch =
+                  schedules.find((s) => s.id === t.schedule_id) ||
+                  archivedSchedules.find((s) => s.id === t.schedule_id);
+                const matchedRt =
+                  routes.find((r) => r.id === (t.route_id || matchedSch?.route_id)) ||
+                  archivedRoutes.find((r) => r.id === (t.route_id || matchedSch?.route_id));
+                const dateIso = t.travel_date || t.travel_date_snapshot || matchedSch?.travel_date || '';
+                const humanDate = formatHumanDepartureDate(dateIso);
+                const depRaw = t.departure_time || t.departure_time_snapshot || matchedSch?.departure_time || '';
+                const originDestLabel =
+                  t.origin_city && t.destination_city
+                    ? `${t.origin_city} → ${t.destination_city}`
+                    : matchedRt?.origin_city && matchedRt?.destination_city
+                      ? `${matchedRt.origin_city} → ${matchedRt.destination_city}`
+                      : t.route_name || t.route_name_snapshot || '';
+                const reportMins = Number(matchedRt?.reporting_time_mins ?? 0);
+                const reportTime =
+                  depRaw && reportMins > 0
+                    ? addMinutesToClock(dateIso, depRaw, -reportMins).label12h
+                    : null;
                 return (
                   <div
                     key={t.id}
                     data-testid={`bus-manifest-row-${t.booking_code}`}
                     className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono text-xs font-black text-[var(--ps-accent)]">
                           {t.booking_code}
@@ -3154,18 +3487,27 @@ export function OwnerBusRoutesManager({
                           </span>
                         )}
                       </div>
+                      {(humanDate || depRaw || originDestLabel) && (
+                        <p className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--ps-text)]">
+                          {humanDate && <span>{humanDate}</span>}
+                          {humanDate && depRaw && <span aria-hidden="true">·</span>}
+                          {depRaw && <span>{formatClockTime12h(depRaw)}</span>}
+                          {(humanDate || depRaw) && originDestLabel && <span aria-hidden="true">·</span>}
+                          {originDestLabel && <span className="truncate max-w-[220px]">{originDestLabel}</span>}
+                        </p>
+                      )}
                       <p className="text-xs font-extrabold text-[var(--ps-text)]">
                         {t.passenger_name} · {t.passenger_phone}
                       </p>
-                      <p className="text-[11px] text-[var(--ps-text-muted)]">
-                        {humanDate ? `${humanDate}` : ''}
-                        {depRaw ? ` · ${formatClockTime12h(depRaw)}` : ''}
-                        {humanDate || depRaw ? ' · ' : ''}
+                      <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
                         Seats:{' '}
                         <strong className="font-mono text-[var(--ps-text)]">
                           {t.seat_numbers.join(', ')}
                         </strong>{' '}
-                        · Boarding: {t.boarding_point} · ₹{t.total_fare_inr}
+                        · Boarding: {t.boarding_point} ·{' '}
+                        <strong className="font-mono text-[var(--ps-text)]">
+                          ₹{Number(t.total_fare_inr || 0).toLocaleString('en-IN')}
+                        </strong>
                       </p>
                     </div>
 
@@ -3178,13 +3520,21 @@ export function OwnerBusRoutesManager({
                             boardingOtp: null,
                             routeName:
                               t.route_name ||
-                              routes.find((r) => r.id === (t.route_id || matchedSch?.route_id))?.route_name ||
+                              t.route_name_snapshot ||
+                              matchedRt?.route_name ||
                               'Scheduled Departure',
+                            originDest: originDestLabel || null,
                             vehicleTitle: t.operator_name || parentVehicle?.title || null,
-                            vehicleRegNo: matchedSch?.vehicle_reg_no || null,
+                            vehicleRegNo:
+                              t.vehicle_reg_no ||
+                              t.vehicle_reg_no_snapshot ||
+                              matchedSch?.vehicle_reg_no ||
+                              parentVehicle?.vehicle_reg_no ||
+                              null,
                             vehicleId: t.vehicle_listing_id || matchedSch?.vehicle_listing_id || null,
-                            travelDate: t.travel_date || matchedSch?.travel_date || '',
+                            travelDate: dateIso,
                             departureTime: depRaw ? formatClockTime12h(depRaw) : '',
+                            reportingTime: reportTime || null,
                             passengerName: t.passenger_name || null,
                             seats: Array.isArray(t.seat_numbers) ? t.seat_numbers : [],
                             boardingPoint: t.boarding_point || null,
@@ -3198,10 +3548,10 @@ export function OwnerBusRoutesManager({
                         }}
                         aria-label={`Print ticket stub for ${t.booking_code}`}
                         data-testid={`manifest-print-stub-${t.booking_code}`}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                       >
                         <Printer className="h-3.5 w-3.5 shrink-0" />
-                        <span className="hidden sm:inline">Stub</span>
+                        <span>Print Stub</span>
                       </button>
                       {canBoard ? (
                         <div className="flex items-center gap-2 shrink-0">
@@ -3246,7 +3596,13 @@ export function OwnerBusRoutesManager({
                       ) : (
                         <span className="text-[11px] font-bold text-[var(--ps-text-muted)]">
                           {t.status === 'boarded' && t.boarded_at
-                            ? `Boarded at ${new Date(t.boarded_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+                            ? `Boarded ${new Date(t.boarded_at).toLocaleString('en-IN', {
+                                day: 'numeric',
+                                month: 'short',
+                                hour: 'numeric',
+                                minute: '2-digit',
+                                timeZone: 'Asia/Kolkata',
+                              })}`
                             : badge.label}
                         </span>
                       )}
@@ -4883,6 +5239,137 @@ export function OwnerBusRoutesManager({
         onClose={() => setDispatchModalState(null)}
         onStatusChanged={() => void loadBusOperations()}
       />
+
+      <ExtendRouteScheduleModal
+        open={Boolean(extendModalState)}
+        onClose={() => setExtendModalState(null)}
+        route={extendModalState?.route || null}
+        returnRoute={extendModalState?.returnRoute || null}
+        schedules={schedules}
+        onExtended={(msg) => {
+          emitNotice('success', msg);
+          void loadBusOperations();
+        }}
+      />
+
+      <ArchiveHistoryModal
+        open={archiveModalOpen}
+        onClose={() => setArchiveModalOpen(false)}
+        archivedSchedules={archivedSchedules}
+        archivedRoutes={archivedRoutes}
+        tickets={tickets}
+        vehicleTitle={parentVehicle?.title || listingTitle || null}
+        isStaffMode={isStaffMode}
+        restoringRouteId={restoringRouteId}
+        onRestoreRoute={(rt) => void handleRestoreRoute(rt)}
+        onPrintStub={(stub) => setPrintStub(stub)}
+      />
+
+      {isHydrated &&
+        seriesScopeDialog &&
+        createPortal(
+          <AnimatePresence>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                seriesScopeDialog.action === 'cancel'
+                  ? 'Cancel departure scope'
+                  : 'Shift delay buffer scope'
+              }
+              data-testid="series-scope-dialog"
+              className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center p-0 sm:p-4"
+            >
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setSeriesScopeDialog(null)}
+                className="absolute inset-0 bg-black/55 backdrop-blur-xs"
+              />
+              <motion.div
+                initial={{ opacity: 0, y: 20, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 20, scale: 0.98 }}
+                transition={{ duration: 0.16 }}
+                className="relative z-10 w-full max-w-sm rounded-t-2xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-2xl space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-[var(--ps-text)]">
+                      {seriesScopeDialog.action === 'cancel'
+                        ? 'Cancel Departure'
+                        : 'Shift Delay Buffer (+30m)'}
+                    </h4>
+                    <p className="text-xs text-[var(--ps-text-muted)] mt-0.5">
+                      Apply to only{' '}
+                      <strong className="text-[var(--ps-text)]">
+                        {formatHumanDepartureDate(seriesScopeDialog.schedule.travel_date)}
+                      </strong>{' '}
+                      or this and all future trips in the series?
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSeriesScopeDialog(null)}
+                    aria-label="Close scope dialog"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] text-[var(--ps-text-muted)] cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    data-testid="scope-single-btn"
+                    onClick={() => {
+                      const { schedule, action } = seriesScopeDialog;
+                      setSeriesScopeDialog(null);
+                      if (action === 'cancel') {
+                        void handleSeriesAction(schedule, 'single', 'cancel');
+                      } else {
+                        void handleSeriesAction(schedule, 'single', 'shift_buffer', {
+                          delay_buffer_mins: Number(schedule.delay_buffer_mins || 0) + 30,
+                        });
+                      }
+                    }}
+                    className={`w-full min-h-[44px] rounded-xl border px-3 text-xs font-extrabold cursor-pointer ${
+                      seriesScopeDialog.action === 'cancel'
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+                    }`}
+                  >
+                    Only this trip
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="scope-future-series-btn"
+                    onClick={() => {
+                      const { schedule, action } = seriesScopeDialog;
+                      setSeriesScopeDialog(null);
+                      if (action === 'cancel') {
+                        void handleSeriesAction(schedule, 'future_series', 'cancel');
+                      } else {
+                        void handleSeriesAction(schedule, 'future_series', 'shift_buffer', {
+                          delay_buffer_mins: Number(schedule.delay_buffer_mins || 0) + 30,
+                        });
+                      }
+                    }}
+                    className={`w-full min-h-[44px] rounded-xl px-3 text-xs font-extrabold cursor-pointer ${
+                      seriesScopeDialog.action === 'cancel'
+                        ? 'bg-rose-600 text-white hover:bg-rose-700'
+                        : 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    }`}
+                  >
+                    This &amp; future in series
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 }

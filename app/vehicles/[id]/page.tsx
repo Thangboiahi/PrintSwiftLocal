@@ -474,12 +474,14 @@ export default async function VehicleDetailPage({ params }: VehiclePageProps) {
       .from('bus_routes')
       .select('*')
       .eq('vehicle_listing_id', rawVehicle.id)
-      .eq('is_active', true),
+      .eq('is_active', true)
+      .is('archived_at', null),
     db
       .from('bus_schedules')
       .select('*, bus_routes!inner(*)')
       .eq('vehicle_listing_id', rawVehicle.id)
       .in('status', ['scheduled', 'boarding'])
+      .is('archived_at', null)
       .gte('travel_date', todayIstYmd)
       .order('travel_date', { ascending: true })
       .order('departure_time', { ascending: true })

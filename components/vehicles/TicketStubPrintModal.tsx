@@ -11,6 +11,7 @@ export interface TicketStubData {
   ticketCode: string;
   boardingOtp?: string | null;
   routeName: string;
+  originDest?: string | null;
   vehicleTitle?: string | null;
   vehicleRegNo?: string | null;
   vehicleId?: string | null;
@@ -32,6 +33,40 @@ export interface TicketStubData {
   paidInr: number;
   dueInr?: number;
   paymentLabel?: string | null;
+}
+
+function formatStubDate(raw: string | null | undefined): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const dt = new Date(`${s}T00:00:00+05:30`);
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.toLocaleDateString('en-IN', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'Asia/Kolkata',
+      });
+    }
+  }
+  return s;
+}
+
+function formatStubTime(raw: string | null | undefined): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const m = s.match(/^(\d{1,2}):(\d{2})/);
+  if (m) {
+    let h = Number(m[1]);
+    const min = m[2];
+    if (Number.isFinite(h)) {
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      return `${h}:${min} ${ampm}`;
+    }
+  }
+  return s;
 }
 
 export function TicketStubPrintModal({
@@ -114,6 +149,29 @@ export function TicketStubPrintModal({
       ? Math.max(0, ticket.dueInr)
       : Math.max(0, ticket.totalFareInr - ticket.paidInr);
 
+  const displayRoute = (ticket.originDest || ticket.routeName || '').trim() || 'Scheduled Route';
+  const rawVehicleTitle = (ticket.vehicleTitle || '').trim();
+  const displayReg = (ticket.vehicleRegNo || '').trim();
+  const normRoute = displayRoute.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normVeh = rawVehicleTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const showVehicleLine = Boolean(displayReg) || (Boolean(rawVehicleTitle) && normVeh !== normRoute);
+  const vehicleLabel =
+    rawVehicleTitle && displayReg && normVeh !== normRoute
+      ? `${rawVehicleTitle} · ${displayReg}`
+      : displayReg
+        ? rawVehicleTitle && normVeh !== normRoute
+          ? `${rawVehicleTitle} · ${displayReg}`
+          : `Vehicle: ${displayReg}`
+        : rawVehicleTitle;
+
+  const formattedDate = formatStubDate(ticket.travelDate) || 'Date Pending';
+  const formattedTime = formatStubTime(ticket.departureTime);
+  const formattedReport = formatStubTime(ticket.reportingTime);
+  const pageRule =
+    paperWidth === '58mm'
+      ? '@page { size: 58mm auto; margin: 1.5mm; }'
+      : '@page { size: 80mm auto; margin: 2mm; }';
+
   return createPortal(
     <AnimatePresence>
       {open && (
@@ -126,6 +184,13 @@ export function TicketStubPrintModal({
         >
           <style>{`
             @media print {
+              ${pageRule}
+              html, body {
+                width: ${paperWidth} !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                background: #ffffff !important;
+              }
               body * { visibility: hidden !important; }
               #dd-ticket-stub-printable, #dd-ticket-stub-printable * {
                 visibility: visible !important;
@@ -135,12 +200,15 @@ export function TicketStubPrintModal({
                 left: 0 !important;
                 top: 0 !important;
                 width: ${paperWidth} !important;
+                max-width: ${paperWidth} !important;
                 margin: 0 !important;
-                padding: 8px !important;
+                padding: ${paperWidth === '58mm' ? '4px' : '8px'} !important;
                 border: none !important;
                 box-shadow: none !important;
                 background: #ffffff !important;
                 color: #000000 !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
               }
             }
           `}</style>
@@ -194,6 +262,7 @@ export function TicketStubPrintModal({
             <div className="flex-1 overflow-y-auto overscroll-contain p-4 bg-[var(--ps-bg)] flex justify-center">
               <div
                 id="dd-ticket-stub-printable"
+                data-paper-width={paperWidth}
                 style={{ width: paperWidth === '58mm' ? '220px' : '302px' }}
                 className="rounded-xl border border-dashed border-slate-400 bg-white p-3.5 text-slate-900 font-mono text-[11px] leading-snug space-y-2 shadow-sm"
               >
@@ -208,19 +277,22 @@ export function TicketStubPrintModal({
                 </div>
 
                 <div className="space-y-1 border-b border-dashed border-slate-400 pb-2">
-                  <p className="font-extrabold text-[12px] leading-tight">{ticket.routeName}</p>
-                  {ticket.vehicleTitle && (
-                    <p>
-                      {ticket.vehicleTitle}
-                      {ticket.vehicleRegNo ? ` · ${ticket.vehicleRegNo}` : ''}
+                  <p className="font-extrabold text-[12px] leading-tight">
+                    Route: {displayRoute}
+                  </p>
+                  {showVehicleLine && (
+                    <p className="text-[10px] font-semibold text-slate-700">
+                      {vehicleLabel}
                     </p>
                   )}
-                  <div className="flex justify-between gap-2">
-                    <span>Date: {ticket.travelDate}</span>
-                    <span className="font-bold">{ticket.departureTime}</span>
+                  <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
+                    <span>
+                      Date: <span className="font-bold">{formattedDate}</span>
+                      {formattedTime ? <span className="font-bold"> · {formattedTime}</span> : null}
+                    </span>
                   </div>
-                  {ticket.reportingTime && (
-                    <p className="text-[10px]">Reporting: {ticket.reportingTime}</p>
+                  {formattedReport && (
+                    <p className="text-[10px] text-slate-700">Report: {formattedReport}</p>
                   )}
                 </div>
 
