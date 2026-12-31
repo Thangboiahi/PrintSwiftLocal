@@ -212,6 +212,7 @@ export function PublishDepartureModal({
   routes,
   schedules,
   parentVehicle,
+  vehicleListingId,
   delegatedDrivers = [],
   todayYmd,
   onNotify,
@@ -730,6 +731,7 @@ export function PublishDepartureModal({
               selectedRoute.custom_pickup_enabled && pausePickupForBatch ? false : null,
             p_custom_dropoff_enabled:
               selectedRoute.custom_dropoff_enabled && pauseDropoffForBatch ? false : null,
+            p_vehicle_listing_id: vehicleListingId || selectedRoute.vehicle_listing_id || null,
           });
           if (error) throw error;
           const r = (data || {}) as Record<string, number>;
@@ -769,6 +771,7 @@ export function PublishDepartureModal({
             selectedRoute.custom_pickup_enabled && pausePickupForBatch ? false : null,
           p_custom_dropoff_enabled:
             selectedRoute.custom_dropoff_enabled && pauseDropoffForBatch ? false : null,
+          p_vehicle_listing_id: vehicleListingId || selectedRoute.vehicle_listing_id || null,
         });
         if (error) throw error;
 

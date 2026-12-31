@@ -33,12 +33,15 @@ export type BusTicketStatus =
 export type SeatPricingMode = 'per_seat' | 'per_person';
 export type SeatMatrixCellType = 'seat' | 'pathway' | 'driver';
 
+import type { SeatTier, TierFaresMap } from '@/lib/vehicles/seat-pricing';
+
 export interface SeatMatrixCell {
   row: number;
   col: number;
   cell_type: SeatMatrixCellType;
   seat_label: string;
   price_inr: number;
+  tier?: SeatTier | null;
 }
 
 export type ListingBookingMode =
@@ -107,7 +110,7 @@ export interface BusRoutePoint {
   landmark?: string;
 }
 
-/** v40y: Ordered intermediate stop between origin_city and destination_city */
+/** v40y/v43a: Ordered intermediate stop between origin_city and destination_city */
 export interface BusRouteWaypoint {
   stop_name: string;
   locality?: string | null;
@@ -116,6 +119,8 @@ export interface BusRouteWaypoint {
   boarding_allowed: boolean;
   dropping_allowed: boolean;
   segment_fare_from_origin_inr?: number | null;
+  lat?: number | null;
+  lng?: number | null;
 }
 
 export interface OrderedRouteStop {
@@ -128,10 +133,27 @@ export interface OrderedRouteStop {
   boarding_allowed: boolean;
   dropping_allowed: boolean;
   segment_fare_from_origin_inr: number | null;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+export interface VehicleRouteAssignmentRecord {
+  id: string;
+  vehicle_listing_id: string;
+  route_id: string;
+  owner_id: string;
+  fare_override_inr: number | null;
+  tier_fares_override_json: TierFaresMap;
+  seat_price_overrides_json: Record<string, number>;
+  duration_override_mins: number | null;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface BusRouteRecord {
   id: string;
+  owner_id?: string | null;
   listing_id?: string | null;
   vehicle_listing_id?: string | null;
   hub_id: string | null;
@@ -151,6 +173,14 @@ export interface BusRouteRecord {
   seat_matrix_rows?: number;
   seat_matrix_cols?: number;
   seat_matrix_json?: SeatMatrixCell[];
+  /** v43a: Route-level tier fares & cached map geometry */
+  tier_fares_json?: TierFaresMap;
+  origin_lat?: number | null;
+  origin_lng?: number | null;
+  destination_lat?: number | null;
+  destination_lng?: number | null;
+  route_polyline?: string | null;
+  route_distance_km?: number | null;
   total_seats: number;
   base_fare_inr: number;
   estimated_duration_mins: number | null;
@@ -212,6 +242,9 @@ export interface BusRouteRecord {
   vehicle_thumbnail_url?: string | null;
   vehicle_category_id?: string | null;
   vehicle_subcategory_id?: string | null;
+  // v43a hydrated M:N assignment context
+  assignment?: VehicleRouteAssignmentRecord | null;
+  assigned_vehicle_count?: number;
 }
 
 export interface BusScheduleRecord {
@@ -258,6 +291,8 @@ export interface BusScheduleRecord {
   custom_dropoff_enabled?: boolean;
   custom_dropoff_fee_inr?: number;
   custom_dropoff_fee_mode?: 'per_booking' | 'per_seat';
+  // v43a cached route geometry snapshot
+  route_polyline_snapshot?: string | null;
   // v42p archive fields
   archived_at?: string | null;
   archive_reason?: string | null;
@@ -643,6 +678,8 @@ export function normalizeBusRouteWaypoints(raw: unknown): BusRouteWaypoint[] {
       String(obj.segment_fare_from_origin_inr).trim() !== ''
         ? Number(obj.segment_fare_from_origin_inr)
         : null;
+    const rawLat = obj.lat !== undefined && obj.lat !== null && String(obj.lat).trim() !== '' ? Number(obj.lat) : null;
+    const rawLng = obj.lng !== undefined && obj.lng !== null && String(obj.lng).trim() !== '' ? Number(obj.lng) : null;
     out.push({
       stop_name: stopName,
       locality: obj.locality ? String(obj.locality).trim() || null : null,
@@ -652,6 +689,8 @@ export function normalizeBusRouteWaypoints(raw: unknown): BusRouteWaypoint[] {
       dropping_allowed: obj.dropping_allowed !== false,
       segment_fare_from_origin_inr:
         rawSeg !== null && Number.isFinite(rawSeg) && rawSeg >= 0 ? Math.round(rawSeg) : null,
+      lat: rawLat !== null && Number.isFinite(rawLat) ? rawLat : null,
+      lng: rawLng !== null && Number.isFinite(rawLng) ? rawLng : null,
     });
   }
   return out;
@@ -1133,6 +1172,17 @@ export function normalizeSeatMatrix(
       rawType === 'pathway' || rawType === 'driver' ? rawType : 'seat';
     const rawLabel = String(obj.seat_label ?? '').trim();
     const rawPrice = Number(obj.price_inr);
+    const rawTier = typeof obj.tier === 'string' ? obj.tier.trim().toLowerCase() : null;
+    const validTier: SeatTier | null =
+      cellType === 'seat' &&
+      rawTier &&
+      (['standard', 'front', 'window', 'sleeper', 'vip'] as const).includes(rawTier as SeatTier)
+        ? (rawTier as SeatTier)
+        : cellType === 'seat'
+          ? row === 0
+            ? 'front'
+            : 'standard'
+          : null;
     out.push({
       row,
       col,
@@ -1149,6 +1199,7 @@ export function normalizeSeatMatrix(
             ? Math.round(rawPrice)
             : fare
           : 0,
+      tier: validTier,
     });
   }
   return out;

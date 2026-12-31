@@ -43,6 +43,11 @@ import { useAuth } from '@/lib/store';
 import { supabase } from '@/lib/supabase/client';
 import type { PaymentIntentRecord } from '@/lib/payments/types';
 import {
+  getActiveTiersFromCells,
+  normalizeSeatTier,
+  SEAT_TIER_META,
+} from '@/lib/vehicles/seat-pricing';
+import {
   BUS_SEAT_LAYOUT_LABELS,
   BUS_VEHICLE_CATEGORY_LABELS,
   buildBusSeatLayoutGrid,
@@ -999,6 +1004,42 @@ export function BusSeatBookingModal({
                           </span>
                         </div>
 
+                        {/* v43a: Resolved Seat Tier Legend Strip */}
+                        {customMatrixInfo && (() => {
+                          const seatCells = Array.from(customMatrixInfo.byCoord.values()).filter(
+                            (c) => c.cell_type === 'seat'
+                          );
+                          const tiers = getActiveTiersFromCells(seatCells);
+                          if (tiers.length <= 1) return null;
+                          return (
+                            <div
+                              data-testid="bus-seat-tier-legend"
+                              className="flex flex-wrap items-center gap-1.5"
+                            >
+                              {tiers.map((tier) => {
+                                const meta = SEAT_TIER_META[tier];
+                                const prices = seatCells
+                                  .filter((c) => normalizeSeatTier(c.tier) === tier)
+                                  .map((c) =>
+                                    Number.isFinite(c.price_inr) && c.price_inr >= 0
+                                      ? c.price_inr
+                                      : farePerSeat
+                                  );
+                                const minP = prices.length ? Math.min(...prices) : farePerSeat;
+                                return (
+                                  <span
+                                    key={tier}
+                                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums ${meta.badgeClass}`}
+                                  >
+                                    <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                                    {meta.label} · ₹{minP}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+
                         {/* Cabin Frame */}
                         <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-2 overflow-x-auto">
                           {isLoadingSeats ? (
@@ -1044,6 +1085,8 @@ export function BusSeatBookingModal({
 
                                   const seatLabel = cell.seat_label.trim();
                                   const seatNo = seatLabel.toUpperCase();
+                                  const seatTier = normalizeSeatTier(cell.tier);
+                                  const tierMeta = SEAT_TIER_META[seatTier];
                                   const seatPrice =
                                     Number.isFinite(cell.price_inr) && cell.price_inr >= 0
                                       ? cell.price_inr
@@ -1060,14 +1103,15 @@ export function BusSeatBookingModal({
                                       disabled={disabled}
                                       onClick={() => toggleSeat(seatNo)}
                                       data-testid={`bus-seat-${seatNo}`}
+                                      data-seat-tier={seatTier}
                                       title={
                                         isBooked
-                                          ? `Seat ${seatLabel} — Booked`
+                                          ? `Seat ${seatLabel} (${tierMeta.label}) — Booked`
                                           : isHeld
-                                            ? `Seat ${seatLabel} — Held at Counter`
-                                            : `Seat ${seatLabel} — ₹${seatPrice}`
+                                            ? `Seat ${seatLabel} (${tierMeta.label}) — Held at Counter`
+                                            : `Seat ${seatLabel} (${tierMeta.label}) — ₹${seatPrice}`
                                       }
-                                      className={`min-h-[50px] rounded-xl border px-1 py-1 text-xs font-extrabold transition-all flex flex-col items-center justify-center leading-none gap-0.5 ${
+                                      className={`min-h-[54px] rounded-xl border px-1 py-1 text-xs font-extrabold transition-all flex flex-col items-center justify-center leading-none gap-0.5 ${
                                         isSelected
                                           ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-xs cursor-pointer'
                                           : isHeld
@@ -1089,6 +1133,17 @@ export function BusSeatBookingModal({
                                       >
                                         ₹{seatPrice}
                                       </span>
+                                      {seatTier !== 'standard' && (
+                                        <span
+                                          className={`text-[8px] font-bold uppercase tracking-wide ${
+                                            isSelected
+                                              ? 'text-[var(--ps-accent-fg)]/80'
+                                              : 'text-[var(--ps-accent)]'
+                                          }`}
+                                        >
+                                          {tierMeta.shortLabel}
+                                        </span>
+                                      )}
                                     </button>
                                   );
                                 })

@@ -565,7 +565,35 @@ export function VehicleFleetCalendarManager({
     setFixedTokenInr(
       row.fixed_token_inr != null ? String(row.fixed_token_inr) : '200'
     );
-    setSeatLayout(parseSeatLayout(row.seat_layout_json));
+    const parsedLayout = parseSeatLayout(row.seat_layout_json);
+    const vRow = row as unknown as {
+      seat_matrix_rows?: number | null;
+      seat_matrix_cols?: number | null;
+      seat_matrix_json?: Array<{
+        row: number;
+        col: number;
+        cell_type: 'seat' | 'pathway' | 'driver';
+        seat_label: string;
+        price_inr?: number;
+        tier?: 'standard' | 'front' | 'window' | 'sleeper' | 'vip' | null;
+      }> | null;
+    };
+    if (parsedLayout) {
+      setSeatLayout(parsedLayout);
+    } else if (Array.isArray(vRow.seat_matrix_json) && vRow.seat_matrix_json.length > 0) {
+      const mRows = Math.max(1, Number(vRow.seat_matrix_rows) || Math.max(...vRow.seat_matrix_json.map((c) => c.row + 1)));
+      const mCols = Math.max(1, Number(vRow.seat_matrix_cols) || Math.max(...vRow.seat_matrix_json.map((c) => c.col + 1)));
+      setSeatLayout(
+        matrixCellsToSeatLayout(
+          mRows,
+          mCols,
+          vRow.seat_matrix_json.map((c) => ({ ...c, price_inr: Number(c.price_inr) || 0 })),
+          'custom'
+        )
+      );
+    } else {
+      setSeatLayout(null);
+    }
     setAllowPndEnlistment(row.allow_pnd_enlistment === true);
     setLinkedListingId(row.linked_listing_id || '');
     setSelectedCategoryId(
@@ -1728,6 +1756,15 @@ export function VehicleFleetCalendarManager({
             ? Math.round(parsedTokenInr)
             : null,
         seat_layout_json: seatLayout,
+        seat_matrix_rows: seatMatrixModel.rows,
+        seat_matrix_cols: seatMatrixModel.cols,
+        seat_matrix_json: seatMatrixModel.cells.map((c) => ({
+          row: c.row,
+          col: c.col,
+          cell_type: c.cell_type,
+          seat_label: c.cell_type === 'seat' ? c.seat_label : '',
+          tier: c.cell_type === 'seat' ? (c.tier || (c.row === 0 ? 'front' : 'standard')) : null,
+        })),
         allow_pnd_enlistment:
           allowPndEnlistment && !isBusCategory,
         linked_listing_id: linkedListingId || null,
@@ -3483,7 +3520,7 @@ export function VehicleFleetCalendarManager({
                 {(unifiedMode === 'intercity_scheduled' || unifiedMode === 'both') && (
                   <div data-testid="fleet-seat-matrix-section" className="space-y-2.5">
                     <SeatMatrixBuilder
-                      mode="vehicle"
+                      mode="vehicle_layout"
                       pricingMode="per_seat"
                       onPricingModeChange={() => {}}
                       rows={seatMatrixModel.rows}

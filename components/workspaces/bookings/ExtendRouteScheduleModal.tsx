@@ -68,6 +68,7 @@ export interface ExtendRouteScheduleModalProps {
   route: BusRouteRecord | null;
   returnRoute: BusRouteRecord | null;
   schedules: BusScheduleRecord[];
+  vehicleListingId?: string | null;
   onExtended: (message: string) => void;
 }
 
@@ -77,6 +78,7 @@ export function ExtendRouteScheduleModal({
   route,
   returnRoute,
   schedules,
+  vehicleListingId,
   onExtended,
 }: ExtendRouteScheduleModalProps) {
   const [extendDays, setExtendDays] = useState<number>(14);
@@ -196,6 +198,7 @@ export function ExtendRouteScheduleModal({
         p_return_departure_time: hasLinkedReturn && includeReturn ? returnTime : null,
         p_return_day_offset: hasLinkedReturn && includeReturn ? returnDayOffset : null,
         p_skip_dates: [],
+        p_vehicle_listing_id: vehicleListingId || route.vehicle_listing_id || null,
       });
       if (error) {
         setErrorMsg(error.message || 'Could not extend route schedule.');

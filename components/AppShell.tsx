@@ -103,6 +103,16 @@ const DiscoveryWorkspace = dynamic(
   }
 );
 
+const RoutePreviewOverlay = dynamic(
+  () =>
+    loadWithChunkRetry(() =>
+      import('@/components/discovery/RoutePreviewOverlay').then((m) => ({
+        default: m.RoutePreviewOverlay,
+      }))
+    ),
+  { ssr: false }
+);
+
 const AuthModal = dynamic(
   () =>
     loadWithChunkRetry(() =>
@@ -875,6 +885,9 @@ function AppShellInner({
                 headerHeight={topChromeHeight}
                 isHeaderHidden={isHeaderHidden}
               />
+              <React.Suspense fallback={null}>
+                <RoutePreviewOverlay />
+              </React.Suspense>
             </div>
           )}
 

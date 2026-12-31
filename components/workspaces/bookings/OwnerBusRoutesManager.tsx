@@ -110,6 +110,9 @@ import {
   SeatMatrixBuilder,
   findDuplicateSeatLabels,
 } from '@/components/workspaces/bookings/SeatMatrixBuilder';
+import { RouteInteractiveMapBuilder } from '@/components/workspaces/bookings/RouteInteractiveMapBuilder';
+import { type TierFaresMap } from '@/lib/vehicles/seat-pricing';
+import type { VehicleRouteAssignmentRecord } from '@/lib/bookings/bus-types';
 import { isRealHubUuid } from '@/lib/config/types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { guardWrite } from '@/lib/supabase/write-guard';
@@ -267,14 +270,38 @@ export function OwnerBusRoutesManager({
   const departuresSectionRef = useRef<HTMLElement | null>(null);
   const [parentVehicle, setParentVehicle] = useState<{
     id: string;
+    owner_id?: string | null;
     title: string;
     vehicle_reg_no: string | null;
     vehicle_category: string | null;
     stand_locality: string | null;
     features: string[];
     seat_layout_json: SeatLayout | null;
+    seat_matrix_rows?: number;
+    seat_matrix_cols?: number;
+    seat_matrix_json?: SeatMatrixCell[];
     total_seats: number;
   } | null>(null);
+  const [ownerVehicles, setOwnerVehicles] = useState<
+    Array<{ id: string; title: string; vehicle_reg_no: string | null; total_seats: number; seat_matrix_json: SeatMatrixCell[] }>
+  >([]);
+  const [libraryRoutes, setLibraryRoutes] = useState<BusRouteRecord[]>([]);
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [assignSelectedRouteId, setAssignSelectedRouteId] = useState('');
+  const [assignIncludeReturn, setAssignIncludeReturn] = useState(true);
+  const [assignFareOverride, setAssignFareOverride] = useState('');
+  const [assignDurationOverride, setAssignDurationOverride] = useState('');
+  const [isAssigningRoute, setIsAssigningRoute] = useState(false);
+  const [overrideModalRoute, setOverrideModalRoute] = useState<BusRouteRecord | null>(null);
+  const [overrideFareInr, setOverrideFareInr] = useState('');
+  const [overrideDurationMins, setOverrideDurationMins] = useState('');
+  const [overrideTierFares, setOverrideTierFares] = useState<TierFaresMap>({});
+  const [overrideSeatPrices, setOverrideSeatPrices] = useState<Record<string, number>>({});
+  const [isSavingOverride, setIsSavingOverride] = useState(false);
+  const [swapModalSchedule, setSwapModalSchedule] = useState<BusScheduleRecord | null>(null);
+  const [swapTargetVehicleId, setSwapTargetVehicleId] = useState('');
+  const [swapScope, setSwapScope] = useState<'single' | 'future_series'>('single');
+  const [isSwappingVehicle, setIsSwappingVehicle] = useState(false);
   const [delegatedDrivers, setDelegatedDrivers] = useState<DelegatedDriverOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [migrationMissing, setMigrationMissing] = useState(false);
@@ -367,6 +394,13 @@ export function OwnerBusRoutesManager({
     custom_dropoff_fee_mode: 'per_booking' | 'per_seat';
     custom_dropoff_radius_km: string;
     custom_dropoff_area_note: string;
+    tier_fares_json: TierFaresMap;
+    origin_lat: number | null;
+    origin_lng: number | null;
+    destination_lat: number | null;
+    destination_lng: number | null;
+    route_polyline: string | null;
+    route_distance_km: number | null;
     amenities: string[];
     is_active: boolean;
   }>(() => {
@@ -407,6 +441,13 @@ export function OwnerBusRoutesManager({
       custom_dropoff_fee_mode: 'per_booking',
       custom_dropoff_radius_km: '',
       custom_dropoff_area_note: '',
+      tier_fares_json: {},
+      origin_lat: null,
+      origin_lng: null,
+      destination_lat: null,
+      destination_lng: null,
+      route_polyline: null,
+      route_distance_km: null,
       amenities: [],
       is_active: true,
     };
@@ -498,7 +539,7 @@ export function OwnerBusRoutesManager({
         }
       }
 
-      const [routesRes, schedRes, archSchedRes, ticketsRes, parentVehRes, delegRes] = await Promise.all([
+      const [routesRes, schedRes, archSchedRes, ticketsRes, parentVehRes, delegRes, assignRes] = await Promise.all([
         supabase
           .from('bus_routes')
           .select('*')
@@ -530,7 +571,7 @@ export function OwnerBusRoutesManager({
         vehicleListingId
           ? supabase
               .from('vehicle_listings')
-              .select('id, title, vehicle_reg_no, vehicle_category, stand_locality, features, seat_layout_json, total_seats')
+              .select('id, owner_id, title, vehicle_reg_no, vehicle_category, stand_locality, features, seat_layout_json, seat_matrix_rows, seat_matrix_cols, seat_matrix_json, total_seats')
               .eq('id', vehicleListingId)
               .maybeSingle()
           : Promise.resolve({ data: null }),
@@ -540,6 +581,13 @@ export function OwnerBusRoutesManager({
               .select('staff_id, staff_name, staff_email, status')
               .eq(vehicleListingId ? 'vehicle_listing_id' : 'listing_id', vehicleListingId || listingId || '')
               .in('status', ['active', 'accepted'])
+          : Promise.resolve({ data: [] }),
+        vehicleListingId
+          ? supabase
+              .from('vehicle_route_assignments')
+              .select('*')
+              .eq('vehicle_listing_id', vehicleListingId)
+              .eq('is_active', true)
           : Promise.resolve({ data: [] }),
       ]);
 
@@ -556,16 +604,22 @@ export function OwnerBusRoutesManager({
           }))
       );
 
+      let resolvedOwnerId: string | null = null;
       if (parentVehRes?.data) {
         const pv = parentVehRes.data as Record<string, unknown>;
+        resolvedOwnerId = pv.owner_id ? String(pv.owner_id) : null;
         setParentVehicle({
           id: String(pv.id),
+          owner_id: resolvedOwnerId,
           title: String(pv.title || listingTitle),
           vehicle_reg_no: pv.vehicle_reg_no ? String(pv.vehicle_reg_no) : null,
           vehicle_category: pv.vehicle_category ? String(pv.vehicle_category) : null,
           stand_locality: pv.stand_locality ? String(pv.stand_locality) : null,
           features: Array.isArray(pv.features) ? pv.features.map(String) : [],
           seat_layout_json: parseSeatLayout(pv.seat_layout_json),
+          seat_matrix_rows: Number(pv.seat_matrix_rows || 0),
+          seat_matrix_cols: Number(pv.seat_matrix_cols || 0),
+          seat_matrix_json: normalizeSeatMatrix(pv.seat_matrix_json, 0),
           total_seats: Number(pv.total_seats || 0),
         });
       } else {
@@ -585,9 +639,99 @@ export function OwnerBusRoutesManager({
         return;
       }
 
-      const routeList: BusRouteRecord[] = (
-        (routesRes.data || []) as Array<Record<string, unknown>>
-      ).map((r) => {
+      const assignmentRows = Array.isArray(assignRes?.data)
+        ? (assignRes.data as unknown as VehicleRouteAssignmentRecord[])
+        : [];
+      const assignByRouteId = new Map<string, VehicleRouteAssignmentRecord>();
+      for (const a of assignmentRows) {
+        assignByRouteId.set(String(a.route_id), a);
+      }
+
+      // Fetch owner-scoped library routes & sibling vehicles for M:N assignment + swap modal
+      let rawRouteRows = (routesRes.data || []) as Array<Record<string, unknown>>;
+      const sharedCountMap = new Map<string, number>();
+      if (resolvedOwnerId && !isStaffMode) {
+        const [allOwnerRoutesRes, allOwnerAssignRes, allOwnerVehRes] = await Promise.all([
+          supabase
+            .from('bus_routes')
+            .select('*')
+            .eq('owner_id', resolvedOwnerId)
+            .is('archived_at', null)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('vehicle_route_assignments')
+            .select('route_id, vehicle_listing_id')
+            .eq('owner_id', resolvedOwnerId)
+            .eq('is_active', true),
+          supabase
+            .from('vehicle_listings')
+            .select('id, title, vehicle_reg_no, total_seats, seat_matrix_json')
+            .eq('owner_id', resolvedOwnerId)
+            .order('title', { ascending: true }),
+        ]);
+
+        if (Array.isArray(allOwnerAssignRes?.data)) {
+          for (const row of allOwnerAssignRes.data as Array<{ route_id: string }>) {
+            const rid = String(row.route_id);
+            sharedCountMap.set(rid, (sharedCountMap.get(rid) || 0) + 1);
+          }
+        }
+        if (Array.isArray(allOwnerVehRes?.data)) {
+          setOwnerVehicles(
+            (allOwnerVehRes.data as Array<Record<string, unknown>>).map((v) => ({
+              id: String(v.id),
+              title: String(v.title || 'Vehicle'),
+              vehicle_reg_no: v.vehicle_reg_no ? String(v.vehicle_reg_no) : null,
+              total_seats: Number(v.total_seats || 0),
+              seat_matrix_json: normalizeSeatMatrix(v.seat_matrix_json, 0),
+            }))
+          );
+        }
+
+        const ownerAllRoutes = (allOwnerRoutesRes?.data || []) as Array<Record<string, unknown>>;
+        const mergedMap = new Map<string, Record<string, unknown>>();
+        for (const r of rawRouteRows) mergedMap.set(String(r.id), r);
+        for (const r of ownerAllRoutes) {
+          const rid = String(r.id);
+          if (assignByRouteId.has(rid) && !mergedMap.has(rid)) {
+            mergedMap.set(rid, r);
+          }
+        }
+        rawRouteRows = Array.from(mergedMap.values());
+
+        const mappedLibrary: BusRouteRecord[] = ownerAllRoutes.map((r) => ({
+          id: String(r.id),
+          owner_id: r.owner_id ? String(r.owner_id) : null,
+          listing_id: r.listing_id ? String(r.listing_id) : null,
+          vehicle_listing_id: r.vehicle_listing_id ? String(r.vehicle_listing_id) : null,
+          hub_id: r.hub_id ? String(r.hub_id) : null,
+          route_name: String(r.route_name || ''),
+          origin_city: String(r.origin_city || ''),
+          destination_city: String(r.destination_city || ''),
+          boarding_points: normalizeBusRoutePoints(r.boarding_points),
+          dropping_points: normalizeBusRoutePoints(r.dropping_points),
+          waypoints: normalizeBusRouteWaypoints(r.waypoints),
+          return_route_id: r.return_route_id ? String(r.return_route_id) : null,
+          vehicle_category: String(r.vehicle_category || 'ac_bus') as BusVehicleCategory,
+          seat_layout: String(r.seat_layout || '2x2_32') as BusSeatLayout,
+          total_seats: Number(r.total_seats ?? 32),
+          base_fare_inr: Number(r.base_fare_inr ?? 0),
+          estimated_duration_mins: r.estimated_duration_mins ? Number(r.estimated_duration_mins) : null,
+          amenities: Array.isArray(r.amenities) ? (r.amenities as unknown[]).map(String) : [],
+          is_active: r.is_active !== false,
+          tier_fares_json: (r.tier_fares_json && typeof r.tier_fares_json === 'object' ? r.tier_fares_json : {}) as TierFaresMap,
+          origin_lat: r.origin_lat != null ? Number(r.origin_lat) : null,
+          origin_lng: r.origin_lng != null ? Number(r.origin_lng) : null,
+          destination_lat: r.destination_lat != null ? Number(r.destination_lat) : null,
+          destination_lng: r.destination_lng != null ? Number(r.destination_lng) : null,
+          route_polyline: r.route_polyline ? String(r.route_polyline) : null,
+          route_distance_km: r.route_distance_km != null ? Number(r.route_distance_km) : null,
+          assigned_vehicle_count: sharedCountMap.get(String(r.id)) || 1,
+        }));
+        setLibraryRoutes(mappedLibrary);
+      }
+
+      const routeList: BusRouteRecord[] = rawRouteRows.map((r) => {
         const baseFare = Number(r.base_fare_inr ?? 0);
         const normalizedMatrix = normalizeSeatMatrix(
           r.seat_matrix_json,
@@ -599,8 +743,10 @@ export function OwnerBusRoutesManager({
           (!rawMode && String(r.seat_layout || '') === 'counter_quota')
             ? 'per_person'
             : 'per_seat';
+        const rid = String(r.id);
         return {
-          id: String(r.id),
+          id: rid,
+          owner_id: r.owner_id ? String(r.owner_id) : null,
           listing_id: r.listing_id ? String(r.listing_id) : null,
           vehicle_listing_id: r.vehicle_listing_id ? String(r.vehicle_listing_id) : null,
           hub_id: r.hub_id ? String(r.hub_id) : null,
@@ -627,6 +773,15 @@ export function OwnerBusRoutesManager({
           seat_matrix_rows: Number(r.seat_matrix_rows ?? 8),
           seat_matrix_cols: Number(r.seat_matrix_cols ?? 5),
           seat_matrix_json: normalizedMatrix,
+          tier_fares_json: (r.tier_fares_json && typeof r.tier_fares_json === 'object' ? r.tier_fares_json : {}) as TierFaresMap,
+          origin_lat: r.origin_lat != null ? Number(r.origin_lat) : null,
+          origin_lng: r.origin_lng != null ? Number(r.origin_lng) : null,
+          destination_lat: r.destination_lat != null ? Number(r.destination_lat) : null,
+          destination_lng: r.destination_lng != null ? Number(r.destination_lng) : null,
+          route_polyline: r.route_polyline ? String(r.route_polyline) : null,
+          route_distance_km: r.route_distance_km != null ? Number(r.route_distance_km) : null,
+          assignment: assignByRouteId.get(rid) || null,
+          assigned_vehicle_count: sharedCountMap.get(rid) || 1,
           total_seats: Number(r.total_seats ?? 32),
           base_fare_inr: baseFare,
           estimated_duration_mins: r.estimated_duration_mins
@@ -832,7 +987,7 @@ export function OwnerBusRoutesManager({
     } finally {
       setIsLoading(false);
     }
-  }, [ownerFilterCol, ownerFilterVal, todayYmd, emitNotice, listingId, listingTitle, vehicleListingId]);
+  }, [ownerFilterCol, ownerFilterVal, todayYmd, emitNotice, listingId, listingTitle, vehicleListingId, isStaffMode]);
 
   useEffect(() => {
     void loadBusOperations();
@@ -955,6 +1110,13 @@ export function OwnerBusRoutesManager({
         custom_dropoff_radius_km:
           route.custom_dropoff_radius_km != null ? String(route.custom_dropoff_radius_km) : '',
         custom_dropoff_area_note: route.custom_dropoff_area_note || '',
+        tier_fares_json: route.tier_fares_json ? { ...route.tier_fares_json } : {},
+        origin_lat: route.origin_lat ?? null,
+        origin_lng: route.origin_lng ?? null,
+        destination_lat: route.destination_lat ?? null,
+        destination_lng: route.destination_lng ?? null,
+        route_polyline: route.route_polyline ?? null,
+        route_distance_km: route.route_distance_km ?? null,
         amenities: [...route.amenities],
         is_active: route.is_active,
       });
@@ -1030,6 +1192,13 @@ export function OwnerBusRoutesManager({
         custom_dropoff_fee_mode: 'per_booking',
         custom_dropoff_radius_km: '',
         custom_dropoff_area_note: '',
+        tier_fares_json: {},
+        origin_lat: null,
+        origin_lng: null,
+        destination_lat: null,
+        destination_lng: null,
+        route_polyline: null,
+        route_distance_km: null,
         amenities: parentVehicle?.features ? [...parentVehicle.features] : [],
         is_active: true,
       });
@@ -1049,6 +1218,128 @@ export function OwnerBusRoutesManager({
       await loadBusOperations();
     } catch (err) {
       emitNotice('error', err instanceof Error ? err.message : 'Unable to sync seat map to return leg.');
+    }
+  };
+
+  const handleAssignExistingRoute = async () => {
+    if (!vehicleListingId || !assignSelectedRouteId) {
+      toast.error('Select a route to assign.');
+      return;
+    }
+    setIsAssigningRoute(true);
+    try {
+      const overrides: Record<string, unknown> = {};
+      if (assignFareOverride.trim() !== '' && Number(assignFareOverride) >= 0) {
+        overrides.fare_override_inr = Math.round(Number(assignFareOverride));
+      }
+      if (assignDurationOverride.trim() !== '' && Number(assignDurationOverride) >= 15) {
+        overrides.duration_override_mins = Math.round(Number(assignDurationOverride));
+      }
+      const { data, error } = await supabase.rpc('assign_route_to_vehicle', {
+        p_vehicle_listing_id: vehicleListingId,
+        p_route_id: assignSelectedRouteId,
+        p_include_return: assignIncludeReturn,
+        p_overrides: overrides,
+      });
+      if (error) throw error;
+      const res = (data || {}) as { include_return?: boolean };
+      emitNotice(
+        'success',
+        res.include_return
+          ? 'Assigned route + linked return leg to this vehicle.'
+          : 'Assigned route to this vehicle.'
+      );
+      setAssignModalOpen(false);
+      setAssignSelectedRouteId('');
+      setAssignFareOverride('');
+      setAssignDurationOverride('');
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice('error', err instanceof Error ? err.message : 'Unable to assign route.');
+    } finally {
+      setIsAssigningRoute(false);
+    }
+  };
+
+  const handleOpenOverrideModal = (rt: BusRouteRecord) => {
+    setOverrideModalRoute(rt);
+    setOverrideFareInr(
+      rt.assignment?.fare_override_inr != null ? String(rt.assignment.fare_override_inr) : ''
+    );
+    setOverrideDurationMins(
+      rt.assignment?.duration_override_mins != null
+        ? String(rt.assignment.duration_override_mins)
+        : ''
+    );
+    setOverrideTierFares(
+      rt.assignment?.tier_fares_override_json
+        ? { ...rt.assignment.tier_fares_override_json }
+        : {}
+    );
+    setOverrideSeatPrices(
+      rt.assignment?.seat_price_overrides_json
+        ? { ...rt.assignment.seat_price_overrides_json }
+        : {}
+    );
+  };
+
+  const handleSaveVehicleOverride = async () => {
+    if (!vehicleListingId || !overrideModalRoute) return;
+    setIsSavingOverride(true);
+    try {
+      const overrides: Record<string, unknown> = {
+        fare_override_inr:
+          overrideFareInr.trim() !== '' ? Math.max(0, Math.round(Number(overrideFareInr))) : null,
+        duration_override_mins:
+          overrideDurationMins.trim() !== ''
+            ? Math.max(15, Math.round(Number(overrideDurationMins)))
+            : null,
+        tier_fares_override_json: overrideTierFares,
+        seat_price_overrides_json: overrideSeatPrices,
+      };
+      const { error } = await supabase.rpc('assign_route_to_vehicle', {
+        p_vehicle_listing_id: vehicleListingId,
+        p_route_id: overrideModalRoute.id,
+        p_include_return: false,
+        p_overrides: overrides,
+      });
+      if (error) throw error;
+      emitNotice('success', `Saved vehicle overrides for ${overrideModalRoute.route_name}.`);
+      setOverrideModalRoute(null);
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice('error', err instanceof Error ? err.message : 'Unable to save overrides.');
+    } finally {
+      setIsSavingOverride(false);
+    }
+  };
+
+  const handleSwapScheduleVehicle = async () => {
+    if (!swapModalSchedule || !swapTargetVehicleId) {
+      toast.error('Select a replacement vehicle.');
+      return;
+    }
+    setIsSwappingVehicle(true);
+    try {
+      const { data, error } = await supabase.rpc('swap_bus_schedule_vehicle', {
+        p_schedule_id: swapModalSchedule.id,
+        p_new_vehicle_listing_id: swapTargetVehicleId,
+        p_scope: swapScope,
+      });
+      if (error) throw error;
+      const res = (data || {}) as { swapped_count?: number; new_vehicle_title?: string };
+      const cnt = Number(res.swapped_count || 1);
+      emitNotice(
+        'success',
+        `Swapped ${cnt} departure${cnt === 1 ? '' : 's'} onto ${res.new_vehicle_title || 'replacement vehicle'}.`
+      );
+      setSwapModalSchedule(null);
+      setSwapTargetVehicleId('');
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice('error', err instanceof Error ? err.message : 'Unable to swap vehicle.');
+    } finally {
+      setIsSwappingVehicle(false);
     }
   };
 
@@ -1599,6 +1890,14 @@ export function OwnerBusRoutesManager({
             ? Number(routeForm.custom_dropoff_radius_km)
             : null,
         custom_dropoff_area_note: routeForm.custom_dropoff_area_note.trim() || null,
+        owner_id: parentVehicle?.owner_id || null,
+        tier_fares_json: routeForm.tier_fares_json || {},
+        origin_lat: routeForm.origin_lat,
+        origin_lng: routeForm.origin_lng,
+        destination_lat: routeForm.destination_lat,
+        destination_lng: routeForm.destination_lng,
+        route_polyline: routeForm.route_polyline,
+        route_distance_km: routeForm.route_distance_km,
         seat_pricing_mode: effectivePricingMode,
         seat_matrix_rows: Math.max(1, Math.min(20, routeForm.seat_matrix_rows || 8)),
         seat_matrix_cols: Math.max(1, Math.min(8, routeForm.seat_matrix_cols || 5)),
@@ -1636,6 +1935,24 @@ export function OwnerBusRoutesManager({
 
       if (!editingRouteId && savedRow && !Array.isArray(savedRow) && (savedRow as { id?: string }).id) {
         savedRouteId = String((savedRow as { id: string }).id);
+      }
+
+      // Ensure M:N assignment link exists for this vehicle
+      if (vehicleListingId && savedRouteId && parentVehicle?.owner_id) {
+        try {
+          await supabase.from('vehicle_route_assignments').upsert(
+            {
+              vehicle_listing_id: vehicleListingId,
+              route_id: savedRouteId,
+              owner_id: parentVehicle.owner_id,
+              is_active: true,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'vehicle_listing_id,route_id' }
+          );
+        } catch {
+          // Non-blocking if M:N already synced
+        }
       }
 
       // Optional auto-create reverse return leg for new routes
@@ -2323,6 +2640,17 @@ export function OwnerBusRoutesManager({
             <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--ps-text-muted)]" />
             <span>Archive &amp; History ({archivedSchedules.length + archivedRoutes.length})</span>
           </button>
+          {!isStaffMode && vehicleListingId && (
+            <button
+              type="button"
+              onClick={() => setAssignModalOpen(true)}
+              data-testid="bus-assign-route-btn"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+              <span>Assign Existing</span>
+            </button>
+          )}
           {!isStaffMode && (
             <button
               type="button"
@@ -2499,6 +2827,19 @@ export function OwnerBusRoutesManager({
                       <span className="rounded border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--ps-text)]">
                         {BUS_VEHICLE_CATEGORY_LABELS[rt.vehicle_category]}
                       </span>
+                      {(rt.assigned_vehicle_count || 0) > 1 && (
+                        <span
+                          data-testid={`route-shared-badge-${rt.id}`}
+                          className="rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/12 px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text)]"
+                        >
+                          Shared · {rt.assigned_vehicle_count} vehicles
+                        </span>
+                      )}
+                      {rt.route_distance_km != null && rt.route_distance_km > 0 && (
+                        <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
+                          {rt.route_distance_km.toFixed(0)} km
+                        </span>
+                      )}
                       {rt.custom_pickup_enabled && (
                         <span
                           data-testid={`route-pickup-badge-${rt.id}`}
@@ -2658,6 +2999,28 @@ export function OwnerBusRoutesManager({
                                 returnRoute: returnLeg,
                               }),
                           },
+                          {
+                            id: 'preview-on-map',
+                            label: 'Preview on Map',
+                            description: 'Open cached route path & stops on /explore',
+                            icon: <MapPin className="h-3.5 w-3.5" />,
+                            onClick: () => {
+                              const params = new URLSearchParams({ showRoute: rt.id });
+                              if (vehicleListingId) params.set('vehicle', vehicleListingId);
+                              window.location.assign(`/explore?${params.toString()}`);
+                            },
+                          },
+                          ...(!isStaffMode && vehicleListingId
+                            ? [
+                                {
+                                  id: 'vehicle-overrides',
+                                  label: 'Vehicle Overrides',
+                                  description: 'Custom base/tier/seat fares & duration for this vehicle',
+                                  icon: <Edit3 className="h-3.5 w-3.5" />,
+                                  onClick: () => handleOpenOverrideModal(rt),
+                                },
+                              ]
+                            : []),
                           {
                             id: 'quick-7d',
                             label: 'Quick Publish Next 7d',
@@ -3233,6 +3596,22 @@ export function OwnerBusRoutesManager({
                               }
                             },
                           },
+                          ...(!isStaffMode && ownerVehicles.length > 1
+                            ? [
+                                {
+                                  id: 'swap-vehicle',
+                                  label: 'Swap Vehicle',
+                                  description: 'Safely assign a backup vehicle with enough seats',
+                                  icon: <ArrowLeftRight className="h-4 w-4" />,
+                                  onClick: () => {
+                                    setSwapModalSchedule(sc);
+                                    const alt = ownerVehicles.find((v) => v.id !== sc.vehicle_listing_id);
+                                    setSwapTargetVehicleId(alt?.id || '');
+                                    setSwapScope('single');
+                                  },
+                                },
+                              ]
+                            : []),
                           {
                             id: 'cancel-departure',
                             label: 'Cancel Departure',
@@ -4113,6 +4492,62 @@ export function OwnerBusRoutesManager({
               </span>
             </div>
 
+            {/* v43a: Interactive Zero-Billing Route Corridor Map Builder */}
+            <RouteInteractiveMapBuilder
+              originCity={routeForm.origin_city}
+              destinationCity={routeForm.destination_city}
+              originLat={routeForm.origin_lat}
+              originLng={routeForm.origin_lng}
+              destinationLat={routeForm.destination_lat}
+              destinationLng={routeForm.destination_lng}
+              waypoints={routeForm.waypoints}
+              routePolyline={routeForm.route_polyline}
+              routeDistanceKm={routeForm.route_distance_km}
+              customPickupEnabled={routeForm.custom_pickup_enabled}
+              customPickupRadiusKm={
+                routeForm.custom_pickup_radius_km.trim()
+                  ? Number(routeForm.custom_pickup_radius_km)
+                  : null
+              }
+              customDropoffEnabled={routeForm.custom_dropoff_enabled}
+              customDropoffRadiusKm={
+                routeForm.custom_dropoff_radius_km.trim()
+                  ? Number(routeForm.custom_dropoff_radius_km)
+                  : null
+              }
+              onOriginChange={(lat, lng) =>
+                setRouteForm((p) => ({ ...p, origin_lat: lat, origin_lng: lng }))
+              }
+              onDestinationChange={(lat, lng) =>
+                setRouteForm((p) => ({ ...p, destination_lat: lat, destination_lng: lng }))
+              }
+              onWaypointPinChange={(idx, lat, lng) =>
+                setRouteForm((p) => ({
+                  ...p,
+                  waypoints: p.waypoints.map((w, i) => (i === idx ? { ...w, lat, lng } : w)),
+                }))
+              }
+              onWaypointOffsetApply={(idx, mins) =>
+                setRouteForm((p) => ({
+                  ...p,
+                  waypoints: p.waypoints.map((w, i) => (i === idx ? { ...w, offset_mins: mins } : w)),
+                }))
+              }
+              onPolylineChange={(polyline, distanceKm, suggestedDurationMins) =>
+                setRouteForm((p) => ({
+                  ...p,
+                  route_polyline: polyline,
+                  route_distance_km: distanceKm,
+                  ...(suggestedDurationMins && suggestedDurationMins >= 15
+                    ? {
+                        duration_hours: String(Math.floor(suggestedDurationMins / 60)),
+                        duration_mins: String(suggestedDurationMins % 60),
+                      }
+                    : {}),
+                }))
+              }
+            />
+
             {/* Dynamic {Origin} Boarding Points */}
             <div
               data-testid="route-boarding-section"
@@ -4719,35 +5154,38 @@ export function OwnerBusRoutesManager({
                 )}
 
                 <SeatMatrixBuilder
-                  mode="vehicle"
+                  mode="route_pricing"
                   pricingMode="per_seat"
                   onPricingModeChange={() => {}}
-                  rows={routeForm.seat_matrix_rows}
-                  cols={routeForm.seat_matrix_cols}
-                  cells={routeForm.seat_matrix_json}
+                  rows={
+                    parentVehicle?.seat_matrix_rows && parentVehicle.seat_matrix_rows > 0
+                      ? parentVehicle.seat_matrix_rows
+                      : routeForm.seat_matrix_rows
+                  }
+                  cols={
+                    parentVehicle?.seat_matrix_cols && parentVehicle.seat_matrix_cols > 0
+                      ? parentVehicle.seat_matrix_cols
+                      : routeForm.seat_matrix_cols
+                  }
+                  cells={
+                    parentVehicle?.seat_matrix_json && parentVehicle.seat_matrix_json.length > 0
+                      ? parentVehicle.seat_matrix_json
+                      : routeForm.seat_matrix_json
+                  }
                   baseFareInr={Number(routeForm.base_fare_inr || 0)}
+                  tierFares={routeForm.tier_fares_json}
+                  onTierFaresChange={(nextTiers) =>
+                    setRouteForm((p) => ({ ...p, tier_fares_json: nextTiers }))
+                  }
+                  vehicleLabel={parentVehicle?.title || listingTitle}
                   canUseSeatBuilder={effectiveSeatBuilderEnabled}
                   hideModeSwitcher
-                  showPerSeatPrice
                   externalError={
                     routeMatrixDupes.length > 0
                       ? `Duplicate seat name(s): ${routeMatrixDupes.join(', ')}`
                       : showRouteFieldError('seats', 'seatMatrix')
                   }
-                  onMatrixChange={(next) => {
-                    if (seatConfigMode === 'inherit_vehicle') {
-                      setSeatConfigMode('custom_matrix');
-                    }
-                    setRouteForm((p) => ({
-                      ...p,
-                      seat_matrix_rows: next.rows,
-                      seat_matrix_cols: next.cols,
-                      seat_matrix_json: next.cells,
-                      total_seats: String(next.activeSeatCount),
-                      seat_layout: next.presetLayout ?? p.seat_layout,
-                    }));
-                    markRouteTouched('seatMatrix');
-                  }}
+                  onMatrixChange={() => {}}
                 />
               </div>
             )}
@@ -5246,11 +5684,246 @@ export function OwnerBusRoutesManager({
         route={extendModalState?.route || null}
         returnRoute={extendModalState?.returnRoute || null}
         schedules={schedules}
+        vehicleListingId={vehicleListingId}
         onExtended={(msg) => {
           emitNotice('success', msg);
           void loadBusOperations();
         }}
       />
+
+      {/* v43a: Assign Existing Route Modal (M:N Library Link) */}
+      <FormModal
+        isOpen={assignModalOpen}
+        onClose={() => setAssignModalOpen(false)}
+        title="Assign Existing Route"
+        subtitle={parentVehicle ? `Link a route from your library to ${parentVehicle.title}` : 'Link a shared route'}
+        submitLabel={isAssigningRoute ? 'Assigning...' : 'Assign Route'}
+        isSubmitting={isAssigningRoute}
+        isDirty={Boolean(assignSelectedRouteId || assignFareOverride || assignDurationOverride)}
+        isValid={Boolean(assignSelectedRouteId)}
+        maxWidthClassName="max-w-lg"
+        onSubmit={() => void handleAssignExistingRoute()}
+      >
+        <div className="space-y-3.5 text-xs">
+          <div>
+            <label className="mb-1 block font-bold text-[var(--ps-text)]">
+              Route From Your Library *
+            </label>
+            <CustomSelectModal
+              value={assignSelectedRouteId}
+              onChange={(val) => setAssignSelectedRouteId(val)}
+              placeholder="Choose a route to share with this vehicle..."
+              options={libraryRoutes
+                .filter((lr) => !routes.some((r) => r.id === lr.id))
+                .map((lr) => ({
+                  value: lr.id,
+                  label: lr.route_name,
+                  subtitle: `${lr.origin_city} → ${lr.destination_city} · ₹${lr.base_fare_inr}${lr.return_route_id ? ' · Has linked return' : ''}`,
+                }))}
+            />
+            {libraryRoutes.filter((lr) => !routes.some((r) => r.id === lr.id)).length === 0 && (
+              <p className="mt-1 text-[11px] text-[var(--ps-text-muted)]">
+                All routes in your library are already assigned to this vehicle.
+              </p>
+            )}
+          </div>
+
+          <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 cursor-pointer">
+            <div>
+              <span className="block font-bold text-[var(--ps-text)]">Include linked return leg</span>
+              <span className="block text-[10px] text-[var(--ps-text-muted)]">
+                Assign both outbound &amp; return legs in one step
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={assignIncludeReturn}
+              onChange={(e) => setAssignIncludeReturn(e.target.checked)}
+              className="h-4 w-4 accent-[var(--ps-accent)]"
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
+                Base Fare Override (₹)
+              </label>
+              <input
+                type="number"
+                min={0}
+                inputMode="numeric"
+                value={assignFareOverride}
+                onChange={(e) => setAssignFareOverride(e.target.value)}
+                placeholder="Use route default"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs font-bold text-[var(--ps-text)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
+                Duration Override (mins)
+              </label>
+              <input
+                type="number"
+                min={15}
+                inputMode="numeric"
+                value={assignDurationOverride}
+                onChange={(e) => setAssignDurationOverride(e.target.value)}
+                placeholder="e.g. 480 (optional)"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs font-bold text-[var(--ps-text)]"
+              />
+            </div>
+          </div>
+        </div>
+      </FormModal>
+
+      {/* v43a: Per-Vehicle Route Overrides Modal */}
+      <FormModal
+        isOpen={Boolean(overrideModalRoute)}
+        onClose={() => setOverrideModalRoute(null)}
+        title="Vehicle Overrides"
+        subtitle={
+          overrideModalRoute
+            ? `${parentVehicle?.title || 'This vehicle'} on ${overrideModalRoute.route_name}`
+            : ''
+        }
+        submitLabel={isSavingOverride ? 'Saving...' : 'Save Overrides'}
+        isSubmitting={isSavingOverride}
+        isDirty={true}
+        isValid={true}
+        maxWidthClassName="max-w-xl"
+        onSubmit={() => void handleSaveVehicleOverride()}
+      >
+        {overrideModalRoute && (
+          <div className="space-y-3.5 text-xs">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
+                  Base Fare Override (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  inputMode="numeric"
+                  data-testid="override-fare-input"
+                  value={overrideFareInr}
+                  onChange={(e) => setOverrideFareInr(e.target.value)}
+                  placeholder={`Route default ₹${overrideModalRoute.base_fare_inr}`}
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs font-bold text-[var(--ps-text)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-[var(--ps-text-muted)]">
+                  Duration Override (mins)
+                </label>
+                <input
+                  type="number"
+                  min={15}
+                  inputMode="numeric"
+                  data-testid="override-duration-input"
+                  value={overrideDurationMins}
+                  onChange={(e) => setOverrideDurationMins(e.target.value)}
+                  placeholder={`Route default ${overrideModalRoute.estimated_duration_mins || 120}m`}
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs font-bold text-[var(--ps-text)]"
+                />
+              </div>
+            </div>
+
+            <SeatMatrixBuilder
+              mode="route_pricing"
+              pricingMode="per_seat"
+              onPricingModeChange={() => {}}
+              rows={parentVehicle?.seat_matrix_rows || overrideModalRoute.seat_matrix_rows || 3}
+              cols={parentVehicle?.seat_matrix_cols || overrideModalRoute.seat_matrix_cols || 4}
+              cells={
+                parentVehicle?.seat_matrix_json && parentVehicle.seat_matrix_json.length > 0
+                  ? parentVehicle.seat_matrix_json
+                  : overrideModalRoute.seat_matrix_json || []
+              }
+              baseFareInr={
+                overrideFareInr.trim() !== ''
+                  ? Number(overrideFareInr)
+                  : overrideModalRoute.base_fare_inr
+              }
+              tierFares={overrideModalRoute.tier_fares_json || {}}
+              assignmentTierFares={overrideTierFares}
+              onTierFaresChange={setOverrideTierFares}
+              seatPriceOverrides={overrideSeatPrices}
+              onSeatPriceOverridesChange={setOverrideSeatPrices}
+              vehicleLabel={parentVehicle?.title || listingTitle}
+              canUseSeatBuilder={true}
+              hideModeSwitcher
+              onMatrixChange={() => {}}
+            />
+          </div>
+        )}
+      </FormModal>
+
+      {/* v43a: Backup Vehicle Swap Modal */}
+      <FormModal
+        isOpen={Boolean(swapModalSchedule)}
+        onClose={() => setSwapModalSchedule(null)}
+        title="Swap Vehicle"
+        subtitle={
+          swapModalSchedule
+            ? `${swapModalSchedule.travel_date} · ${formatClockTime12h(swapModalSchedule.departure_time)}`
+            : ''
+        }
+        submitLabel={isSwappingVehicle ? 'Swapping...' : 'Confirm Swap'}
+        isSubmitting={isSwappingVehicle}
+        isDirty={Boolean(swapTargetVehicleId)}
+        isValid={Boolean(swapTargetVehicleId)}
+        maxWidthClassName="max-w-md"
+        onSubmit={() => void handleSwapScheduleVehicle()}
+      >
+        {swapModalSchedule && (
+          <div className="space-y-3.5 text-xs">
+            <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px] text-[var(--ps-text-muted)]">
+              Swapping is blocked automatically if the replacement vehicle has fewer seats or is missing an already-booked seat label.
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-[var(--ps-text)]">
+                Replacement Vehicle *
+              </label>
+              <CustomSelectModal
+                value={swapTargetVehicleId}
+                onChange={setSwapTargetVehicleId}
+                placeholder="Choose another vehicle in your fleet..."
+                options={ownerVehicles
+                  .filter((v) => v.id !== swapModalSchedule.vehicle_listing_id)
+                  .map((v) => ({
+                    value: v.id,
+                    label: v.title,
+                    subtitle: `${v.vehicle_reg_no || 'No reg'} · ${v.total_seats} seats`,
+                  }))}
+              />
+            </div>
+
+            {swapModalSchedule.schedule_group_id && (
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'single', label: 'This trip only' },
+                    { id: 'future_series', label: 'This & future series' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSwapScope(opt.id)}
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+                      swapScope === opt.id
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </FormModal>
 
       <ArchiveHistoryModal
         open={archiveModalOpen}

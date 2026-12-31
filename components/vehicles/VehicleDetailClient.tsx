@@ -2726,6 +2726,30 @@ export function VehicleDetailClient({
                     </div>
                   )}
 
+                  {/* v43a: Zero-billing cached route map preview link */}
+                  {(() => {
+                    const activePreviewRoute =
+                      tripDirection === 'return'
+                        ? routeDirections.returnRoute || routeDirections.outboundRoute
+                        : routeDirections.outboundRoute;
+                    if (!activePreviewRoute) return null;
+                    return (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2">
+                        <span className="truncate text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                          {activePreviewRoute.route_name}
+                        </span>
+                        <Link
+                          href={`/explore?showRoute=${encodeURIComponent(activePreviewRoute.id)}&vehicle=${encodeURIComponent(vehicle.id)}`}
+                          data-testid="vehicle-view-route-map-btn"
+                          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]"
+                        >
+                          <MapPin className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                          <span>View Route on Map</span>
+                        </Link>
+                      </div>
+                    );
+                  })()}
+
                   {/* Compact Horizontal Date Chips */}
                   {availableDates.length > 0 && (
                     <div

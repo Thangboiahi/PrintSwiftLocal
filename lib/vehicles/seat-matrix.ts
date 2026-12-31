@@ -4,6 +4,8 @@
  * preview and public vehicle pages.
  */
 
+import type { SeatTier } from '@/lib/vehicles/seat-pricing';
+
 export type SeatCellKind = 'seat' | 'aisle' | 'driver' | 'empty';
 
 export interface SeatCell {
@@ -11,6 +13,7 @@ export interface SeatCell {
   c: number;
   kind: SeatCellKind;
   label?: string;
+  tier?: SeatTier | null;
 }
 
 export type SeatPresetId =
@@ -206,7 +209,18 @@ export function parseSeatLayout(value: unknown): SeatLayout | null {
     }
     const cleanLabel = typeof cell.label === 'string' && cell.label.trim() ? cell.label.trim() : undefined;
     if (kind === 'seat' && cleanLabel) hasCustomLabels = true;
-    cells.push({ r, c, kind, label: kind === 'seat' ? cleanLabel : undefined });
+    const rawTier = typeof cell.tier === 'string' ? cell.tier.trim().toLowerCase() : null;
+    const validTier: SeatTier | null =
+      kind === 'seat' &&
+      rawTier &&
+      (['standard', 'front', 'window', 'sleeper', 'vip'] as const).includes(rawTier as SeatTier)
+        ? (rawTier as SeatTier)
+        : kind === 'seat'
+          ? r === 0
+            ? 'front'
+            : 'standard'
+          : null;
+    cells.push({ r, c, kind, label: kind === 'seat' ? cleanLabel : undefined, tier: validTier });
   }
   const preset = (
     ['taxi_4', 'bolero_7', 'sumo_9', 'winger_13', 'bus_2x2', 'custom'] as const
@@ -237,6 +251,7 @@ export interface MatrixCellLike {
   cell_type: 'seat' | 'pathway' | 'driver';
   seat_label: string;
   price_inr: number;
+  tier?: SeatTier | null;
 }
 
 /** Convert legacy vehicle SeatLayout into unified SeatMatrixCell[] for SeatMatrixBuilder. */
@@ -253,7 +268,7 @@ export function seatLayoutToMatrixCells(
       const found = safeLayout.cells.find((x) => x.r === r && x.c === c);
       const kind = found?.kind || 'empty';
       if (kind === 'driver') {
-        cells.push({ row: r, col: c, cell_type: 'driver', seat_label: 'Driver', price_inr: 0 });
+        cells.push({ row: r, col: c, cell_type: 'driver', seat_label: 'Driver', price_inr: 0, tier: null });
       } else if (kind === 'seat') {
         seq += 1;
         cells.push({
@@ -262,9 +277,10 @@ export function seatLayoutToMatrixCells(
           cell_type: 'seat',
           seat_label: found?.label?.trim() || String(seq),
           price_inr: fare,
+          tier: found?.tier || (r === 0 ? 'front' : 'standard'),
         });
       } else {
-        cells.push({ row: r, col: c, cell_type: 'pathway', seat_label: '', price_inr: 0 });
+        cells.push({ row: r, col: c, cell_type: 'pathway', seat_label: '', price_inr: 0, tier: null });
       }
     }
   }
@@ -285,6 +301,7 @@ export function matrixCellsToSeatLayout(
       c: c.col,
       kind: c.cell_type === 'seat' ? 'seat' : c.cell_type === 'driver' ? 'driver' : 'aisle',
       label: c.cell_type === 'seat' ? c.seat_label.trim() : undefined,
+      tier: c.cell_type === 'seat' ? (c.tier || (c.row === 0 ? 'front' : 'standard')) : null,
     }));
   return { preset, rows, cols, cells: mapped };
 }
