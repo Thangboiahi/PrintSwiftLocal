@@ -29,6 +29,7 @@ export interface WorkspaceNavGroup {
   icon: LucideIcon;
   items: WorkspaceNavItem[];
   hidden?: boolean;
+  defaultCollapsed?: boolean;
 }
 
 export interface WorkspaceNavShellProps {
@@ -129,7 +130,7 @@ export function WorkspaceNavShell({
 
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     () =>
-      Object.fromEntries(groups.map((g) => [g.id, true])) as Record<
+      Object.fromEntries(groups.map((g) => [g.id, !g.defaultCollapsed])) as Record<
         string,
         boolean
       >

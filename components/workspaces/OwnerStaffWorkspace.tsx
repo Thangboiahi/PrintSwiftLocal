@@ -2009,180 +2009,217 @@ export default function OwnerStaffWorkspace({
     [isStaffMode, accessibleListings, hasStaffPermission, staffAllowsScope]
   );
 
-  // 4 Clean Grouped Navigation Sections (Adapting Dynamically to Effective Entitlements)
-  const navGroups = useMemo<WorkspaceNavGroup[]>(
-    () => [
+  // Clean Grouped Navigation Sections (Active tools up top, locked modules collapsed at bottom)
+  const navGroups = useMemo<WorkspaceNavGroup[]>(() => {
+    const overviewItems = [
+      {
+        id: 'overview',
+        label: 'Overview & Pulse',
+        shortLabel: 'Pulse',
+        icon: Layers,
+        badge:
+          kpis.needsAttention.length > 0
+            ? kpis.needsAttention.length
+            : undefined,
+      },
+      {
+        id: 'reviews',
+        label: 'Reviews & Enquiries',
+        shortLabel: 'Reviews',
+        icon: MessageSquare,
+        hidden:
+          isStaffMode &&
+          !staffHasCanReplyEnquiries &&
+          !staffHasCanReplyReviews,
+        badge:
+          unrepliedReviewsCount + kpis.openEnquiries > 0
+            ? unrepliedReviewsCount + kpis.openEnquiries
+            : undefined,
+      },
+    ];
+
+    const listingItems = [
+      {
+        id: 'listings',
+        label: 'My Businesses',
+        shortLabel: 'Businesses',
+        icon: Building2,
+        badge:
+          actionRequiredListingsCount > 0
+            ? actionRequiredListingsCount
+            : undefined,
+      },
+      {
+        id: 'vehicles',
+        label: 'Vehicles & Fleet',
+        shortLabel: 'Vehicles',
+        icon: Car,
+        hidden: isStaffMode,
+      },
+    ];
+
+    const realEstateItem = {
+      id: 'real_estate',
+      label: canRealEstate ? 'Real Estate & Visits' : 'Real Estate & Visits 🔒',
+      shortLabel: canRealEstate ? 'Real Estate' : 'Real Estate 🔒',
+      icon: Home,
+      hidden: isStaffMode && !staffAllowsScope('property_visits'),
+    };
+    const verticalCandidates = [
+      {
+        unlocked: canShopKitchen,
+        item: {
+          id: 'shop_kitchen',
+          label: canShopKitchen ? 'Shop & Food Orders' : 'Shop & Food Orders 🔒',
+          shortLabel: canShopKitchen ? 'Shop & Food' : 'Shop & Food 🔒',
+          icon: ShoppingBag,
+          hidden: isStaffMode && !staffAllowsScope('kitchen_shop_stock'),
+          badge:
+            liveOwnerBadges.ownerOrders > 0
+              ? liveOwnerBadges.ownerOrders
+              : undefined,
+        },
+      },
+      {
+        unlocked: canBookingsStays,
+        item: {
+          id: 'bookings_stays',
+          label: canBookingsStays ? 'Bookings & Stays' : 'Bookings & Stays 🔒',
+          shortLabel: canBookingsStays ? 'Bookings' : 'Bookings 🔒',
+          icon: Calendar,
+          hidden:
+            isStaffMode &&
+            !staffAllowsScope('booking_checkin') &&
+            !staffAllowsScope('event_gate_scanner'),
+          badge:
+            liveOwnerBadges.ownerBookings > 0
+              ? liveOwnerBadges.ownerBookings
+              : undefined,
+        },
+      },
+      {
+        unlocked: canPrintDigital,
+        item: {
+          id: 'print_digital',
+          label: canPrintDigital ? 'Print & Digital' : 'Print & Digital 🔒',
+          shortLabel: canPrintDigital ? 'Print' : 'Print 🔒',
+          icon: Printer,
+          hidden: isStaffMode && !staffAllowsScope('print_queue'),
+          badge:
+            liveOwnerBadges.ownerPrint > 0
+              ? liveOwnerBadges.ownerPrint
+              : undefined,
+        },
+      },
+      {
+        unlocked: canBulletins,
+        item: {
+          id: 'bulletins',
+          label: canBulletins ? 'Bulletins' : 'Bulletins 🔒',
+          shortLabel: canBulletins ? 'Bulletins' : 'Bulletins 🔒',
+          icon: Megaphone,
+          hidden: isStaffMode,
+        },
+      },
+      {
+        unlocked: canPosCounter,
+        item: {
+          id: 'pos_counter',
+          label: canPosCounter ? 'Counter POS' : 'Counter POS 🔒',
+          shortLabel: canPosCounter ? 'POS' : 'POS 🔒',
+          icon: Receipt,
+        },
+      },
+    ];
+
+    if (canRealEstate) {
+      listingItems.push(realEstateItem);
+    }
+
+    const activeVerticalItems = verticalCandidates
+      .filter((c) => c.unlocked)
+      .map((c) => c.item);
+    const lockedModuleItems = [
+      ...(!canRealEstate && !isStaffMode ? [realEstateItem] : []),
+      ...verticalCandidates
+        .filter((c) => !c.unlocked && !isStaffMode)
+        .map((c) => c.item),
+    ];
+
+    return [
       {
         id: 'group_overview',
         label: 'Overview',
         shortLabel: 'Overview',
         icon: Layers,
-        items: [
-          {
-            id: 'overview',
-            label: 'Overview & Plan',
-            shortLabel: 'Overview & Plan',
-            icon: Layers,
-            badge:
-              kpis.needsAttention.length > 0
-                ? kpis.needsAttention.length
-                : undefined,
-          },
-          {
-            id: 'reviews',
-            label: 'Reviews & Enquiries',
-            shortLabel: 'Reviews & Enquiries',
-            icon: MessageSquare,
-            hidden:
-              isStaffMode &&
-              !staffHasCanReplyEnquiries &&
-              !staffHasCanReplyReviews,
-            badge:
-              unrepliedReviewsCount + kpis.openEnquiries > 0
-                ? unrepliedReviewsCount + kpis.openEnquiries
-                : undefined,
-          },
-        ],
+        items: overviewItems,
       },
       {
         id: 'group_listings',
         label: 'Listings & Media',
-        shortLabel: 'Listings & Media',
+        shortLabel: 'Listings',
         icon: Building2,
-        items: [
-          {
-            id: 'listings',
-            label: 'My Businesses',
-            shortLabel: 'My Businesses',
-            icon: Building2,
-            badge:
-              actionRequiredListingsCount > 0
-                ? actionRequiredListingsCount
-                : undefined,
-          },
-          {
-            id: 'vehicles',
-            label: 'Vehicles & Fleet',
-            shortLabel: 'Vehicles',
-            icon: Car,
-            hidden: isStaffMode,
-          },
-          {
-            id: 'real_estate',
-            label: canRealEstate
-              ? 'Real Estate & Visits'
-              : 'Real Estate & Visits 🔒',
-            shortLabel: canRealEstate ? 'Real Estate' : 'Real Estate 🔒',
-            icon: Home,
-            hidden: isStaffMode && !staffAllowsScope('property_visits'),
-          },
-        ],
+        items: listingItems,
       },
       {
         id: 'group_vertical_desks',
         label: 'Vertical Desks',
-        shortLabel: 'Vertical Desks',
+        shortLabel: 'Desks',
         icon: ShoppingBag,
-        items: [
-          {
-            id: 'shop_kitchen',
-            label: canShopKitchen
-              ? 'Shop & Food Orders'
-              : 'Shop & Food Orders 🔒',
-            shortLabel: canShopKitchen ? 'Shop & Food' : 'Shop & Food 🔒',
-            icon: ShoppingBag,
-            hidden: isStaffMode && !staffAllowsScope('kitchen_shop_stock'),
-            badge:
-              liveOwnerBadges.ownerOrders > 0
-                ? liveOwnerBadges.ownerOrders
-                : undefined,
-          },
-          {
-            id: 'bookings_stays',
-            label: canBookingsStays
-              ? 'Bookings & Stays'
-              : 'Bookings & Stays 🔒',
-            shortLabel: canBookingsStays ? 'Bookings' : 'Bookings 🔒',
-            icon: Calendar,
-            hidden: isStaffMode && !staffAllowsScope('booking_checkin') && !staffAllowsScope('event_gate_scanner'),
-            badge:
-              liveOwnerBadges.ownerBookings > 0
-                ? liveOwnerBadges.ownerBookings
-                : undefined,
-          },
-          {
-            id: 'print_digital',
-            label: canPrintDigital ? 'Print & Digital' : 'Print & Digital 🔒',
-            shortLabel: canPrintDigital ? 'Print & Digital' : 'Print & Digital 🔒',
-            icon: Printer,
-            hidden: isStaffMode && !staffAllowsScope('print_queue'),
-            badge:
-              liveOwnerBadges.ownerPrint > 0
-                ? liveOwnerBadges.ownerPrint
-                : undefined,
-          },
-          {
-            id: 'bulletins',
-            label: canBulletins ? 'Bulletins' : 'Bulletins 🔒',
-            shortLabel: canBulletins ? 'Bulletins' : 'Bulletins 🔒',
-            icon: Megaphone,
-            hidden: isStaffMode,
-          },
-          {
-            id: 'pos_counter',
-            label: canPosCounter
-              ? 'Counter POS (Included)'
-              : 'Counter POS 🔒 Add-On / Upgrade',
-            shortLabel: canPosCounter ? 'Counter POS' : 'Counter POS 🔒',
-            icon: Receipt,
-          },
-        ],
+        hidden: activeVerticalItems.length === 0,
+        items: activeVerticalItems,
       },
       {
         id: 'group_team_payouts',
         label: 'Team & Payouts',
-        shortLabel: 'Team & Payouts',
+        shortLabel: 'Team',
         icon: Users,
         hidden: isStaffMode,
         items: [
           {
             id: 'staff',
-            label:
-              maxStaffMembersLimit > 0
-                ? 'Staff & Team'
-                : 'Staff & Team 🔒',
-            shortLabel: 'Staff & Team',
+            label: maxStaffMembersLimit > 0 ? 'Staff & Team' : 'Staff & Team 🔒',
+            shortLabel: 'Staff',
             icon: Users,
             hidden: isStaffMode,
           },
           {
             id: 'plans_trials',
             label: 'Payments, UPI & Plan',
-            shortLabel: 'Payments & Plan',
+            shortLabel: 'Payments',
             icon: Crown,
             hidden: isStaffMode,
           },
         ],
       },
-    ],
-    [
-      isStaffMode,
-      kpis.needsAttention.length,
-      kpis.openEnquiries,
-      actionRequiredListingsCount,
-      liveOwnerBadges.ownerOrders,
-      liveOwnerBadges.ownerBookings,
-      liveOwnerBadges.ownerPrint,
-      unrepliedReviewsCount,
-      staffAllowsScope,
-      staffHasCanReplyReviews,
-      staffHasCanReplyEnquiries,
-      canRealEstate,
-      canShopKitchen,
-      canBookingsStays,
-      canPrintDigital,
-      canBulletins,
-      canPosCounter,
+      {
+        id: 'group_more_modules',
+        label: 'More Modules (Upgrade)',
+        shortLabel: 'More',
+        icon: Sparkles,
+        hidden: isStaffMode || lockedModuleItems.length === 0,
+        defaultCollapsed: true,
+        items: lockedModuleItems,
+      },
+    ];
+  }, [
+    isStaffMode,
+    kpis.needsAttention.length,
+    kpis.openEnquiries,
+    actionRequiredListingsCount,
+    liveOwnerBadges.ownerOrders,
+    liveOwnerBadges.ownerBookings,
+    liveOwnerBadges.ownerPrint,
+    unrepliedReviewsCount,
+    staffAllowsScope,
+    staffHasCanReplyReviews,
+    staffHasCanReplyEnquiries,
+    canRealEstate,
+    canShopKitchen,
+    canBookingsStays,
+    canPrintDigital,
+    canBulletins,
+    canPosCounter,
       maxStaffMembersLimit,
     ]
   );

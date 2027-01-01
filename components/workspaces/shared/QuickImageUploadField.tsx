@@ -200,7 +200,9 @@ export function QuickImageUploadField({
           <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
             {stagedFile
               ? `Ready to upload on save: ${stagedFile.name}`
-              : helperText}
+              : value
+                ? 'Saved photo · Replace anytime'
+                : helperText}
           </p>
           <button
             type="button"

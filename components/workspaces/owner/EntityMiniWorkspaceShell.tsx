@@ -29,6 +29,7 @@ export interface EntityMiniWorkspaceShellProps<T extends string> {
   entityId: string;
   title: string;
   subtitle: string;
+  subtitleNode?: React.ReactNode;
   backHref: string;
   backLabel: string;
   thumbnailUrl?: string | null;
@@ -54,6 +55,7 @@ export function EntityMiniWorkspaceShell<T extends string>({
   entityId,
   title,
   subtitle,
+  subtitleNode,
   backHref,
   backLabel,
   thumbnailUrl,
@@ -116,21 +118,25 @@ export function EntityMiniWorkspaceShell<T extends string>({
   return (
     <div
       data-testid={`mini-workspace-${entityKind}`}
-      className="mx-auto w-full max-w-6xl px-3 sm:px-5 pt-3 sm:pt-5 pb-24 space-y-4 overflow-x-clip"
+      className="mx-auto w-full max-w-6xl px-3 sm:px-5 pt-3 sm:pt-5 pb-24 space-y-3.5 overflow-x-clip"
     >
-      {/* Top Navigation Row: Back + Quick Asset Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Compact Single-Row Top Bar: ← Icon/Back + Quick Asset Switcher */}
+      <div className="flex items-center gap-2 min-w-0">
         <Link
           href={backHref}
           data-testid="mini-workspace-back-link"
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
+          aria-label={backLabel}
+          title={backLabel}
+          className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 sm:px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] transition-colors"
         >
           <ArrowLeft className="h-4 w-4 shrink-0" />
-          <span>{backLabel}</span>
+          <span className={switcherOptions.length >= 2 ? 'hidden sm:inline' : 'inline'}>
+            {backLabel}
+          </span>
         </Link>
 
         {switcherOptions.length >= 2 && (
-          <div className="w-full sm:w-auto sm:min-w-[240px] max-w-xs">
+          <div className="flex-1 min-w-0 sm:max-w-xs sm:ml-auto">
             <CustomSelectModal
               value={entityId}
               options={selectOptions}
@@ -176,7 +182,7 @@ export function EntityMiniWorkspaceShell<T extends string>({
               )}
             </div>
 
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 {statusLabel && (
                   <span
@@ -192,12 +198,16 @@ export function EntityMiniWorkspaceShell<T extends string>({
                   </span>
                 )}
               </div>
-              <h1 className="text-base sm:text-lg font-extrabold text-[var(--ps-text)] leading-snug truncate">
+              <h1 className="text-base sm:text-lg font-extrabold text-[var(--ps-text)] leading-snug line-clamp-2 sm:truncate">
                 {title}
               </h1>
-              <p className="text-xs text-[var(--ps-text-muted)] truncate">
-                {subtitle}
-              </p>
+              {subtitleNode ? (
+                <div className="min-w-0">{subtitleNode}</div>
+              ) : (
+                <p className="text-xs text-[var(--ps-text-muted)] break-words">
+                  {subtitle}
+                </p>
+              )}
             </div>
           </div>
 

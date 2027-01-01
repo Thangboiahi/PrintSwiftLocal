@@ -128,6 +128,8 @@ export interface OwnerBusRoutesManagerProps {
   fleetRoutesLimit?: number | null;
   planName?: string;
   hideHeaderRefresh?: boolean;
+  compactHeader?: boolean;
+  onJumpToTickets?: () => void;
   refreshTrigger?: number;
   onNotice?: (notice: {
     type: 'success' | 'error' | 'info';
@@ -249,6 +251,8 @@ export function OwnerBusRoutesManager({
   fleetRoutesLimit = null,
   planName = 'Current Plan',
   hideHeaderRefresh = false,
+  compactHeader = false,
+  onJumpToTickets,
   refreshTrigger,
   onNotice,
 }: OwnerBusRoutesManagerProps) {
@@ -256,6 +260,7 @@ export function OwnerBusRoutesManager({
   const { activeHub, hubLocalities, hubs } = useAppConfig();
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const todayYmd = useMemo(() => getTodayIstYmd(), []);
+  const [showAllDepartures, setShowAllDepartures] = useState(false);
 
   const [routes, setRoutes] = useState<BusRouteRecord[]>([]);
   const [schedules, setSchedules] = useState<BusScheduleRecord[]>([]);
@@ -2584,7 +2589,55 @@ export function OwnerBusRoutesManager({
 
   return (
     <div data-testid="owner-bus-routes-manager" className="space-y-5">
-      {/* Header Action Strip (v42n/v42o: single-row vehicle-neutral, no duplicate Refresh when embedded) */}
+      {/* Header Action Strip — slim 1-row toolbar when embedded inside Vehicle Mini Workspace */}
+      {compactHeader ? (
+        <div
+          data-testid="routes-ops-header"
+          className="flex flex-wrap items-center justify-between gap-2 min-w-0"
+        >
+          <p className="text-xs font-bold text-[var(--ps-text-muted)] tabular-nums">
+            <span className="text-[var(--ps-text)] font-extrabold">
+              {corridorGroups.length} {corridorGroups.length === 1 ? 'corridor' : 'corridors'}
+            </span>
+            {' · '}
+            {schedules.length} upcoming
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {!isStaffMode && (
+              <button
+                type="button"
+                disabled={isRouteCapReached}
+                onClick={() => openRouteModal()}
+                data-testid="bus-add-route-btn"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-extrabold text-[var(--ps-accent-fg)] disabled:opacity-45 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Route</span>
+              </button>
+            )}
+            {!isStaffMode && vehicleListingId && (
+              <button
+                type="button"
+                onClick={() => setAssignModalOpen(true)}
+                data-testid="bus-assign-route-btn"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                <span>Assign</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setArchiveModalOpen(true)}
+              data-testid="open-archive-history-btn"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60 cursor-pointer whitespace-nowrap"
+            >
+              <Archive className="h-3.5 w-3.5 text-[var(--ps-text-muted)]" />
+              <span>Archive ({archivedSchedules.length + archivedRoutes.length})</span>
+            </button>
+          </div>
+        </div>
+      ) : (
       <div
         data-testid="routes-ops-header"
         className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 py-3"
@@ -2675,6 +2728,7 @@ export function OwnerBusRoutesManager({
           )}
         </div>
       </div>
+      )}
 
       {isRouteCapReached && !isStaffMode && (
         <div
@@ -3418,7 +3472,10 @@ export function OwnerBusRoutesManager({
             data-testid="compact-departures-list"
             className="divide-y divide-[var(--ps-border)] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden"
           >
-            {visibleSchedules.map((sc) => {
+            {(selectedDateFilter === 'all' && !showAllDepartures
+              ? visibleSchedules.slice(0, 6)
+              : visibleSchedules
+            ).map((sc) => {
               const isRet = isReturnSchedule(sc);
               const isExpanded = Boolean(expandedScheduleIds[sc.id]);
               const rowTickets = (ticketsByScheduleId.get(sc.id) || []).filter(
@@ -3790,12 +3847,43 @@ export function OwnerBusRoutesManager({
                 </div>
               );
             })}
+            {selectedDateFilter === 'all' && visibleSchedules.length > 6 && (
+              <div className="p-2.5 text-center bg-[var(--ps-bg)]/50">
+                <button
+                  type="button"
+                  data-testid="toggle-all-departures-btn"
+                  onClick={() => setShowAllDepartures((v) => !v)}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                >
+                  {showAllDepartures
+                    ? 'Show fewer departures ↑'
+                    : `Show all ${visibleSchedules.length} departures ↓`}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>
 
-      {/* SECTION 3: PASSENGER MANIFEST & 4-DIGIT BOARDING OTP (rendered below when not already focused in Tickets tab) */}
-      {departureFilter !== 'tickets' && (
+      {/* SECTION 3: Shortcut card inside Vehicle Mini Workspace (no duplicate manifest) OR full manifest standalone */}
+      {departureFilter !== 'tickets' && onJumpToTickets && (
+        <button
+          type="button"
+          onClick={onJumpToTickets}
+          data-testid="routes-manifest-shortcut-card"
+          className="flex w-full min-h-[52px] items-center justify-between gap-3 rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-4 py-3 text-left hover:border-[var(--ps-accent)] transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2 text-xs font-extrabold text-[var(--ps-text)]">
+            <KeyRound className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+            <span>Passenger Manifest &amp; Boarding Check-In</span>
+            <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
+              {activeTickets.length}
+            </span>
+          </span>
+          <ArrowRight className="h-4 w-4 shrink-0 text-[var(--ps-accent)]" />
+        </button>
+      )}
+      {departureFilter !== 'tickets' && !onJumpToTickets && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--ps-text-muted)] flex items-center gap-1.5">

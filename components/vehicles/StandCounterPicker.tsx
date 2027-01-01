@@ -352,10 +352,7 @@ export function StandCounterPicker({
               <div className="min-w-0">
                 <p className="font-bold text-[var(--ps-text)] truncate">{resolvedStand.name}</p>
                 <p className="text-[var(--ps-text-muted)] truncate">
-                  {resolvedStand.address || 'Public Stand location auto-synced'}
-                  {resolvedStand.lat && resolvedStand.lng
-                    ? ` · ${resolvedStand.lat.toFixed(4)}, ${resolvedStand.lng.toFixed(4)}`
-                    : ''}
+                  {resolvedStand.address || 'Public Stand location synced'}
                 </p>
               </div>
             </div>
@@ -387,10 +384,7 @@ export function StandCounterPicker({
               <div className="min-w-0">
                 <p className="font-bold text-[var(--ps-text)] truncate">{resolvedCounter.title}</p>
                 <p className="text-[var(--ps-text-muted)] truncate">
-                  {resolvedCounter.locality || 'Counter location auto-synced'}
-                  {resolvedCounter.lat && resolvedCounter.lng
-                    ? ` · ${resolvedCounter.lat.toFixed(4)}, ${resolvedCounter.lng.toFixed(4)}`
-                    : ''}
+                  {resolvedCounter.locality || 'Counter location synced'}
                 </p>
               </div>
             </div>

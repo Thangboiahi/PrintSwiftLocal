@@ -135,6 +135,8 @@ export interface VehicleFleetCalendarManagerProps {
   viewMode?: 'listing' | 'calendar' | 'both';
   driverRecordId?: string | null;
   lockedVehicleId?: string | null;
+  initialStep?: 1 | 2 | 3 | 4;
+  openEditTrigger?: { nonce: number; step: 1 | 2 | 3 | 4 } | null;
   onNotice?: (notice: {
     type: 'success' | 'error' | 'info';
     text: string;
@@ -169,7 +171,6 @@ const FEATURE_SUGGESTIONS = [
   'AC',
   '4WD',
   'Luggage Carrier',
-  'Doorstep Pickup',
   'Roof Carrier',
   'Hill Driver',
   'Pushback Seats',
@@ -177,6 +178,13 @@ const FEATURE_SUGGESTIONS = [
   'USB Charging',
   'First Aid Kit',
 ];
+
+const STEP_NUM_TO_ID: Record<1 | 2 | 3 | 4, VehicleModalStepId> = {
+  1: 'basics',
+  2: 'stand',
+  3: 'fares',
+  4: 'media',
+};
 
 function formatDateTimeInputDefault(offsetHours: number): string {
   const dt = new Date(Date.now() + offsetHours * 3600000);
@@ -190,10 +198,13 @@ export function VehicleFleetCalendarManager({
   viewMode = 'both',
   driverRecordId = null,
   lockedVehicleId = null,
+  initialStep,
+  openEditTrigger = null,
   onNotice,
 }: VehicleFleetCalendarManagerProps) {
   const { user: authUser } = useAuth();
   const { hubs, activeHub } = useHub();
+  const [routeLibraryCount, setRouteLibraryCount] = useState<number | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
   const { entitlements } = useEffectiveEntitlements(authUser?.id, null);
   const maxVehicleListingsLimit = useMemo(() => {
@@ -1282,15 +1293,34 @@ export function VehicleFleetCalendarManager({
     setIsVehicleModalOpen(true);
   };
 
-  const openEditVehicleModal = (row: VehicleListingRecord) => {
-    setBanner(null);
-    setShowQuotaUpgradeHint(false);
-    setSelectedListingId(row.id);
-    populateFormFromListing(row);
-    setVehicleFormSnapshot('');
-    needsInitialSnapshotRef.current = true;
-    setIsVehicleModalOpen(true);
-  };
+  const openEditVehicleModal = useCallback(
+    (row: VehicleListingRecord, step?: 1 | 2 | 3 | 4) => {
+      setBanner(null);
+      setShowQuotaUpgradeHint(false);
+      setSelectedListingId(row.id);
+      populateFormFromListing(row);
+      const chosenStep = step ?? initialStep;
+      if (chosenStep) {
+        setModalStep(STEP_NUM_TO_ID[chosenStep]);
+      }
+      setVehicleFormSnapshot('');
+      needsInitialSnapshotRef.current = true;
+      setIsVehicleModalOpen(true);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [initialStep]
+  );
+
+  const lastEditTriggerRef = useRef<number>(0);
+  useEffect(() => {
+    if (!openEditTrigger || openEditTrigger.nonce === lastEditTriggerRef.current) return;
+    const targetId = lockedVehicleId || selectedListingId;
+    const found = myListings.find((l) => l.id === targetId);
+    if (found) {
+      lastEditTriggerRef.current = openEditTrigger.nonce;
+      openEditVehicleModal(found, openEditTrigger.step);
+    }
+  }, [openEditTrigger, lockedVehicleId, selectedListingId, myListings, openEditVehicleModal]);
 
   const closeVehicleModal = () => {
     setIsVehicleModalOpen(false);
@@ -2206,7 +2236,7 @@ export function VehicleFleetCalendarManager({
       {/* Internal tabs when used inside OwnerWorkspace */}
       {viewMode === 'both' && (
         <div className="flex items-center justify-between gap-2 min-w-0 max-w-full">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 pb-0.5">
+          <div className="flex flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 pr-1 pb-0.5">
             <button
               type="button"
               onClick={() => setInnerTab('listing')}
@@ -2219,7 +2249,7 @@ export function VehicleFleetCalendarManager({
               }`}
             >
               <Car className="h-3.5 w-3.5 shrink-0" />
-              <span>Vehicle Listings ({myListings.length})</span>
+              <span>My Vehicles ({myListings.length})</span>
             </button>
             <button
               type="button"
@@ -2233,22 +2263,26 @@ export function VehicleFleetCalendarManager({
               }`}
             >
               <Route className="h-3.5 w-3.5 shrink-0" />
-              <span>Route Library</span>
+              <span>
+                Route Library{routeLibraryCount !== null ? ` (${routeLibraryCount})` : ''}
+              </span>
             </button>
-            <button
-              type="button"
-              onClick={() => setInnerTab('calendar')}
-              data-testid="fleet-inner-tab-calendar"
-              aria-pressed={activeView === 'calendar'}
-              className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                activeView === 'calendar'
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-              }`}
-            >
-              <Calendar className="h-3.5 w-3.5 shrink-0" />
-              <span>Charters &amp; Blocks ({bookings.length})</span>
-            </button>
+            {charterEligibleListings.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setInnerTab('calendar')}
+                data-testid="fleet-inner-tab-calendar"
+                aria-pressed={activeView === 'calendar'}
+                className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeView === 'calendar'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                }`}
+              >
+                <Calendar className="h-3.5 w-3.5 shrink-0" />
+                <span>All Charters ({bookings.length})</span>
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -2489,20 +2523,21 @@ export function VehicleFleetCalendarManager({
                     : 'Custom Quote';
 
                 const menuItems: ActionMenuItem[] = [
+                  ...(hasRoutes
+                    ? [
+                        {
+                          id: 'quick-publish',
+                          label: 'Quick Publish Departure',
+                          icon: <Plus className="h-4 w-4" />,
+                          href: `/workspace/owner/vehicles/${encodeURIComponent(veh.id)}?tab=routes&publish=1`,
+                        },
+                      ]
+                    : []),
                   {
-                    id: 'edit',
-                    label: 'Edit Vehicle',
-                    icon: <Edit3 className="h-4 w-4" />,
-                    onClick: () => openEditVehicleModal(veh),
-                  },
-                  {
-                    id: 'routes',
-                    label: 'Routes & 2D Seats',
-                    icon: <Route className="h-4 w-4" />,
-                    onClick: () => {
-                      setSelectedListingId(veh.id);
-                      setInnerTab('routes');
-                    },
+                    id: 'share-qr',
+                    label: 'Share / QR Card',
+                    icon: <QrCode className="h-4 w-4" />,
+                    href: `/workspace/owner/vehicles/${encodeURIComponent(veh.id)}?openQr=1`,
                   },
                   {
                     id: 'public',
@@ -2777,8 +2812,20 @@ export function VehicleFleetCalendarManager({
                         : 'text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
                     }`}
                   >
-                    <span className="sm:hidden truncate">{step.shortLabel}</span>
-                    <span className="hidden sm:inline truncate">{step.label}</span>
+                    <span className="sm:hidden truncate">
+                      {step.id === 'fares'
+                        ? unifiedMode === 'intercity_scheduled'
+                          ? 'Seats'
+                          : 'Fares'
+                        : step.shortLabel}
+                    </span>
+                    <span className="hidden sm:inline truncate">
+                      {step.id === 'fares'
+                        ? unifiedMode === 'intercity_scheduled'
+                          ? 'Seats & Pay'
+                          : 'Seats & Fares'
+                        : step.label}
+                    </span>
                     {hasErr && (
                       <span
                         data-testid={`vehicle-step-error-dot-${step.id}`}
@@ -3282,38 +3329,46 @@ export function VehicleFleetCalendarManager({
                       testId="fleet-origin-hub-select"
                     />
                     <div className="space-y-1.5">
-                      <span className="block text-[11px] font-semibold text-[var(--ps-text-muted)]">
-                        Served Destination Hubs
-                      </span>
-                      <div
-                        data-testid="fleet-dest-hub-chips"
-                        className="flex flex-wrap gap-1.5"
-                      >
-                        {destinationHubOptions.map((h) => {
-                          const active = destHubNames.includes(h.value);
-                          return (
-                            <button
-                              key={h.value}
-                              type="button"
-                              onClick={() => {
-                                setDestHubNames((prev) =>
-                                  prev.includes(h.value)
-                                    ? prev.filter((item) => item !== h.value)
-                                    : [...prev, h.value]
-                                );
-                              }}
-                              className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                                active
-                                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
-                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
-                              }`}
-                            >
-                              {active ? '✓ ' : '+ '}
-                              {h.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {destinationHubOptions.length > 0 ? (
+                        <>
+                          <span className="block text-[11px] font-semibold text-[var(--ps-text-muted)]">
+                            Served Destination Hubs
+                          </span>
+                          <div
+                            data-testid="fleet-dest-hub-chips"
+                            className="flex flex-wrap gap-1.5"
+                          >
+                            {destinationHubOptions.map((h) => {
+                              const active = destHubNames.includes(h.value);
+                              return (
+                                <button
+                                  key={h.value}
+                                  type="button"
+                                  onClick={() => {
+                                    setDestHubNames((prev) =>
+                                      prev.includes(h.value)
+                                        ? prev.filter((item) => item !== h.value)
+                                        : [...prev, h.value]
+                                    );
+                                  }}
+                                  className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                    active
+                                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/15 text-[var(--ps-accent)]'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                                  }`}
+                                >
+                                  {active ? '✓ ' : '+ '}
+                                  {h.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      ) : (
+                        <p className="pt-1 text-[11px] text-[var(--ps-text-muted)] leading-snug sm:pt-6">
+                          Intercity destinations and stops are configured on your Routes.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -3407,109 +3462,109 @@ export function VehicleFleetCalendarManager({
                   <div
                     role="radiogroup"
                     aria-label="Payment policy"
-                    className="grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+                    className="grid grid-cols-2 items-start gap-1.5"
                   >
                     {VEHICLE_PAYMENT_POLICY_OPTIONS.map((opt) => {
                       const isActive = paymentPolicy === opt.value;
                       return (
-                        <button
+                        <div
                           key={opt.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={isActive}
-                          data-testid={`fleet-payment-policy-${opt.value}`}
-                          onClick={() => setPaymentPolicy(opt.value)}
-                          className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                          className={`rounded-xl border transition-colors ${
                             isActive
                               ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10'
                               : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:bg-[var(--ps-surface-alt)]'
                           }`}
                         >
-                          <span className="block text-xs font-bold text-[var(--ps-text)]">
-                            {opt.label}
-                          </span>
-                          <span className="block text-[10.5px] leading-snug text-[var(--ps-text-muted)]">
-                            {opt.description}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={isActive}
+                            data-testid={`fleet-payment-policy-${opt.value}`}
+                            onClick={() => setPaymentPolicy(opt.value)}
+                            className="min-h-[44px] w-full px-2.5 py-2 text-left cursor-pointer"
+                          >
+                            <span className="block text-[11.5px] font-bold leading-tight text-[var(--ps-text)]">
+                              {opt.label}
+                            </span>
+                            <span className="mt-0.5 block text-[10px] leading-snug text-[var(--ps-text-muted)]">
+                              {opt.description}
+                            </span>
+                          </button>
+
+                          {isActive && opt.value === 'fixed_token_plus_cash' && (
+                            <div className="border-t border-[var(--ps-accent)]/25 px-2.5 py-2 space-y-1">
+                              <label
+                                htmlFor="fleet-fixed-token-input"
+                                className="block text-[10.5px] font-semibold text-[var(--ps-text-muted)]"
+                              >
+                                Fixed Token (₹) *
+                              </label>
+                              <input
+                                id="fleet-fixed-token-input"
+                                data-testid="fleet-fixed-token-input"
+                                type="number"
+                                inputMode="numeric"
+                                min={1}
+                                max={5000}
+                                value={fixedTokenInr}
+                                onBlur={() => markTouched('fixedTokenInr')}
+                                onChange={(e) => {
+                                  setFixedTokenInr(e.target.value);
+                                  markTouched('fixedTokenInr');
+                                }}
+                                className="min-h-[40px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                              />
+                              {showFieldError('fares', 'fixedTokenInr') && (
+                                <p
+                                  data-field-error="true"
+                                  className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400"
+                                >
+                                  {showFieldError('fares', 'fixedTokenInr')}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {isActive && opt.value === 'percentage_escrow' && (
+                            <div className="border-t border-[var(--ps-accent)]/25 px-2.5 py-2 space-y-1">
+                              <label
+                                htmlFor="fleet-advance-percent-input"
+                                className="block text-[10.5px] font-semibold text-[var(--ps-text-muted)]"
+                              >
+                                Advance (%) *
+                              </label>
+                              <input
+                                id="fleet-advance-percent-input"
+                                data-testid="fleet-advance-percent-input"
+                                type="number"
+                                inputMode="numeric"
+                                min={5}
+                                max={100}
+                                value={advancePercent}
+                                onBlur={() => markTouched('advancePercent')}
+                                onChange={(e) => {
+                                  setAdvancePercent(e.target.value);
+                                  markTouched('advancePercent');
+                                }}
+                                className="min-h-[40px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--ps-text)]"
+                              />
+                              <span className="block text-[10px] text-[var(--ps-text-muted)]">
+                                Protected UPI until completion.
+                              </span>
+                              {showFieldError('fares', 'advancePercent') && (
+                                <p
+                                  data-field-error="true"
+                                  className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400"
+                                >
+                                  {showFieldError('fares', 'advancePercent')}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
-
-                  {paymentPolicy === 'fixed_token_plus_cash' && (
-                    <div className="pt-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label
-                          htmlFor="fleet-fixed-token-input"
-                          className="text-[11px] font-semibold text-[var(--ps-text-muted)]"
-                        >
-                          Fixed Token (₹) *
-                        </label>
-                        <input
-                          id="fleet-fixed-token-input"
-                          data-testid="fleet-fixed-token-input"
-                          type="number"
-                          inputMode="numeric"
-                          min={1}
-                          max={5000}
-                          value={fixedTokenInr}
-                          onBlur={() => markTouched('fixedTokenInr')}
-                          onChange={(e) => {
-                            setFixedTokenInr(e.target.value);
-                            markTouched('fixedTokenInr');
-                          }}
-                          className="min-h-[44px] w-32 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-                        />
-                      </div>
-                      {showFieldError('fares', 'fixedTokenInr') && (
-                        <p
-                          data-field-error="true"
-                          className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
-                        >
-                          {showFieldError('fares', 'fixedTokenInr')}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {paymentPolicy === 'percentage_escrow' && (
-                    <div className="pt-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label
-                          htmlFor="fleet-advance-percent-input"
-                          className="text-[11px] font-semibold text-[var(--ps-text-muted)]"
-                        >
-                          Advance (%) *
-                        </label>
-                        <input
-                          id="fleet-advance-percent-input"
-                          data-testid="fleet-advance-percent-input"
-                          type="number"
-                          inputMode="numeric"
-                          min={5}
-                          max={100}
-                          value={advancePercent}
-                          onBlur={() => markTouched('advancePercent')}
-                          onChange={(e) => {
-                            setAdvancePercent(e.target.value);
-                            markTouched('advancePercent');
-                          }}
-                          className="min-h-[44px] w-28 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)]"
-                        />
-                        <span className="text-[11px] text-[var(--ps-text-muted)]">
-                          Protected UPI until trip completion.
-                        </span>
-                      </div>
-                      {showFieldError('fares', 'advancePercent') && (
-                        <p
-                          data-field-error="true"
-                          className="text-[11px] font-semibold text-rose-600 dark:text-rose-400"
-                        >
-                          {showFieldError('fares', 'advancePercent')}
-                        </p>
-                      )}
-                    </div>
-                  )}
                 </div>
 
                 {/* Upgraded 3-State 2D Seat Matrix Builder (for Intercity Scheduled or Both) */}
@@ -3548,9 +3603,9 @@ export function VehicleFleetCalendarManager({
 
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2 text-[11px] text-[var(--ps-text-muted)]">
                       <span>
-                        Manage ordered waypoints, return legs &amp; bulk 7/14/30-day departures in{' '}
+                        Manage routes, stop fares &amp; departures inside{' '}
                         <strong className="text-[var(--ps-text)]">
-                          Routes &amp; 2D Seat Matrix
+                          Routes &amp; Departures
                         </strong>.
                       </span>
                       {selectedListingId !== 'new' && (
@@ -4159,6 +4214,8 @@ export function VehicleFleetCalendarManager({
               {!lockedVehicleId && (
                 <OwnerRouteLibraryPanel
                   ownerId={authUserId || null}
+                  refreshNonce={routesRefreshNonce}
+                  onCountChange={setRouteLibraryCount}
                   vehicles={myListings.map((l) => ({
                     id: l.id,
                     title: l.title,
