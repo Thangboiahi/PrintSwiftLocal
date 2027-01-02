@@ -4,7 +4,7 @@ import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Bus, ChevronRight, MapPin, Navigation, X } from 'lucide-react';
+import { ArrowRight, Bus, ChevronRight, Clock, MapPin, Navigation, Route as RouteIcon, X } from 'lucide-react';
 import { useModalLock } from '@/hooks/useModalLock';
 import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 
@@ -16,6 +16,8 @@ export interface StandDrawerVehicle {
   seats?: number | null;
   routeLine?: string | null;
   nextDepartureLabel?: string | null;
+  thumbnailUrl?: string | null;
+  liveRouteId?: string | null;
 }
 
 export interface VehicleStandDrawerProps {
@@ -27,6 +29,7 @@ export interface VehicleStandDrawerProps {
   lat: number;
   lng: number;
   vehicles: StandDrawerVehicle[];
+  onShowRoute?: (routeId: string, vehicleId: string) => void;
   onClose: () => void;
 }
 
@@ -74,6 +77,7 @@ export function VehicleStandDrawer({
   lat,
   lng,
   vehicles,
+  onShowRoute,
   onClose,
 }: VehicleStandDrawerProps) {
   useModalLock(open, onClose);
@@ -140,46 +144,79 @@ export function VehicleStandDrawer({
               {vehicles.map((v) => {
                 const categoryLabel = humanizeStandVehicleCategory(v.category);
                 return (
-                  <Link
+                  <div
                     key={v.id}
-                    href={`/vehicles/${encodeURIComponent(v.id)}`}
-                    onClick={onClose}
-                    className="flex items-center justify-between gap-3 min-h-[64px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 hover:border-[var(--ps-accent)] transition-colors"
+                    className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2.5 hover:border-[var(--ps-accent)]/70 transition-colors"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
-                        <Bus className="h-5 w-5" aria-hidden="true" />
-                      </div>
-                      <div className="min-w-0 space-y-0.5">
-                        <p className="text-sm font-extrabold truncate">{v.title}</p>
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)]">
-                          <span className="font-semibold">{categoryLabel}</span>
-                          {v.seats ? (
-                            <>
-                              <span aria-hidden="true" className="opacity-50">·</span>
-                              <span className="shrink-0">{v.seats} seats</span>
-                            </>
-                          ) : null}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="flex h-12 w-12 shrink-0 overflow-hidden items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-accent)]">
+                          {v.thumbnailUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={v.thumbnailUrl}
+                              alt={v.title}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <Bus className="h-5 w-5" aria-hidden="true" />
+                          )}
                         </div>
-                        {(v.routeLine || v.nextDepartureLabel) && (
-                          <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                            {[v.routeLine, v.nextDepartureLabel ? `Next: ${v.nextDepartureLabel}` : null]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                        )}
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-sm font-extrabold leading-snug line-clamp-1">{v.title}</p>
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                            <span className="font-semibold">{categoryLabel}</span>
+                            {v.seats ? (
+                              <>
+                                <span aria-hidden="true" className="opacity-50">·</span>
+                                <span className="shrink-0">{v.seats} seats</span>
+                              </>
+                            ) : null}
+                          </div>
+                          {v.routeLine && (
+                            <p className="text-[11px] font-semibold text-[var(--ps-text)] truncate">
+                              {v.routeLine}
+                            </p>
+                          )}
+                          {v.nextDepartureLabel && (
+                            <p className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[var(--ps-accent)]">
+                              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Next: {v.nextDepartureLabel}</span>
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="font-mono text-xs font-extrabold text-[var(--ps-accent)] whitespace-nowrap">
+                      <span className="font-mono text-xs font-extrabold text-[var(--ps-accent)] whitespace-nowrap shrink-0 tabular-nums">
                         {v.priceLabel}
                       </span>
-                      <ChevronRight
-                        className="h-4 w-4 text-[var(--ps-text-muted)] shrink-0"
-                        aria-hidden="true"
-                      />
                     </div>
-                  </Link>
+                    <div className="flex items-center gap-1.5">
+                      {v.liveRouteId && onShowRoute && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onShowRoute(v.liveRouteId!, v.id);
+                          }}
+                          data-testid={`stand-drawer-route-btn-${v.id}`}
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer shrink-0"
+                        >
+                          <RouteIcon className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+                          <span>Route</span>
+                        </button>
+                      )}
+                      <Link
+                        href={`/vehicles/${encodeURIComponent(v.id)}`}
+                        onClick={onClose}
+                        data-testid={`stand-drawer-book-btn-${v.id}`}
+                        className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-extrabold text-[var(--ps-accent-fg)] hover:opacity-95"
+                      >
+                        <span>Book</span>
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  </div>
                 );
               })}
             </div>

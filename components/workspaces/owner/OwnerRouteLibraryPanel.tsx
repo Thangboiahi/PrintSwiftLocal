@@ -327,9 +327,14 @@ export function OwnerRouteLibraryPanel({
             const current = activeLegKey === 'inbound' && group.inbound ? group.inbound : group.outbound;
             const editVehicleId = current.assignedVehicleIds[0] || vehicles[0]?.id || null;
             const durText = formatDuration(current.estimated_duration_mins);
-            const titleIsDifferentFromLegs =
-              current.route_name.trim().toLowerCase() !==
-              `${current.origin_city} → ${current.destination_city}`.trim().toLowerCase();
+            const normalizedTitle = current.route_name
+              .replace(/\s*\(return\)\s*$/i, '')
+              .trim()
+              .toLowerCase();
+            const normalizedLegs = `${current.origin_city} → ${current.destination_city}`
+              .trim()
+              .toLowerCase();
+            const titleIsDifferentFromLegs = normalizedTitle !== normalizedLegs;
 
             const menuItems: ActionMenuItem[] = [
               ...(editVehicleId && !current.archived_at
@@ -439,7 +444,7 @@ export function OwnerRouteLibraryPanel({
                       ? current.route_name
                       : `${current.origin_city} → ${current.destination_city}`}
                   </h4>
-                  <p className="text-xs text-[var(--ps-text-muted)] tabular-nums truncate">
+                  <p className="text-xs text-[var(--ps-text-muted)] tabular-nums leading-snug">
                     {titleIsDifferentFromLegs
                       ? `${current.origin_city} → ${current.destination_city} · `
                       : ''}

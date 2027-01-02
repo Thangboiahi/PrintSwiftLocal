@@ -2235,54 +2235,66 @@ export function VehicleFleetCalendarManager({
 
       {/* Internal tabs when used inside OwnerWorkspace */}
       {viewMode === 'both' && (
-        <div className="flex items-center justify-between gap-2 min-w-0 max-w-full">
-          <div className="flex flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 pr-1 pb-0.5">
-            <button
-              type="button"
-              onClick={() => setInnerTab('listing')}
-              data-testid="fleet-inner-tab-listing"
-              aria-pressed={activeView === 'listing'}
-              className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                activeView === 'listing'
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-              }`}
-            >
-              <Car className="h-3.5 w-3.5 shrink-0" />
-              <span>My Vehicles ({myListings.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setInnerTab('routes')}
-              data-testid="fleet-inner-tab-routes"
-              aria-pressed={activeView === 'routes'}
-              className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                activeView === 'routes'
-                  ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                  : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
-              }`}
-            >
-              <Route className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                Route Library{routeLibraryCount !== null ? ` (${routeLibraryCount})` : ''}
-              </span>
-            </button>
-            {charterEligibleListings.length > 0 && (
+        <div className="relative flex items-center justify-between gap-1.5 min-w-0 max-w-full">
+          <div className="relative flex-1 min-w-0">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pr-4 pb-0.5">
               <button
                 type="button"
-                onClick={() => setInnerTab('calendar')}
-                data-testid="fleet-inner-tab-calendar"
-                aria-pressed={activeView === 'calendar'}
-                className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                  activeView === 'calendar'
+                onClick={() => setInnerTab('listing')}
+                data-testid="fleet-inner-tab-listing"
+                aria-pressed={activeView === 'listing'}
+                className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
+                  activeView === 'listing'
                     ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                     : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
                 }`}
               >
-                <Calendar className="h-3.5 w-3.5 shrink-0" />
-                <span>All Charters ({bookings.length})</span>
+                <Car className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  <span className="hidden sm:inline">My </span>Vehicles ({myListings.length})
+                </span>
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setInnerTab('routes')}
+                data-testid="fleet-inner-tab-routes"
+                aria-pressed={activeView === 'routes'}
+                className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1 rounded-lg px-2 sm:px-3 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
+                  activeView === 'routes'
+                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                }`}
+              >
+                <Route className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  <span className="sm:hidden">Routes</span>
+                  <span className="hidden sm:inline">Route Library</span>
+                  {routeLibraryCount !== null ? ` (${routeLibraryCount})` : ''}
+                </span>
+              </button>
+              {charterEligibleListings.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setInnerTab('calendar')}
+                  data-testid="fleet-inner-tab-calendar"
+                  aria-pressed={activeView === 'calendar'}
+                  className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1 rounded-lg px-2 sm:px-3 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
+                    activeView === 'calendar'
+                      ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                      : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                  }`}
+                >
+                  <Calendar className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    <span className="hidden sm:inline">All </span>Charters ({bookings.length})
+                  </span>
+                </button>
+              )}
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute right-0 top-0 bottom-0.5 w-5 bg-gradient-to-l from-[var(--ps-bg)] to-transparent"
+            />
           </div>
           <button
             type="button"

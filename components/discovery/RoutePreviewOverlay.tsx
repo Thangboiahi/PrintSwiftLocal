@@ -6,7 +6,11 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Clock, MapPin, Navigation, Route as RouteIcon, X } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
-import { normalizeBusRouteWaypoints, type BusRouteWaypoint } from '@/lib/bookings/bus-types';
+import {
+  normalizeBusRouteWaypoints,
+  resolveWaypointFareInr,
+  type BusRouteWaypoint,
+} from '@/lib/bookings/bus-types';
 import { decodePolyline, type LatLngPoint } from '@/lib/vehicles/seat-pricing';
 import { EXPLORE_ROUTE_STOP_EVENT } from './ExploreRouteMapLayer';
 
@@ -177,7 +181,7 @@ export function RoutePreviewOverlay() {
           kind: 'waypoint',
           pt: { lat: wp.lat, lng: wp.lng },
           offsetMins: wp.offset_mins,
-          segmentFare: wp.segment_fare_from_origin_inr ?? null,
+          segmentFare: resolveWaypointFareInr(wp, route.base_fare_inr),
         });
       }
     });
@@ -264,7 +268,7 @@ export function RoutePreviewOverlay() {
       <div
         key="route-preview-overlay"
         data-testid="explore-route-preview-overlay"
-        className="pointer-events-none fixed inset-0 z-[82] flex flex-col justify-between px-3 pt-[4.6rem] sm:pt-[4.9rem] pb-[5.2rem] sm:pb-5"
+        className="pointer-events-none fixed inset-0 z-[82] flex flex-col justify-between px-3 pt-[8.6rem] sm:pt-[7.8rem] pb-[5.2rem] sm:pb-5"
       >
         {/* Slim Floating Top Route Pill (Outbound | Return + × Clear) */}
         <motion.div

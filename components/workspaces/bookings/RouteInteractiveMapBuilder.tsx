@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { APIProvider, Map as GoogleMap, useMap } from '@vis.gl/react-google-maps';
@@ -14,12 +14,14 @@ import {
   Maximize2,
   Minimize2,
   Navigation,
+  Plus,
   Route as RouteIcon,
   Sparkles,
   X,
 } from 'lucide-react';
 import { useHydrated } from '@/hooks/useHydrated';
 import { useModalLock } from '@/hooks/useModalLock';
+import { toast } from '@/components/ui/ToastProvider';
 import type { BusRouteWaypoint } from '@/lib/bookings/bus-types';
 import {
   decodePolyline,
@@ -28,6 +30,12 @@ import {
   haversineKm,
   type LatLngPoint,
 } from '@/lib/vehicles/seat-pricing';
+
+export interface RoadLegUpdate {
+  waypointIndex: number;
+  distanceKm: number;
+  durationMins: number;
+}
 
 export interface RouteInteractiveMapBuilderProps {
   originCity: string;
@@ -46,6 +54,8 @@ export interface RouteInteractiveMapBuilderProps {
   onOriginChange: (lat: number, lng: number) => void;
   onDestinationChange: (lat: number, lng: number) => void;
   onWaypointPinChange: (index: number, lat: number, lng: number) => void;
+  onAddWaypointFromMap?: (lat: number, lng: number, suggestedName: string, insertIndex: number) => void;
+  onRoadLegsComputed?: (updates: RoadLegUpdate[]) => void;
   onWaypointOffsetApply?: (index: number, mins: number) => void;
   onPolylineChange: (polyline: string, distanceKm: number, suggestedDurationMins?: number) => void;
 }
@@ -53,7 +63,8 @@ export interface RouteInteractiveMapBuilderProps {
 type PinTarget =
   | { kind: 'origin' }
   | { kind: 'destination' }
-  | { kind: 'waypoint'; index: number };
+  | { kind: 'waypoint'; index: number }
+  | { kind: 'add_waypoint' };
 
 type MapTypeId = 'roadmap' | 'satellite' | 'hybrid';
 
@@ -67,6 +78,15 @@ interface StopEntry {
   kind: 'origin' | 'waypoint' | 'destination';
   pt: LatLngPoint;
   index?: number;
+  distanceKm?: number | null;
+}
+
+function projectPointRatio(pt: LatLngPoint, a: LatLngPoint, b: LatLngPoint): number {
+  const dx = b.lng - a.lng;
+  const dy = b.lat - a.lat;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 0.0000001) return 0;
+  return ((pt.lng - a.lng) * dx + (pt.lat - a.lat) * dy) / lenSq;
 }
 
 function GoogleRouteEditorOverlays({
@@ -155,7 +175,7 @@ function GoogleRouteEditorOverlays({
           path: pathCoords,
           geodesic: true,
           strokeColor: surface,
-          strokeOpacity: 0.9,
+          strokeOpacity: 0.92,
           strokeWeight: 7,
           zIndex: 10,
         }),
@@ -210,22 +230,22 @@ function GoogleRouteEditorOverlays({
         map,
         position: s.pt,
         draggable: true,
-        title: `${s.label} (drag to adjust)`,
+        title: `${s.badge}: ${s.label}${s.distanceKm ? ` (${s.distanceKm.toFixed(1)} km)` : ''} (drag to adjust)`,
         label: {
           text: s.badge,
-          color: isTerm ? accentFg : accent,
-          fontSize: isTerm ? '11px' : '10px',
+          color: isTerm ? accentFg : '#0f172a',
+          fontSize: isTerm ? '11px' : '11px',
           fontWeight: '800',
         },
         icon: {
           path: gmaps.SymbolPath.CIRCLE,
-          scale: isTerm ? 13 : 10,
-          fillColor: isTerm ? accent : surface,
+          scale: isTerm ? 14 : 11,
+          fillColor: isTerm ? accent : '#ffffff',
           fillOpacity: 1,
-          strokeColor: isTerm ? surface : accent,
-          strokeWeight: isTerm ? 2.5 : 2.2,
+          strokeColor: isTerm ? '#ffffff' : accent,
+          strokeWeight: isTerm ? 2.5 : 2.8,
         },
-        zIndex: isTerm ? 25 : 20,
+        zIndex: isTerm ? 30 : 22 + (s.index ?? 0),
       });
       marker.addListener('dragend', (e: google.maps.MapMouseEvent) => {
         if (!e.latLng) return;
@@ -278,6 +298,8 @@ export function RouteInteractiveMapBuilder({
   onOriginChange,
   onDestinationChange,
   onWaypointPinChange,
+  onAddWaypointFromMap,
+  onRoadLegsComputed,
   onWaypointOffsetApply,
   onPolylineChange,
 }: RouteInteractiveMapBuilderProps) {
@@ -285,8 +307,15 @@ export function RouteInteractiveMapBuilder({
   const [pinTarget, setPinTarget] = useState<PinTarget | null>(null);
   const [fetchingPath, setFetchingPath] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [providerBadge, setProviderBadge] = useState<'google_routes_v2' | 'osrm' | 'fallback' | null>(null);
   const [mapTypeId, setMapTypeId] = useState<MapTypeId>('roadmap');
   const [isExpanded, setIsExpanded] = useState(false);
+  const autoRouteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCoordsRef = useRef<{
+    origin?: LatLngPoint | null;
+    dest?: LatLngPoint | null;
+    waypoints?: BusRouteWaypoint[];
+  }>({});
 
   useModalLock(isExpanded, () => setIsExpanded(false));
 
@@ -302,6 +331,12 @@ export function RouteInteractiveMapBuilder({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [isExpanded]);
+
+  useEffect(() => {
+    return () => {
+      if (autoRouteTimerRef.current) clearTimeout(autoRouteTimerRef.current);
+    };
+  }, []);
 
   const originPt = useMemo<LatLngPoint | null>(
     () =>
@@ -331,6 +366,7 @@ export function RouteInteractiveMapBuilder({
         label: originCity || 'Origin',
         kind: 'origin',
         pt: originPt,
+        distanceKm: 0,
       });
     }
     waypoints.forEach((wp, index) => {
@@ -342,6 +378,7 @@ export function RouteInteractiveMapBuilder({
           kind: 'waypoint',
           pt: { lat: wp.lat, lng: wp.lng },
           index,
+          distanceKm: wp.distance_km ?? null,
         });
       }
     });
@@ -352,10 +389,11 @@ export function RouteInteractiveMapBuilder({
         label: destinationCity || 'Destination',
         kind: 'destination',
         pt: destPt,
+        distanceKm: routeDistanceKm ?? null,
       });
     }
     return out;
-  }, [originPt, originCity, waypoints, destPt, destinationCity]);
+  }, [originPt, originCity, waypoints, destPt, destinationCity, routeDistanceKm]);
 
   const pathCoords = useMemo<LatLngPoint[]>(() => {
     const decoded = decodePolyline(routePolyline);
@@ -378,36 +416,255 @@ export function RouteInteractiveMapBuilder({
     return waypoints
       .map((wp, idx) => {
         if (wp.lat == null || wp.lng == null) return null;
+        if (wp.distance_km && wp.distance_km > 0 && wp.offset_mins > 0) {
+          return {
+            idx,
+            name: wp.stop_name || `Stop ${idx + 1}`,
+            mins: wp.offset_mins,
+            km: wp.distance_km,
+          };
+        }
         const est = estimateHillDriveMinsFromStraightLine(originPt, { lat: wp.lat, lng: wp.lng });
-        return { idx, name: wp.stop_name || `Stop ${idx + 1}`, mins: est.mins };
+        return {
+          idx,
+          name: wp.stop_name || `Stop ${idx + 1}`,
+          mins: est.mins,
+          km: wp.distance_km ?? est.distanceKm,
+        };
       })
-      .filter((x): x is { idx: number; name: string; mins: number } => Boolean(x));
+      .filter((x): x is { idx: number; name: string; mins: number; km: number } => Boolean(x));
   }, [originPt, waypoints]);
 
-  const applyPinnedPoint = (pt: LatLngPoint) => {
+  /** Server-backed Real Road Routing (Google Routes API v2 → OSRM free driving fallback). */
+  const runRoadRouteFetch = useCallback(
+    async (
+      oPt: LatLngPoint | null,
+      dPt: LatLngPoint | null,
+      wps: BusRouteWaypoint[],
+      silentIfMissing = false
+    ) => {
+      if (!oPt || !dPt) {
+        if (!silentIfMissing) {
+          setStatusNote('Pin both Origin and Destination first to calculate the real road path.');
+        }
+        return;
+      }
+      setFetchingPath(true);
+      setStatusNote(null);
+      try {
+        const pinnedEntries = wps
+          .map((wp, idx) => ({ wp, idx }))
+          .filter((x) => x.wp.lat != null && x.wp.lng != null && Number.isFinite(x.wp.lat) && Number.isFinite(x.wp.lng));
+
+        const res = await fetch('/api/maps/road-route', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            origin: oPt,
+            destination: dPt,
+            waypoints: pinnedEntries.map((x) => ({
+              lat: x.wp.lat as number,
+              lng: x.wp.lng as number,
+              name: x.wp.stop_name,
+            })),
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          provider?: 'google_routes_v2' | 'google_directions' | 'osrm' | 'fallback';
+          polyline?: string;
+          totalDistanceKm?: number;
+          totalDurationMins?: number;
+          isRealRoad?: boolean;
+          warning?: string;
+          error?: string;
+          legs?: Array<{
+            distanceKm: number;
+            durationMins: number;
+            cumulativeDistanceKm: number;
+            cumulativeDurationMins: number;
+          }>;
+        };
+
+        if (!res.ok || !data.polyline) {
+          throw new Error(data.error || 'Unable to reach road routing service.');
+        }
+
+        const km = Number(data.totalDistanceKm || 0);
+        const mins = data.totalDurationMins ? Number(data.totalDurationMins) : undefined;
+        onPolylineChange(data.polyline, km, mins);
+
+        if (data.provider === 'google_routes_v2' || data.provider === 'google_directions') {
+          setProviderBadge('google_routes_v2');
+        } else if (data.provider === 'osrm') {
+          setProviderBadge('osrm');
+        } else {
+          setProviderBadge('fallback');
+        }
+
+        if (onRoadLegsComputed && Array.isArray(data.legs) && data.legs.length >= pinnedEntries.length) {
+          const updates: RoadLegUpdate[] = pinnedEntries.map((entry, i) => ({
+            waypointIndex: entry.idx,
+            distanceKm: Math.round(Number(data.legs![i].cumulativeDistanceKm || 0) * 10) / 10,
+            durationMins: Math.max(
+              5,
+              Math.round(Number(data.legs![i].cumulativeDurationMins || 0) / 5) * 5
+            ),
+          }));
+          onRoadLegsComputed(updates);
+        }
+
+        if (data.isRealRoad) {
+          const srcLabel = data.provider === 'osrm' ? 'OSRM Highway' : 'Google Routes';
+          setStatusNote(
+            `Snapped to real road via ${srcLabel} · ${km.toFixed(1)} km${mins ? ` · ~${Math.floor(mins / 60)}h ${mins % 60}m` : ''} (cached — 0 public API calls).`
+          );
+        } else {
+          const msg =
+            data.warning ||
+            'Road routing unavailable offline — showing approximate corridor line.';
+          setStatusNote(msg);
+          toast.info(msg);
+        }
+      } catch (err) {
+        const ordered = [
+          oPt,
+          ...wps
+            .filter((w) => w.lat != null && w.lng != null)
+            .map((w) => ({ lat: w.lat as number, lng: w.lng as number })),
+          dPt,
+        ];
+        const encoded = encodePolyline(ordered);
+        let km = 0;
+        for (let i = 1; i < ordered.length; i += 1) {
+          km += haversineKm(ordered[i - 1], ordered[i]) * 1.32;
+        }
+        onPolylineChange(encoded, Math.round(km * 100) / 100);
+        setProviderBadge('fallback');
+        const msg =
+          err instanceof Error
+            ? `${err.message} Using approximate line until online.`
+            : 'Road routing unavailable — using approximate line.';
+        setStatusNote(msg);
+        toast.info(msg);
+      } finally {
+        setFetchingPath(false);
+      }
+    },
+    [onPolylineChange, onRoadLegsComputed]
+  );
+
+  const scheduleAutoRoadRoute = useCallback(
+    (nextOrigin?: LatLngPoint | null, nextDest?: LatLngPoint | null, nextWps?: BusRouteWaypoint[]) => {
+      pendingCoordsRef.current = {
+        origin: nextOrigin ?? originPt,
+        dest: nextDest ?? destPt,
+        waypoints: nextWps ?? waypoints,
+      };
+      if (autoRouteTimerRef.current) clearTimeout(autoRouteTimerRef.current);
+      autoRouteTimerRef.current = setTimeout(() => {
+        const p = pendingCoordsRef.current;
+        if (p.origin && p.dest) {
+          void runRoadRouteFetch(p.origin, p.dest, p.waypoints || [], true);
+        }
+      }, 420);
+    },
+    [originPt, destPt, waypoints, runRoadRouteFetch]
+  );
+
+  const applyPinnedPoint = async (pt: LatLngPoint) => {
     if (!pinTarget) return;
     if (pinTarget.kind === 'origin') {
       onOriginChange(pt.lat, pt.lng);
-      setStatusNote(`Pinned ${originCity || 'Origin'} at ${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)}.`);
-    } else if (pinTarget.kind === 'destination') {
-      onDestinationChange(pt.lat, pt.lng);
-      setStatusNote(`Pinned ${destinationCity || 'Destination'} at ${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)}.`);
-    } else {
-      onWaypointPinChange(pinTarget.index, pt.lat, pt.lng);
-      setStatusNote(`Pinned stop #${pinTarget.index + 1} at ${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)}.`);
+      setStatusNote(`Pinned ${originCity || 'Origin'} — updating real road path…`);
+      setPinTarget(null);
+      scheduleAutoRoadRoute(pt, destPt, waypoints);
+      return;
     }
+    if (pinTarget.kind === 'destination') {
+      onDestinationChange(pt.lat, pt.lng);
+      setStatusNote(`Pinned ${destinationCity || 'Destination'} — updating real road path…`);
+      setPinTarget(null);
+      scheduleAutoRoadRoute(originPt, pt, waypoints);
+      return;
+    }
+    if (pinTarget.kind === 'waypoint') {
+      onWaypointPinChange(pinTarget.index, pt.lat, pt.lng);
+      const nextWps = waypoints.map((w, i) =>
+        i === pinTarget.index ? { ...w, lat: pt.lat, lng: pt.lng } : w
+      );
+      setStatusNote(`Pinned stop #${pinTarget.index + 1} — updating real road path…`);
+      setPinTarget(null);
+      scheduleAutoRoadRoute(originPt, destPt, nextWps);
+      return;
+    }
+
+    // add_waypoint mode: reverse-geocode a clean stop name & insert in corridor order
     setPinTarget(null);
+    let suggestedName = `Stop ${waypoints.length + 1}`;
+    try {
+      const res = await fetch(`/api/maps/road-route?lat=${pt.lat}&lng=${pt.lng}`);
+      if (res.ok) {
+        const d = (await res.json()) as { stopName?: string | null };
+        if (d.stopName && d.stopName.trim()) {
+          suggestedName = d.stopName.trim();
+        }
+      }
+    } catch {
+      // Keep fallback stop label
+    }
+
+    let insertIndex = waypoints.length;
+    if (originPt && destPt) {
+      const newRatio = projectPointRatio(pt, originPt, destPt);
+      for (let i = 0; i < waypoints.length; i += 1) {
+        const w = waypoints[i];
+        if (w.lat != null && w.lng != null) {
+          const wRatio = projectPointRatio({ lat: w.lat, lng: w.lng }, originPt, destPt);
+          if (newRatio < wRatio) {
+            insertIndex = i;
+            break;
+          }
+        }
+      }
+    }
+
+    if (onAddWaypointFromMap) {
+      onAddWaypointFromMap(pt.lat, pt.lng, suggestedName, insertIndex);
+      const synthetic: BusRouteWaypoint = {
+        stop_name: suggestedName,
+        offset_mins: 0,
+        boarding_allowed: true,
+        dropping_allowed: true,
+        fare_mode: 'relative_delta',
+        fare_delta_inr: 0,
+        lat: pt.lat,
+        lng: pt.lng,
+      };
+      const nextWps = [...waypoints];
+      nextWps.splice(insertIndex, 0, synthetic);
+      setStatusNote(`Added "${suggestedName}" on map — calculating road distance…`);
+      scheduleAutoRoadRoute(originPt, destPt, nextWps);
+    }
   };
 
   const handleMarkerDragEnd = (s: StopEntry, pt: LatLngPoint) => {
     if (s.kind === 'origin') {
       onOriginChange(pt.lat, pt.lng);
+      setStatusNote(`Moved ${s.label} — snapping road path…`);
+      scheduleAutoRoadRoute(pt, destPt, waypoints);
     } else if (s.kind === 'destination') {
       onDestinationChange(pt.lat, pt.lng);
+      setStatusNote(`Moved ${s.label} — snapping road path…`);
+      scheduleAutoRoadRoute(originPt, pt, waypoints);
     } else if (typeof s.index === 'number') {
       onWaypointPinChange(s.index, pt.lat, pt.lng);
+      const nextWps = waypoints.map((w, i) =>
+        i === s.index ? { ...w, lat: pt.lat, lng: pt.lng } : w
+      );
+      setStatusNote(`Moved ${s.label} — snapping road path…`);
+      scheduleAutoRoadRoute(originPt, destPt, nextWps);
     }
-    setStatusNote(`Moved ${s.label} to ${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)}.`);
   };
 
   // Fallback SVG projection ONLY when NEXT_PUBLIC_GOOGLE_MAPS_API_KEY is absent
@@ -451,97 +708,7 @@ export function RouteInteractiveMapBuilder({
     if (!rect.width || !rect.height) return;
     const sx = ((e.clientX - rect.left) / rect.width) * projection.width;
     const sy = ((e.clientY - rect.top) / rect.height) * projection.height;
-    applyPinnedPoint(projection.unproject(sx, sy));
-  };
-
-  /** Explicit user-triggered road path fetch — ZERO background Directions API billing. */
-  const handleFetchRoadPath = async () => {
-    if (!originPt || !destPt) {
-      setStatusNote('Pin both Origin and Destination first to calculate the road path.');
-      return;
-    }
-    setFetchingPath(true);
-    setStatusNote(null);
-    try {
-      const g =
-        typeof window !== 'undefined'
-          ? (window as unknown as {
-              google?: {
-                maps?: {
-                  DirectionsService?: new () => {
-                    route: (req: unknown) => Promise<{
-                      routes?: Array<{
-                        overview_polyline?: string | { points?: string };
-                        legs?: Array<{
-                          distance?: { value?: number };
-                          duration?: { value?: number };
-                        }>;
-                      }>;
-                    }>;
-                  };
-                };
-              };
-            }).google
-          : undefined;
-      if (g?.maps?.DirectionsService) {
-        const svc = new g.maps.DirectionsService();
-        const pinnedWps = waypoints
-          .filter((wp) => wp.lat != null && wp.lng != null)
-          .map((wp) => ({
-            location: { lat: wp.lat as number, lng: wp.lng as number },
-            stopover: true,
-          }));
-        const res = await svc.route({
-          origin: originPt,
-          destination: destPt,
-          waypoints: pinnedWps,
-          travelMode: 'DRIVING',
-        });
-        const first = res.routes?.[0];
-        const polyStr =
-          typeof first?.overview_polyline === 'string'
-            ? first.overview_polyline
-            : first?.overview_polyline?.points || '';
-        if (polyStr) {
-          const totalMeters = (first?.legs || []).reduce(
-            (acc, l) => acc + (l.distance?.value || 0),
-            0
-          );
-          const totalSecs = (first?.legs || []).reduce(
-            (acc, l) => acc + (l.duration?.value || 0),
-            0
-          );
-          const km = Math.round((totalMeters / 1000) * 100) / 100;
-          const mins = totalSecs > 0 ? Math.round(totalSecs / 60 / 5) * 5 : undefined;
-          onPolylineChange(polyStr, km, mins);
-          setStatusNote(
-            `Cached road path (${km.toFixed(1)} km${mins ? ` · ~${mins} min` : ''}) — 0 future billing on public maps.`
-          );
-          return;
-        }
-      }
-      const ordered = stopPoints.map((s) => s.pt);
-      const encoded = encodePolyline(ordered);
-      let km = 0;
-      for (let i = 1; i < ordered.length; i += 1) {
-        km += haversineKm(ordered[i - 1], ordered[i]) * 1.32;
-      }
-      const roundedKm = Math.round(km * 100) / 100;
-      const mins = Math.max(15, Math.round(((roundedKm / 32) * 60) / 5) * 5);
-      onPolylineChange(encoded, roundedKm, mins);
-      setStatusNote(`Saved corridor path (${roundedKm.toFixed(1)} km est. · ~${mins} min).`);
-    } catch {
-      const ordered = stopPoints.map((s) => s.pt);
-      const encoded = encodePolyline(ordered);
-      let km = 0;
-      for (let i = 1; i < ordered.length; i += 1) {
-        km += haversineKm(ordered[i - 1], ordered[i]) * 1.32;
-      }
-      onPolylineChange(encoded, Math.round(km * 100) / 100);
-      setStatusNote('Saved corridor line from pinned stops (Google Directions unavailable right now).');
-    } finally {
-      setFetchingPath(false);
-    }
+    void applyPinnedPoint(projection.unproject(sx, sy));
   };
 
   const handleApplyAllSuggested = () => {
@@ -549,7 +716,7 @@ export function RouteInteractiveMapBuilder({
     for (const s of suggestedEtas) {
       onWaypointOffsetApply(s.idx, s.mins);
     }
-    setStatusNote(`Applied suggested +Mins to ${suggestedEtas.length} stop${suggestedEtas.length === 1 ? '' : 's'}.`);
+    setStatusNote(`Applied road +Mins to ${suggestedEtas.length} stop${suggestedEtas.length === 1 ? '' : 's'}.`);
   };
 
   const polylineSvgPoints = pathCoords
@@ -558,6 +725,16 @@ export function RouteInteractiveMapBuilder({
       return `${pr.x.toFixed(1)},${pr.y.toFixed(1)}`;
     })
     .join(' ');
+
+  const activePinLabel = pinTarget
+    ? pinTarget.kind === 'add_waypoint'
+      ? 'new stop along route'
+      : pinTarget.kind === 'origin'
+        ? originCity || 'Origin'
+        : pinTarget.kind === 'destination'
+          ? destinationCity || 'Destination'
+          : waypoints[pinTarget.index]?.stop_name || `Stop #${pinTarget.index + 1}`
+    : '';
 
   const renderMapSurface = (heightClass: string) => (
     <div
@@ -584,7 +761,7 @@ export function RouteInteractiveMapBuilder({
               customDropoffRadiusKm={customDropoffRadiusKm}
               originPt={originPt}
               destPt={destPt}
-              onMapClickPin={applyPinnedPoint}
+              onMapClickPin={(pt) => void applyPinnedPoint(pt)}
               onMarkerDragEnd={handleMarkerDragEnd}
             />
           </GoogleMap>
@@ -611,36 +788,6 @@ export function RouteInteractiveMapBuilder({
             </pattern>
           </defs>
           <rect width={projection.width} height={projection.height} fill="url(#dd-route-grid)" />
-          {customPickupEnabled && customPickupRadiusKm && customPickupRadiusKm > 0 && originPt && (() => {
-            const p = projection.project(originPt);
-            return (
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r={projection.kmToPx(customPickupRadiusKm)}
-                fill="var(--ps-accent)"
-                fillOpacity="0.10"
-                stroke="var(--ps-accent)"
-                strokeDasharray="5 4"
-                strokeWidth="1.5"
-              />
-            );
-          })()}
-          {customDropoffEnabled && customDropoffRadiusKm && customDropoffRadiusKm > 0 && destPt && (() => {
-            const p = projection.project(destPt);
-            return (
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r={projection.kmToPx(customDropoffRadiusKm)}
-                fill="var(--ps-accent)"
-                fillOpacity="0.08"
-                stroke="var(--ps-accent)"
-                strokeDasharray="5 4"
-                strokeWidth="1.5"
-              />
-            );
-          })()}
           {pathCoords.length >= 2 && (
             <>
               <polyline
@@ -669,16 +816,16 @@ export function RouteInteractiveMapBuilder({
                 <circle
                   cx={p.x}
                   cy={p.y}
-                  r={isTerminal ? 11 : 8.5}
-                  fill={isTerminal ? 'var(--ps-accent)' : 'var(--ps-surface)'}
-                  stroke={isTerminal ? 'var(--ps-bg)' : 'var(--ps-accent)'}
-                  strokeWidth={isTerminal ? 3 : 2.5}
+                  r={isTerminal ? 11 : 9}
+                  fill={isTerminal ? 'var(--ps-accent)' : '#ffffff'}
+                  stroke={isTerminal ? '#ffffff' : 'var(--ps-accent)'}
+                  strokeWidth={isTerminal ? 2.5 : 2.5}
                 />
                 <text
                   x={p.x}
                   y={p.y + 3.5}
                   textAnchor="middle"
-                  fill={isTerminal ? 'var(--ps-accent-fg)' : 'var(--ps-text)'}
+                  fill={isTerminal ? 'var(--ps-accent-fg)' : '#0f172a'}
                   fontSize="9"
                   fontWeight="800"
                 >
@@ -690,8 +837,8 @@ export function RouteInteractiveMapBuilder({
         </svg>
       )}
 
-      {/* Map Controls: Map / Sat / Hybrid + Expand */}
-      <div className="absolute top-2 right-2 flex items-center gap-1.5">
+      {/* Top-Right Controls: Map / Sat / Hybrid + Expand (always 100% unobstructed) */}
+      <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5">
         {MAPS_API_KEY && (
           <div className="inline-flex rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 p-0.5 shadow-sm backdrop-blur">
             {(['roadmap', 'satellite', 'hybrid'] as const).map((t) => (
@@ -721,25 +868,21 @@ export function RouteInteractiveMapBuilder({
         </button>
       </div>
 
-      {/* Single Slim Active-Pin Banner (replaces cluttered multi-row Re-pin chips) */}
+      {/* Bottom-Center Active-Pin Banner (above Google watermark, zero overlap with top-right controls) */}
       {pinTarget && (
-        <div className="absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-full border border-[var(--ps-accent)]/60 bg-[var(--ps-surface)]/95 pl-2.5 pr-1.5 py-1 text-[10.5px] font-bold text-[var(--ps-text)] shadow-md backdrop-blur">
+        <div
+          data-testid="route-map-pin-banner"
+          className="absolute bottom-7 left-1/2 -translate-x-1/2 z-10 inline-flex max-w-[calc(100%-24px)] items-center gap-1.5 rounded-full border border-[var(--ps-accent)]/60 bg-[var(--ps-surface)]/95 pl-3 pr-1.5 py-1.5 text-[11px] font-bold text-[var(--ps-text)] shadow-md backdrop-blur whitespace-nowrap"
+        >
           <Compass className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
-          <span>
-            Tap map to pin{' '}
-            {pinTarget.kind === 'origin'
-              ? originCity || 'Origin'
-              : pinTarget.kind === 'destination'
-                ? destinationCity || 'Destination'
-                : waypoints[pinTarget.index]?.stop_name || `Stop #${pinTarget.index + 1}`}
-          </span>
+          <span className="truncate">Tap map to pin {activePinLabel}</span>
           <button
             type="button"
             onClick={() => setPinTarget(null)}
-            className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer hover:text-[var(--ps-text)]"
             aria-label="Cancel pinning"
           >
-            <X className="h-3 w-3" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
@@ -756,20 +899,42 @@ export function RouteInteractiveMapBuilder({
           <p className="text-xs font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
             <RouteIcon className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
             <span>Route Corridor Map</span>
+            {providerBadge === 'osrm' && (
+              <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                Real Road
+              </span>
+            )}
           </p>
-          <p className="text-[11px] text-[var(--ps-text-muted)]">
+          <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
             {computedDistanceKm > 0
-              ? `${computedDistanceKm.toFixed(1)} km cached path · ${stopPoints.length} pinned · drag markers to refine`
-              : 'Pin Origin, Stops & Destination, then click Fetch Road Path.'}
+              ? `${computedDistanceKm.toFixed(1)} km road path · ${stopPoints.length} pinned · drag markers to snap`
+              : 'Pin Origin, Stops & Destination to calculate real highway path.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {onAddWaypointFromMap && (
+            <button
+              type="button"
+              data-testid="route-add-stop-on-map-btn"
+              onClick={() =>
+                setPinTarget(pinTarget?.kind === 'add_waypoint' ? null : { kind: 'add_waypoint' })
+              }
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-[11px] font-bold cursor-pointer transition-colors ${
+                pinTarget?.kind === 'add_waypoint'
+                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+              }`}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{pinTarget?.kind === 'add_waypoint' ? 'Tap Map…' : 'Pick Stop on Map'}</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="route-fetch-road-path-btn"
             disabled={fetchingPath || !originPt || !destPt}
-            onClick={handleFetchRoadPath}
+            onClick={() => void runRoadRouteFetch(originPt, destPt, waypoints)}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3 text-[11px] font-bold text-[var(--btn-primary-fg)] cursor-pointer disabled:opacity-45"
           >
             {fetchingPath ? (
@@ -795,7 +960,7 @@ export function RouteInteractiveMapBuilder({
 
       {!isExpanded && renderMapSurface('h-[300px] sm:h-[360px]')}
 
-      {/* Compact Per-Stop Pin List */}
+      {/* Compact Per-Stop Pin List with Cumulative Road km */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
         <button
           type="button"
@@ -815,9 +980,9 @@ export function RouteInteractiveMapBuilder({
             </span>
             <span className="truncate">{originCity || 'Origin'}</span>
           </span>
-          <span className="inline-flex items-center gap-1 shrink-0 text-[10px] opacity-85">
+          <span className="inline-flex items-center gap-1 shrink-0 text-[10px] opacity-85 tabular-nums">
+            <span>0 km</span>
             <MapPin className="h-3 w-3" />
-            {originPt ? 'Pin' : 'Set Pin'}
           </span>
         </button>
 
@@ -839,14 +1004,17 @@ export function RouteInteractiveMapBuilder({
               }`}
             >
               <span className="flex items-center gap-1.5 min-w-0">
-                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[10px] font-black text-[var(--ps-text)]">
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[var(--ps-accent)] bg-[var(--ps-bg)] text-[10px] font-black text-[var(--ps-text)]">
                   {idx + 1}
                 </span>
                 <span className="truncate">{wp.stop_name || `Stop ${idx + 1}`}</span>
               </span>
-              <span className="inline-flex items-center gap-1 shrink-0 text-[10px] opacity-85">
+              <span className="inline-flex items-center gap-1 shrink-0 text-[10px] opacity-85 tabular-nums">
+                {wp.distance_km != null && wp.distance_km > 0 && (
+                  <span>{wp.distance_km.toFixed(0)} km</span>
+                )}
                 <MapPin className="h-3 w-3" />
-                {pinned ? 'Pin' : 'Set Pin'}
+                {!pinned && <span>Set</span>}
               </span>
             </button>
           );
@@ -870,9 +1038,9 @@ export function RouteInteractiveMapBuilder({
             </span>
             <span className="truncate">{destinationCity || 'Destination'}</span>
           </span>
-          <span className="inline-flex items-center gap-1 shrink-0 text-[10px] opacity-85">
+          <span className="inline-flex items-center gap-1 shrink-0 text-[10px] opacity-85 tabular-nums">
+            {computedDistanceKm > 0 && <span>{computedDistanceKm.toFixed(0)} km</span>}
             <Navigation className="h-3 w-3" />
-            {destPt ? 'Pin' : 'Set Pin'}
           </span>
         </button>
       </div>
@@ -883,7 +1051,7 @@ export function RouteInteractiveMapBuilder({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[var(--ps-text-muted)]">
               <Clock className="h-3 w-3 text-[var(--ps-accent)]" />
-              <span>Suggested +Mins (hill-road estimate)</span>
+              <span>Road ETA &amp; distance from Origin</span>
             </span>
             <button
               type="button"
@@ -905,6 +1073,9 @@ export function RouteInteractiveMapBuilder({
                 className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer tabular-nums"
               >
                 <span>{s.name}</span>
+                {s.km > 0 && (
+                  <span className="text-[var(--ps-text-muted)] font-semibold">{s.km.toFixed(0)} km</span>
+                )}
                 <span className="text-[var(--ps-accent)]">+{s.mins}m</span>
               </button>
             ))}
@@ -936,17 +1107,39 @@ export function RouteInteractiveMapBuilder({
                       {originCity || 'Origin'} → {destinationCity || 'Destination'}
                     </h3>
                     <p className="text-[11px] text-[var(--ps-text-muted)]">
-                      Drag pins to adjust exact stop locations · press Esc to exit fullscreen
+                      Drag pins or tap map to place stops
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsExpanded(false)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                    <span>Done</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onAddWaypointFromMap && (
+                      <button
+                        type="button"
+                        aria-label="Pick stop on map"
+                        data-testid="route-fullscreen-pick-stop-btn"
+                        onClick={() =>
+                          setPinTarget(
+                            pinTarget?.kind === 'add_waypoint' ? null : { kind: 'add_waypoint' }
+                          )
+                        }
+                        className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+                          pinTarget?.kind === 'add_waypoint'
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                            : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                        }`}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Pick Stop</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsExpanded(false)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3.5 text-xs font-bold text-[var(--ps-text)] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                      <span>Done</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="flex-1 min-h-0">{renderMapSurface('h-full')}</div>
               </motion.div>

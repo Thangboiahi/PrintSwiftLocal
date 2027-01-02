@@ -10,6 +10,7 @@ import {
   Compass,
   MapPin,
   Navigation,
+  Route as RouteIcon,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -138,11 +139,14 @@ export interface SelectedVehiclePreviewCardProps {
   rateLabel: string;
   modePillLabel?: string | null;
   routeLine?: string | null;
+  routeDistanceKm?: number | null;
   nextDepartureLabel?: string | null;
   thumbnailUrl?: string;
   isVerified?: boolean;
+  isCharterOnly?: boolean;
   detailHref: string;
   isStandCluster?: boolean;
+  onShowRoute?: () => void;
   onOpenStandDrawer?: () => void;
   onDirections: () => void;
   onClearSelection: () => void;
@@ -160,11 +164,14 @@ export function SelectedVehiclePreviewCard({
   rateLabel,
   modePillLabel,
   routeLine,
+  routeDistanceKm,
   nextDepartureLabel,
   thumbnailUrl,
   isVerified = false,
+  isCharterOnly = false,
   detailHref,
   isStandCluster = false,
+  onShowRoute,
   onOpenStandDrawer,
   onDirections,
   onClearSelection,
@@ -174,11 +181,15 @@ export function SelectedVehiclePreviewCard({
       modePillLabel.trim().toLowerCase() !== rateLabel.trim().toLowerCase() &&
       modePillLabel.trim().toLowerCase() !== categoryLabel.trim().toLowerCase()
   );
+  const showStandLine = Boolean(
+    standLabel &&
+      standLabel.trim().toLowerCase() !== (routeLine || '').trim().toLowerCase()
+  );
 
   return (
     <div
       data-testid="floating-vehicle-preview-card"
-      className="w-[min(22.5rem,calc(100vw-24px))] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5"
+      className="w-[min(23rem,calc(100vw-24px))] rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)]/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5"
     >
       <div className="flex items-start gap-2.5">
         <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex items-center justify-center">
@@ -197,13 +208,13 @@ export function SelectedVehiclePreviewCard({
             />
           )}
         </div>
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-1">
             <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)] whitespace-nowrap">
               <Bus className="h-2.5 w-2.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
               <span>{categoryLabel}</span>
             </span>
-            {showModePill && (
+            {showModePill && !isStandCluster && (
               <span className="inline-flex items-center rounded-md border border-[var(--ps-border)] bg-[var(--ps-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ps-text-muted)] whitespace-nowrap">
                 {modePillLabel}
               </span>
@@ -215,24 +226,37 @@ export function SelectedVehiclePreviewCard({
               </span>
             )}
           </div>
-          <div className="text-sm font-bold text-[var(--ps-text)] truncate">
+          <div className="text-sm font-extrabold text-[var(--ps-text)] leading-snug line-clamp-1">
             {title}
           </div>
-          {/* Locality truncates cleanly on its own flex item so fare/mode never slices mid-word */}
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)] min-w-0">
-            <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+          {showStandLine && (
+            <div className="flex items-center gap-1 text-[10.5px] text-[var(--ps-text-muted)] min-w-0">
               <MapPin className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
-              <span className="truncate">{routeLine || standLabel}</span>
-            </span>
-            <span aria-hidden="true" className="opacity-50 shrink-0">
-              ·
-            </span>
+              <span className="truncate">{standLabel}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--ps-text-muted)] min-w-0">
+            {routeLine && (
+              <>
+                <span className="inline-flex items-center gap-1 min-w-0 max-w-full font-semibold text-[var(--ps-text)]">
+                  <span className="truncate">
+                    {routeLine}
+                    {routeDistanceKm && routeDistanceKm > 0
+                      ? ` · ${Math.round(routeDistanceKm)} km`
+                      : ''}
+                  </span>
+                </span>
+                <span aria-hidden="true" className="opacity-50 shrink-0">
+                  ·
+                </span>
+              </>
+            )}
             <span className="shrink-0 whitespace-nowrap font-extrabold text-[var(--ps-text)] tabular-nums">
               {rateLabel}
             </span>
           </div>
           {nextDepartureLabel && (
-            <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ps-accent)] truncate max-w-full">
+            <div className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10.5px] font-bold text-[var(--ps-accent)] max-w-full">
               <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span className="truncate">Next: {nextDepartureLabel}</span>
             </div>
@@ -242,40 +266,54 @@ export function SelectedVehiclePreviewCard({
           type="button"
           onClick={onClearSelection}
           aria-label="Close vehicle preview"
-          className="min-h-[44px] min-w-[44px] -mr-1.5 -mt-1.5 inline-flex items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer shrink-0"
+          className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-xl text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] cursor-pointer shrink-0"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5">
         {isStandCluster && onOpenStandDrawer ? (
           <button
             type="button"
             onClick={onOpenStandDrawer}
             data-testid="floating-vehicle-view-link"
-            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity cursor-pointer"
+            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity cursor-pointer"
           >
-            <span>View Vehicles at Stand</span>
+            <span>View Vehicles</span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </button>
         ) : (
           <Link
             href={detailHref}
             data-testid="floating-vehicle-view-link"
-            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-3.5 text-xs font-bold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity"
+            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-extrabold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity whitespace-nowrap"
           >
-            <span>View Vehicle &amp; Book</span>
+            <span>{isCharterOnly ? 'Book Charter' : 'Book Seats'}</span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </Link>
+        )}
+        {!isStandCluster && onShowRoute && (
+          <button
+            type="button"
+            onClick={onShowRoute}
+            data-testid="floating-vehicle-show-route-btn"
+            aria-label="Show route on map"
+            className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <RouteIcon className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" aria-hidden="true" />
+            <span>Show Route</span>
+          </button>
         )}
         <button
           type="button"
           onClick={onDirections}
           aria-label="Get directions to vehicle stand"
-          className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer shrink-0"
+          className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold text-[var(--ps-text)] hover:bg-[var(--ps-surface-alt)] cursor-pointer shrink-0"
         >
           <Navigation className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Directions</span>
+          <span className={onShowRoute && !isStandCluster ? 'sr-only sm:not-sr-only' : ''}>
+            Directions
+          </span>
         </button>
       </div>
     </div>

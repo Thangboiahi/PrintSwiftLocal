@@ -92,11 +92,14 @@ export function MyAssignedTripsDesk({
   const [otpBookingCode, setOtpBookingCode] = useState('');
   const [verifyingOtp, setVerifyingOtp] = useState(false);
 
+  const delegatedKey = delegatedVehicleIds.join(',');
+
   const loadAssignedTrips = useCallback(async () => {
     if (!userId || !isSupabaseConfigured()) {
       setLoading(false);
       return;
     }
+    const vehFilterIds = delegatedKey ? delegatedKey.split(',').filter(Boolean) : [];
     setLoading(true);
     try {
       const todayYmd = getTodayIstYmd();
@@ -112,12 +115,12 @@ export function MyAssignedTripsDesk({
           .order('departure_time', { ascending: true })
           .limit(20),
       ];
-      if (delegatedVehicleIds.length > 0) {
+      if (vehFilterIds.length > 0) {
         queries.push(
           supabase
             .from('bus_schedules')
             .select('id, route_id, vehicle_listing_id, travel_date, departure_time, arrival_time, vehicle_reg_no, status, total_seats')
-            .in('vehicle_listing_id', delegatedVehicleIds)
+            .in('vehicle_listing_id', vehFilterIds)
             .is('archived_at', null)
             .gte('travel_date', todayYmd)
             .in('status', ['scheduled', 'boarding', 'departed'])
@@ -196,7 +199,7 @@ export function MyAssignedTripsDesk({
     } finally {
       setLoading(false);
     }
-  }, [userId, delegatedVehicleIds]);
+  }, [userId, delegatedKey]);
 
   useEffect(() => {
     void loadAssignedTrips();

@@ -110,7 +110,9 @@ export interface BusRoutePoint {
   landmark?: string;
 }
 
-/** v40y/v43a: Ordered intermediate stop between origin_city and destination_city */
+export type WaypointFareMode = 'relative_delta' | 'fixed';
+
+/** v40y/v43a/v43e: Ordered intermediate stop between origin_city and destination_city */
 export interface BusRouteWaypoint {
   stop_name: string;
   locality?: string | null;
@@ -119,6 +121,12 @@ export interface BusRouteWaypoint {
   boarding_allowed: boolean;
   dropping_allowed: boolean;
   segment_fare_from_origin_inr?: number | null;
+  /** v43e: Auto-calculated cumulative road distance (km) from Origin */
+  distance_km?: number | null;
+  /** v43e: 'relative_delta' dynamically tracks base_fare_inr + fare_delta_inr */
+  fare_mode?: WaypointFareMode;
+  /** v43e: Signed delta (e.g. -1200, -500, +200) applied to Route Base Fare */
+  fare_delta_inr?: number | null;
   lat?: number | null;
   lng?: number | null;
 }
@@ -133,6 +141,9 @@ export interface OrderedRouteStop {
   boarding_allowed: boolean;
   dropping_allowed: boolean;
   segment_fare_from_origin_inr: number | null;
+  distance_km?: number | null;
+  fare_mode?: WaypointFareMode;
+  fare_delta_inr?: number | null;
   lat?: number | null;
   lng?: number | null;
 }
@@ -666,6 +677,29 @@ export function formatDurationMins(mins: number | null | undefined): string {
   return `${h}h ${m}m`;
 }
 
+export function resolveWaypointFareInr(
+  wp: Pick<BusRouteWaypoint, 'fare_mode' | 'fare_delta_inr' | 'segment_fare_from_origin_inr'>,
+  baseFareInr: number
+): number | null {
+  const base = Math.max(0, Math.round(Number(baseFareInr) || 0));
+  if (
+    wp.fare_mode === 'relative_delta' &&
+    wp.fare_delta_inr !== null &&
+    wp.fare_delta_inr !== undefined &&
+    Number.isFinite(Number(wp.fare_delta_inr))
+  ) {
+    return Math.max(0, Math.round(base + Number(wp.fare_delta_inr)));
+  }
+  if (
+    wp.segment_fare_from_origin_inr !== null &&
+    wp.segment_fare_from_origin_inr !== undefined &&
+    Number.isFinite(Number(wp.segment_fare_from_origin_inr))
+  ) {
+    return Math.max(0, Math.round(Number(wp.segment_fare_from_origin_inr)));
+  }
+  return null;
+}
+
 export function normalizeBusRouteWaypoints(raw: unknown): BusRouteWaypoint[] {
   if (!Array.isArray(raw)) return [];
   const out: BusRouteWaypoint[] = [];
@@ -681,6 +715,25 @@ export function normalizeBusRouteWaypoints(raw: unknown): BusRouteWaypoint[] {
       String(obj.segment_fare_from_origin_inr).trim() !== ''
         ? Number(obj.segment_fare_from_origin_inr)
         : null;
+    const rawDist =
+      obj.distance_km !== undefined &&
+      obj.distance_km !== null &&
+      String(obj.distance_km).trim() !== ''
+        ? Number(obj.distance_km)
+        : null;
+    const rawDelta =
+      obj.fare_delta_inr !== undefined &&
+      obj.fare_delta_inr !== null &&
+      String(obj.fare_delta_inr).trim() !== ''
+        ? Number(obj.fare_delta_inr)
+        : null;
+    const rawMode = String(obj.fare_mode ?? '').trim().toLowerCase();
+    const fareMode: WaypointFareMode | undefined =
+      rawMode === 'relative_delta' || rawMode === 'fixed'
+        ? rawMode
+        : rawDelta !== null && Number.isFinite(rawDelta)
+          ? 'relative_delta'
+          : undefined;
     const rawLat = obj.lat !== undefined && obj.lat !== null && String(obj.lat).trim() !== '' ? Number(obj.lat) : null;
     const rawLng = obj.lng !== undefined && obj.lng !== null && String(obj.lng).trim() !== '' ? Number(obj.lng) : null;
     out.push({
@@ -692,6 +745,13 @@ export function normalizeBusRouteWaypoints(raw: unknown): BusRouteWaypoint[] {
       dropping_allowed: obj.dropping_allowed !== false,
       segment_fare_from_origin_inr:
         rawSeg !== null && Number.isFinite(rawSeg) && rawSeg >= 0 ? Math.round(rawSeg) : null,
+      distance_km:
+        rawDist !== null && Number.isFinite(rawDist) && rawDist >= 0
+          ? Math.round(rawDist * 10) / 10
+          : null,
+      fare_mode: fareMode,
+      fare_delta_inr:
+        rawDelta !== null && Number.isFinite(rawDelta) ? Math.round(rawDelta) : null,
       lat: rawLat !== null && Number.isFinite(rawLat) ? rawLat : null,
       lng: rawLng !== null && Number.isFinite(rawLng) ? rawLng : null,
     });
@@ -746,7 +806,12 @@ export function buildOrderedRouteStops(
       kind: 'waypoint',
       boarding_allowed: wp.boarding_allowed !== false,
       dropping_allowed: wp.dropping_allowed !== false,
-      segment_fare_from_origin_inr: wp.segment_fare_from_origin_inr ?? null,
+      segment_fare_from_origin_inr: resolveWaypointFareInr(wp, Number(route.base_fare_inr) || 0),
+      distance_km: wp.distance_km ?? null,
+      fare_mode: wp.fare_mode,
+      fare_delta_inr: wp.fare_delta_inr ?? null,
+      lat: wp.lat ?? null,
+      lng: wp.lng ?? null,
     });
   }
 
@@ -870,18 +935,23 @@ export function buildReverseRouteWaypoints(
   const fullFare = Math.max(0, Math.round(Number(baseFareInr) || 0));
   return [...wps]
     .reverse()
-    .map((wp) => ({
-      stop_name: wp.stop_name,
-      locality: wp.locality ?? null,
-      hub_id: wp.hub_id ?? null,
-      offset_mins: Math.max(0, totalDur - wp.offset_mins),
-      boarding_allowed: wp.dropping_allowed,
-      dropping_allowed: wp.boarding_allowed,
-      segment_fare_from_origin_inr:
-        wp.segment_fare_from_origin_inr !== null && wp.segment_fare_from_origin_inr !== undefined
-          ? Math.max(0, fullFare - wp.segment_fare_from_origin_inr)
-          : null,
-    }));
+    .map((wp) => {
+      const eff = resolveWaypointFareInr(wp, fullFare);
+      const revFare = eff !== null ? Math.max(0, fullFare - eff) : null;
+      return {
+        stop_name: wp.stop_name,
+        locality: wp.locality ?? null,
+        hub_id: wp.hub_id ?? null,
+        offset_mins: Math.max(0, totalDur - wp.offset_mins),
+        boarding_allowed: wp.dropping_allowed,
+        dropping_allowed: wp.boarding_allowed,
+        fare_mode: wp.fare_mode,
+        fare_delta_inr: revFare !== null ? revFare - fullFare : null,
+        segment_fare_from_origin_inr: revFare,
+        lat: wp.lat ?? null,
+        lng: wp.lng ?? null,
+      };
+    });
 }
 
 export function normalizeBusRoutePoints(raw: unknown): BusRoutePoint[] {

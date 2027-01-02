@@ -606,33 +606,47 @@ export function SeatMatrixBuilder({
       seatPriceOverrides !== undefined &&
       seatPriceOverrides[selLabel] !== undefined;
 
+    const overrideCount = Object.keys(seatPriceOverrides || {}).filter(
+      (k) => seatPriceOverrides?.[k] !== undefined && seatPriceOverrides?.[k] !== null
+    ).length;
+
     return (
       <div
         data-testid="seat-matrix-builder"
         data-builder-mode="route_pricing"
         className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 sm:p-3.5 space-y-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
             <span className="text-xs font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
-              <IndianRupee className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+              <IndianRupee className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
               <span>Seat Tier Pricing</span>
             </span>
-            <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
+            <p className="text-[11px] leading-snug text-[var(--ps-text-muted)]">
               {vehicleLabel
-                ? `Layout from ${vehicleLabel} · Tap any seat to set a single-seat override`
-                : 'Read-only cabin layout · Set tier fares or tap a seat to override'}
+                ? `Layout from ${vehicleLabel}`
+                : 'Read-only cabin layout · Tap any seat to customize fare'}
             </p>
           </div>
-          <span
-            data-testid="seat-matrix-summary"
-            className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-0.5 text-[11px] font-extrabold text-[var(--ps-text)] tabular-nums"
-          >
-            {summary.activeSeats} seats ·{' '}
-            {summary.minPrice === summary.maxPrice
-              ? `₹${summary.minPrice.toLocaleString('en-IN')}`
-              : `₹${summary.minPrice.toLocaleString('en-IN')}–₹${summary.maxPrice.toLocaleString('en-IN')}`}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {overrideCount > 0 && (
+              <span
+                data-testid="seat-custom-override-count"
+                className="rounded-full border border-amber-500/50 bg-amber-500/12 px-2.5 py-0.5 text-[10.5px] font-extrabold text-amber-800 dark:text-amber-200 tabular-nums"
+              >
+                {overrideCount} custom {overrideCount === 1 ? 'override' : 'overrides'}
+              </span>
+            )}
+            <span
+              data-testid="seat-matrix-summary"
+              className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-0.5 text-[11px] font-extrabold text-[var(--ps-text)] tabular-nums"
+            >
+              {summary.activeSeats} seats ·{' '}
+              {summary.minPrice === summary.maxPrice
+                ? `₹${summary.minPrice.toLocaleString('en-IN')}`
+                : `₹${summary.minPrice.toLocaleString('en-IN')}–₹${summary.maxPrice.toLocaleString('en-IN')}`}
+            </span>
+          </div>
         </div>
 
         {/* Tier Fare Inputs (only for active tiers on the vehicle) */}
@@ -699,7 +713,7 @@ export function SeatMatrixBuilder({
                   className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-[10px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
                 >
                   {isExpandedMap ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-                  <span>{isExpandedMap ? 'Compact View' : 'Expand Full Map'}</span>
+                  <span>{isExpandedMap ? 'Compact Grid' : 'Expand Cabin Grid'}</span>
                 </button>
               )}
             </div>
@@ -772,7 +786,7 @@ export function SeatMatrixBuilder({
                             isSelected ? 'text-[var(--ps-accent-fg)]/90' : 'text-[var(--ps-text-muted)]'
                           }`}
                         >
-                          {isHeld ? 'Hold' : `₹${res.priceInr}`}
+                          {isHeld ? 'Hold' : `₹${res.priceInr.toLocaleString('en-IN')}`}
                         </span>
                         <span
                           className={`text-[8px] font-bold uppercase tracking-wide leading-none ${

@@ -149,13 +149,15 @@ export function ExploreRouteMapLayer() {
     clearAll();
 
     const gmaps = window.google.maps;
+    const isDark = document.documentElement.classList.contains('dark');
     const computedStyle = window.getComputedStyle(document.documentElement);
-    const accent =
-      computedStyle.getPropertyValue('--ps-accent').trim() || '#2563eb';
-    const surface =
-      computedStyle.getPropertyValue('--ps-surface').trim() || '#ffffff';
-    const accentFg =
-      computedStyle.getPropertyValue('--ps-accent-fg').trim() || '#ffffff';
+    const accent = isDark
+      ? '#0ea5e9'
+      : computedStyle.getPropertyValue('--ps-accent').trim() || '#2563eb';
+    const surface = '#ffffff';
+    const accentFg = isDark
+      ? '#ffffff'
+      : computedStyle.getPropertyValue('--ps-accent-fg').trim() || '#ffffff';
 
     if (pathPoints.length >= 2) {
       const casing = new gmaps.Polyline({
@@ -163,8 +165,8 @@ export function ExploreRouteMapLayer() {
         path: pathPoints,
         geodesic: true,
         strokeColor: surface,
-        strokeOpacity: 0.92,
-        strokeWeight: 8,
+        strokeOpacity: 0.95,
+        strokeWeight: 9,
         zIndex: 20,
       });
       const active = new gmaps.Polyline({

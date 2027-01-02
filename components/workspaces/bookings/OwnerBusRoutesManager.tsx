@@ -84,6 +84,7 @@ import {
   normalizeBusRoutePoints,
   normalizeBusRouteWaypoints,
   normalizeSeatMatrix,
+  resolveWaypointFareInr,
   type BusRoutePoint,
   type BusRouteRecord,
   type BusRouteWaypoint,
@@ -1742,7 +1743,10 @@ export function OwnerBusRoutesManager({
     }
     const offset = Math.max(0, Math.round(Number(newWaypointOffset || 0)));
     const segRaw = newWaypointFare.trim();
-    const segFare = segRaw ? Math.max(0, Math.round(Number(segRaw))) : null;
+    const baseFare = Math.max(0, Math.round(Number(routeForm.base_fare_inr || 0)));
+    const parsedVal = segRaw ? Number(segRaw) : null;
+    const isRelative = parsedVal !== null && Number.isFinite(parsedVal);
+    const segFare = isRelative ? Math.max(0, Math.round(parsedVal)) : null;
     setRouteForm((prev) => ({
       ...prev,
       waypoints: [
@@ -1752,7 +1756,9 @@ export function OwnerBusRoutesManager({
           offset_mins: offset,
           boarding_allowed: true,
           dropping_allowed: true,
-          segment_fare_from_origin_inr: segFare,
+          fare_mode: 'relative_delta',
+          fare_delta_inr: segFare !== null ? segFare - baseFare : 0,
+          segment_fare_from_origin_inr: segFare !== null ? segFare : baseFare,
         },
       ],
     }));
@@ -1864,10 +1870,16 @@ export function OwnerBusRoutesManager({
         !effectiveSeatBuilderEnabled || seatConfigMode === 'per_person'
           ? 'per_person'
           : 'per_seat';
-      const activeSeatsFromMatrix =
-        effectivePricingMode === 'per_seat' && routeForm.seat_matrix_json.length > 0
-          ? routeForm.seat_matrix_json.filter((c) => c.cell_type === 'seat').length
+      const vehicleActiveSeats =
+        parentVehicle?.seat_matrix_json && parentVehicle.seat_matrix_json.length > 0
+          ? parentVehicle.seat_matrix_json.filter((c) => c.cell_type === 'seat').length
           : 0;
+      const activeSeatsFromMatrix =
+        effectivePricingMode === 'per_seat' && vehicleActiveSeats > 0
+          ? vehicleActiveSeats
+          : effectivePricingMode === 'per_seat' && routeForm.seat_matrix_json.length > 0
+            ? routeForm.seat_matrix_json.filter((c) => c.cell_type === 'seat').length
+            : 0;
       const computedTotalSeats =
         activeSeatsFromMatrix > 0
           ? activeSeatsFromMatrix
@@ -1917,9 +1929,16 @@ export function OwnerBusRoutesManager({
         updated_at: new Date().toISOString(),
       };
 
-      const cleanWaypoints = routeForm.waypoints.filter(
-        (w) => w.stop_name.trim().length > 0
-      );
+      const effectiveBaseFare = Math.max(0, Number(routeForm.base_fare_inr || 0));
+      const cleanWaypoints = routeForm.waypoints
+        .filter((w) => w.stop_name.trim().length > 0)
+        .map((w) => {
+          const resolvedSeg = resolveWaypointFareInr(w, effectiveBaseFare);
+          return {
+            ...w,
+            segment_fare_from_origin_inr: resolvedSeg,
+          };
+        });
       const fullPayload: Record<string, unknown> = {
         ...basePayload,
         waypoints: cleanWaypoints,
@@ -2852,10 +2871,20 @@ export function OwnerBusRoutesManager({
                 returnLeg && corridorActiveLeg[key] === 'return' ? 'return' : 'outbound';
               const rt = selectedLegKey === 'return' && returnLeg ? returnLeg : outbound;
               const isViewingReturn = selectedLegKey === 'return' && Boolean(returnLeg);
-              const outboundSeatCount = getEffectiveRouteSeatCount(outbound);
-              const returnSeatCount = returnLeg ? getEffectiveRouteSeatCount(returnLeg) : outboundSeatCount;
+              const parentVehSeats =
+                parentVehicle?.seat_matrix_json && parentVehicle.seat_matrix_json.length > 0
+                  ? parentVehicle.seat_matrix_json.filter((c) => c.cell_type === 'seat').length
+                  : 0;
+              const outboundSeatCount =
+                parentVehSeats > 0 ? parentVehSeats : getEffectiveRouteSeatCount(outbound);
+              const returnSeatCount = returnLeg
+                ? parentVehSeats > 0
+                  ? parentVehSeats
+                  : getEffectiveRouteSeatCount(returnLeg)
+                : outboundSeatCount;
               const hasSeatMismatch = Boolean(returnLeg && outboundSeatCount !== returnSeatCount);
-              const activeSeatCount = getEffectiveRouteSeatCount(rt);
+              const activeSeatCount =
+                parentVehSeats > 0 ? parentVehSeats : getEffectiveRouteSeatCount(rt);
               const seatModeShort = rt.seat_pricing_mode === 'per_person' ? 'Open' : '2D Map';
               const seatBadgeLabel = `${activeSeatCount} seats · ${seatModeShort}`;
               const pickupFee = Number(rt.custom_pickup_fee_inr || 0);
@@ -2991,7 +3020,7 @@ export function OwnerBusRoutesManager({
                     >
                       {durationText} ·{' '}
                       <strong className="font-mono text-[var(--ps-text)]">
-                        ₹{rt.base_fare_inr}
+                        ₹{Number(rt.base_fare_inr || 0).toLocaleString('en-IN')}
                       </strong>
                       /{rt.seat_pricing_mode === 'per_person' ? 'person' : 'seat'} ·{' '}
                       <span
@@ -3047,9 +3076,12 @@ export function OwnerBusRoutesManager({
                                 {st.stop_name}
                               </span>
                               <span className="shrink-0 font-mono text-[10px] text-[var(--ps-text-muted)] tabular-nums">
+                                {st.distance_km && st.kind === 'waypoint'
+                                  ? `${st.distance_km.toFixed(0)} km · `
+                                  : ''}
                                 {st.offset_mins > 0 ? `+${st.offset_mins}m` : 'Start'}
                                 {st.segment_fare_from_origin_inr && st.kind === 'waypoint'
-                                  ? ` · ₹${st.segment_fare_from_origin_inr}`
+                                  ? ` · ₹${Number(st.segment_fare_from_origin_inr).toLocaleString('en-IN')}`
                                   : ''}
                               </span>
                             </li>
@@ -4724,6 +4756,42 @@ export function OwnerBusRoutesManager({
                   waypoints: p.waypoints.map((w, i) => (i === idx ? { ...w, lat, lng } : w)),
                 }))
               }
+              onAddWaypointFromMap={(lat, lng, suggestedName, insertIndex) => {
+                const baseFare = Math.max(0, Math.round(Number(routeForm.base_fare_inr || 0)));
+                setRouteForm((p) => {
+                  const next = [...p.waypoints];
+                  next.splice(insertIndex, 0, {
+                    stop_name: suggestedName,
+                    offset_mins: 60,
+                    boarding_allowed: true,
+                    dropping_allowed: true,
+                    fare_mode: 'relative_delta',
+                    fare_delta_inr: 0,
+                    segment_fare_from_origin_inr: baseFare,
+                    lat,
+                    lng,
+                  });
+                  return { ...p, waypoints: next };
+                });
+                setEditingWaypointIdx(insertIndex);
+              }}
+              onRoadLegsComputed={(updates) => {
+                setRouteForm((p) => {
+                  const byIdx = new Map(updates.map((u) => [u.waypointIndex, u]));
+                  return {
+                    ...p,
+                    waypoints: p.waypoints.map((w, i) => {
+                      const u = byIdx.get(i);
+                      if (!u) return w;
+                      return {
+                        ...w,
+                        distance_km: u.distanceKm,
+                        offset_mins: u.durationMins,
+                      };
+                    }),
+                  };
+                });
+              }}
               onWaypointOffsetApply={(idx, mins) =>
                 setRouteForm((p) => ({
                   ...p,
@@ -4889,9 +4957,23 @@ export function OwnerBusRoutesManager({
               </div>
 
               {routeForm.waypoints.length > 0 && (
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   {routeForm.waypoints.map((wp, idx) => {
                     const isEditing = editingWaypointIdx === idx;
+                    const baseFareNum = Math.max(0, Math.round(Number(routeForm.base_fare_inr || 0)));
+                    const wpFareMode = wp.fare_mode === 'fixed' ? 'fixed' : 'relative_delta';
+                    const rawDelta =
+                      wp.fare_delta_inr !== null && wp.fare_delta_inr !== undefined && Number.isFinite(Number(wp.fare_delta_inr))
+                        ? Math.round(Number(wp.fare_delta_inr))
+                        : wp.segment_fare_from_origin_inr !== null && wp.segment_fare_from_origin_inr !== undefined
+                          ? Math.round(Number(wp.segment_fare_from_origin_inr) - baseFareNum)
+                          : 0;
+                    const resolvedStopFare = resolveWaypointFareInr(
+                      { ...wp, fare_mode: wpFareMode, fare_delta_inr: rawDelta },
+                      baseFareNum
+                    );
+                    const deltaSign: '-' | '+' = rawDelta > 0 ? '+' : '-';
+                    const deltaAbs = Math.abs(rawDelta);
                     const wpErr =
                       showRouteFieldError('stops', `wp-${idx}-name`) ||
                       showRouteFieldError('stops', `wp-${idx}-offset`) ||
@@ -4899,91 +4981,276 @@ export function OwnerBusRoutesManager({
                     return (
                       <div
                         key={`wp-${idx}`}
+                        data-testid={`route-waypoint-row-${idx}`}
                         className={`rounded-xl border bg-[var(--ps-surface)] p-2.5 text-[11px] space-y-2 ${
                           wpErr ? 'border-rose-500/60' : 'border-[var(--ps-border)]'
                         }`}
                       >
                         {isEditing ? (
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                            <input
-                              type="text"
-                              value={wp.stop_name}
-                              aria-label={`Waypoint ${idx + 1} name`}
-                              onChange={(e) =>
-                                setRouteForm((p) => ({
-                                  ...p,
-                                  waypoints: p.waypoints.map((item, i) =>
-                                    i === idx ? { ...item, stop_name: e.target.value } : item
-                                  ),
-                                }))
-                              }
-                              className="sm:col-span-5 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs"
-                            />
-                            <input
-                              type="number"
-                              min={1}
-                              value={wp.offset_mins}
-                              aria-label={`Waypoint ${idx + 1} offset minutes`}
-                              onChange={(e) =>
-                                setRouteForm((p) => ({
-                                  ...p,
-                                  waypoints: p.waypoints.map((item, i) =>
-                                    i === idx
-                                      ? { ...item, offset_mins: Number(e.target.value || 0) }
-                                      : item
-                                  ),
-                                }))
-                              }
-                              className="sm:col-span-2 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs font-mono"
-                            />
-                            <input
-                              type="number"
-                              min={0}
-                              value={wp.segment_fare_from_origin_inr ?? ''}
-                              aria-label={`Waypoint ${idx + 1} segment fare`}
-                              placeholder="Fare ₹"
-                              onChange={(e) =>
-                                setRouteForm((p) => ({
-                                  ...p,
-                                  waypoints: p.waypoints.map((item, i) =>
-                                    i === idx
-                                      ? {
-                                          ...item,
-                                          segment_fare_from_origin_inr:
-                                            e.target.value.trim() === ''
-                                              ? null
-                                              : Number(e.target.value),
-                                        }
-                                      : item
-                                  ),
-                                }))
-                              }
-                              className="sm:col-span-3 min-h-[40px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 text-xs font-mono"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setEditingWaypointIdx(null)}
-                              className="sm:col-span-2 min-h-[40px] rounded-lg bg-[var(--ps-accent)] px-2.5 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
-                            >
-                              Done
-                            </button>
+                          <div className="space-y-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                              <input
+                                type="text"
+                                value={wp.stop_name}
+                                aria-label={`Waypoint ${idx + 1} name`}
+                                placeholder="Stop name"
+                                onChange={(e) =>
+                                  setRouteForm((p) => ({
+                                    ...p,
+                                    waypoints: p.waypoints.map((item, i) =>
+                                      i === idx ? { ...item, stop_name: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                className="sm:col-span-6 min-h-[44px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-semibold"
+                              />
+                              <div className="sm:col-span-3 relative">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={wp.offset_mins}
+                                  aria-label={`Waypoint ${idx + 1} offset minutes`}
+                                  onChange={(e) =>
+                                    setRouteForm((p) => ({
+                                      ...p,
+                                      waypoints: p.waypoints.map((item, i) =>
+                                        i === idx
+                                          ? { ...item, offset_mins: Number(e.target.value || 0) }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] pl-2.5 pr-11 text-xs font-mono"
+                                />
+                                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-[var(--ps-text-muted)]">
+                                  min
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setEditingWaypointIdx(null)}
+                                className="sm:col-span-3 min-h-[44px] rounded-lg bg-[var(--ps-accent)] px-3 text-xs font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                              >
+                                Done
+                              </button>
+                            </div>
+
+                            {/* Base-Relative (+ / -) vs Fixed Stop Fare */}
+                            <div className="rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] p-2.5 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="inline-flex rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5">
+                                  <button
+                                    type="button"
+                                    data-testid={`wp-fare-mode-rel-${idx}`}
+                                    onClick={() =>
+                                      setRouteForm((p) => ({
+                                        ...p,
+                                        waypoints: p.waypoints.map((item, i) =>
+                                          i === idx
+                                            ? {
+                                                ...item,
+                                                fare_mode: 'relative_delta',
+                                                fare_delta_inr: rawDelta,
+                                                segment_fare_from_origin_inr: Math.max(0, baseFareNum + rawDelta),
+                                              }
+                                            : item
+                                        ),
+                                      }))
+                                    }
+                                    className={`min-h-[32px] rounded-md px-2.5 text-[10.5px] font-bold cursor-pointer ${
+                                      wpFareMode === 'relative_delta'
+                                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                        : 'text-[var(--ps-text-muted)]'
+                                    }`}
+                                  >
+                                    Base + / −
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`wp-fare-mode-fix-${idx}`}
+                                    onClick={() =>
+                                      setRouteForm((p) => ({
+                                        ...p,
+                                        waypoints: p.waypoints.map((item, i) =>
+                                          i === idx
+                                            ? {
+                                                ...item,
+                                                fare_mode: 'fixed',
+                                                segment_fare_from_origin_inr: resolvedStopFare ?? baseFareNum,
+                                              }
+                                            : item
+                                        ),
+                                      }))
+                                    }
+                                    className={`min-h-[32px] rounded-md px-2.5 text-[10.5px] font-bold cursor-pointer ${
+                                      wpFareMode === 'fixed'
+                                        ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                        : 'text-[var(--ps-text-muted)]'
+                                    }`}
+                                  >
+                                    Fixed ₹
+                                  </button>
+                                </div>
+                                <span
+                                  data-testid={`wp-resolved-fare-${idx}`}
+                                  className="rounded-full border border-[var(--ps-accent)]/35 bg-[var(--ps-accent)]/10 px-2.5 py-1 text-[10.5px] font-extrabold text-[var(--ps-text)] tabular-nums"
+                                >
+                                  {wpFareMode === 'relative_delta'
+                                    ? `Base ₹${baseFareNum.toLocaleString('en-IN')} ${deltaSign} ₹${deltaAbs.toLocaleString('en-IN')} = ₹${Math.max(0, baseFareNum + rawDelta).toLocaleString('en-IN')}`
+                                    : `Fixed ₹${(resolvedStopFare ?? 0).toLocaleString('en-IN')}`}
+                                </span>
+                              </div>
+
+                              {wpFareMode === 'relative_delta' ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="inline-flex rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5">
+                                    {(['-', '+'] as const).map((sign) => (
+                                      <button
+                                        key={sign}
+                                        type="button"
+                                        data-testid={`wp-delta-sign-${idx}-${sign === '-' ? 'minus' : 'plus'}`}
+                                        onClick={() => {
+                                          const nextDelta = sign === '-' ? -deltaAbs : deltaAbs;
+                                          setRouteForm((p) => ({
+                                            ...p,
+                                            waypoints: p.waypoints.map((item, i) =>
+                                              i === idx
+                                                ? {
+                                                    ...item,
+                                                    fare_mode: 'relative_delta',
+                                                    fare_delta_inr: nextDelta,
+                                                    segment_fare_from_origin_inr: Math.max(0, baseFareNum + nextDelta),
+                                                  }
+                                                : item
+                                            ),
+                                          }));
+                                        }}
+                                        className={`h-9 w-9 rounded-md font-mono text-sm font-black cursor-pointer ${
+                                          deltaSign === sign
+                                            ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                            : 'text-[var(--ps-text-muted)]'
+                                        }`}
+                                      >
+                                        {sign === '-' ? '−' : '+'}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <div className="relative w-28">
+                                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--ps-text-muted)]">
+                                      ₹
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      data-testid={`wp-delta-input-${idx}`}
+                                      value={deltaAbs}
+                                      aria-label={`Waypoint ${idx + 1} fare adjustment from base`}
+                                      onChange={(e) => {
+                                        const mag = Math.max(0, Math.round(Number(e.target.value || 0)));
+                                        const nextDelta = deltaSign === '-' ? -mag : mag;
+                                        setRouteForm((p) => ({
+                                          ...p,
+                                          waypoints: p.waypoints.map((item, i) =>
+                                            i === idx
+                                              ? {
+                                                  ...item,
+                                                  fare_mode: 'relative_delta',
+                                                  fare_delta_inr: nextDelta,
+                                                  segment_fare_from_origin_inr: Math.max(0, baseFareNum + nextDelta),
+                                                }
+                                              : item
+                                          ),
+                                        }));
+                                      }}
+                                      className="min-h-[40px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-6 pr-2 text-xs font-mono font-bold tabular-nums"
+                                    />
+                                  </div>
+                                  {[-1000, -500, 0].map((chip) => (
+                                    <button
+                                      key={chip}
+                                      type="button"
+                                      onClick={() =>
+                                        setRouteForm((p) => ({
+                                          ...p,
+                                          waypoints: p.waypoints.map((item, i) =>
+                                            i === idx
+                                              ? {
+                                                  ...item,
+                                                  fare_mode: 'relative_delta',
+                                                  fare_delta_inr: chip,
+                                                  segment_fare_from_origin_inr: Math.max(0, baseFareNum + chip),
+                                                }
+                                              : item
+                                          ),
+                                        }))
+                                      }
+                                      className="min-h-[34px] rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-[10.5px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer tabular-nums"
+                                    >
+                                      {chip === 0 ? '+₹0' : `−₹${Math.abs(chip).toLocaleString('en-IN')}`}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="relative w-36">
+                                  <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--ps-text-muted)]">
+                                    ₹
+                                  </span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={wp.segment_fare_from_origin_inr ?? ''}
+                                    aria-label={`Waypoint ${idx + 1} fixed segment fare`}
+                                    placeholder="Fare ₹"
+                                    onChange={(e) =>
+                                      setRouteForm((p) => ({
+                                        ...p,
+                                        waypoints: p.waypoints.map((item, i) =>
+                                          i === idx
+                                            ? {
+                                                ...item,
+                                                fare_mode: 'fixed',
+                                                segment_fare_from_origin_inr:
+                                                  e.target.value.trim() === ''
+                                                    ? null
+                                                    : Math.max(0, Math.round(Number(e.target.value))),
+                                              }
+                                            : item
+                                        ),
+                                      }))
+                                    }
+                                    className="min-h-[40px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-6 pr-2 text-xs font-mono font-bold tabular-nums"
+                                  />
+                                </div>
+                              )}
+                            </div>
                           </div>
                         ) : (
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                               <span className="font-mono text-[10px] font-black text-[var(--ps-accent)]">
                                 #{idx + 1}
                               </span>
                               <span className="font-bold text-[var(--ps-text)] truncate">
                                 {wp.stop_name}
                               </span>
+                              {wp.distance_km != null && wp.distance_km > 0 && (
+                                <span className="rounded-md bg-[var(--ps-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
+                                  {wp.distance_km.toFixed(1)} km
+                                </span>
+                              )}
                               <span className="text-[10px] text-[var(--ps-text-muted)] tabular-nums">
                                 +{wp.offset_mins}m
-                                {wp.segment_fare_from_origin_inr !== null &&
-                                wp.segment_fare_from_origin_inr !== undefined
-                                  ? ` · ₹${wp.segment_fare_from_origin_inr}`
-                                  : ''}
                               </span>
+                              {resolvedStopFare !== null && (
+                                <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text)] tabular-nums">
+                                  ₹{resolvedStopFare.toLocaleString('en-IN')}
+                                  {wpFareMode === 'relative_delta' && (
+                                    <span className="text-[var(--ps-text-muted)] ml-1">
+                                      ({rawDelta === 0 ? 'Base' : `${deltaSign}₹${deltaAbs.toLocaleString('en-IN')}`})
+                                    </span>
+                                  )}
+                                </span>
+                              )}
                             </div>
                             <div className="flex items-center gap-1.5">
                               <label className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer">
@@ -5321,8 +5588,8 @@ export function OwnerBusRoutesManager({
                   }}
                   className="min-h-[44px] w-36 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 font-mono text-xs tabular-nums text-[var(--ps-text)]"
                 />
-                <p className="text-[11px] text-[var(--ps-text-muted)]">
-                  Passengers book seats by count at ₹{routeForm.base_fare_inr || 0} per person.
+                <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
+                  Passengers book seats by count at ₹{Number(routeForm.base_fare_inr || 0).toLocaleString('en-IN')} per person.
                 </p>
                 {showRouteFieldError('seats', 'totalSeats') && (
                   <p
@@ -5437,7 +5704,7 @@ export function OwnerBusRoutesManager({
                           onClick={handleApplyRouteBaseFareToSeats}
                           className="rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)] cursor-pointer"
                         >
-                          ₹ Apply Base Fare (₹{routeForm.base_fare_inr || 0})
+                          ₹ Apply Base Fare (₹{Number(routeForm.base_fare_inr || 0).toLocaleString('en-IN')})
                         </button>
                       </div>
                     )}
@@ -5485,6 +5752,55 @@ export function OwnerBusRoutesManager({
                       }
                       onMatrixChange={() => {}}
                     />
+
+                    {/* v43e: Read-only Waypoint Stop Fares Summary in Step 3 */}
+                    {routeForm.waypoints.length > 0 && (
+                      <div
+                        data-testid="step3-waypoint-fares-summary"
+                        className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
+                            <MapPin className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                            <span>Waypoint Stop Fares Summary</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setRouteModalStep('stops')}
+                            className="text-[11px] font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+                          >
+                            Edit stops →
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {routeForm.waypoints.map((wp, idx) => {
+                            const baseNum = Math.max(0, Math.round(Number(routeForm.base_fare_inr || 0)));
+                            const resolved = resolveWaypointFareInr(wp, baseNum) ?? baseNum;
+                            const isRel = wp.fare_mode !== 'fixed' && wp.fare_delta_inr != null;
+                            const d = Number(wp.fare_delta_inr || 0);
+                            return (
+                              <div
+                                key={`sum-wp-${idx}`}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 py-2 text-[11px]"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-bold text-[var(--ps-text)] truncate">
+                                    #{idx + 1} {wp.stop_name}
+                                  </p>
+                                  <p className="text-[10px] text-[var(--ps-text-muted)] tabular-nums">
+                                    {wp.distance_km ? `${wp.distance_km.toFixed(1)} km · ` : ''}+{wp.offset_mins}m
+                                    {isRel ? ` · Base ${d >= 0 ? '+' : '−'}₹${Math.abs(d).toLocaleString('en-IN')}` : ' · Fixed'}
+                                  </p>
+                                </div>
+                                <span className="shrink-0 font-mono text-xs font-extrabold text-[var(--ps-text)] tabular-nums">
+                                  ₹{resolved.toLocaleString('en-IN')}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()

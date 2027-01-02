@@ -200,10 +200,10 @@ export default async function PublicStandPage({
 
           <div className="flex flex-wrap gap-2 pt-2 border-t border-[var(--ps-border)] text-xs font-bold">
             <span className="rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)] px-3 py-1.5">
-              {vehicles.length} Vehicles Here
+              {vehicles.length} {vehicles.length === 1 ? 'Vehicle' : 'Vehicles'} Here
             </span>
             <span className="rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)] px-3 py-1.5">
-              {upcoming.length} Upcoming Departures
+              {upcoming.length} Upcoming {upcoming.length === 1 ? 'Departure' : 'Departures'}
             </span>
           </div>
         </header>
@@ -278,7 +278,9 @@ export default async function PublicStandPage({
                       {v.title}
                     </p>
                     <p className="text-[11px] text-[var(--ps-text-muted)] truncate">
-                      {(v.vehicle_category || 'vehicle').replace(/_/g, ' ')}
+                      {(v.vehicle_category || 'vehicle')
+                        .replace(/_/g, ' ')
+                        .replace(/\b\w/g, (ch) => ch.toUpperCase())}
                       {v.vehicle_reg_no ? ` · ${v.vehicle_reg_no}` : ''}
                       {v.total_seats ? ` · ${v.total_seats} seats` : ''}
                       {v.rate_daily_inr
