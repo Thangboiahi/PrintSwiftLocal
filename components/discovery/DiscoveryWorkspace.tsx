@@ -282,6 +282,7 @@ import {
   ExploreUnifiedSheet,
   type ExploreSheetSize,
 } from './ExploreUnifiedSheet';
+import { ExploreRouteMapLayer } from './ExploreRouteMapLayer';
 import { UniversalActionHostOverride } from '@/components/actions/UniversalActionProvider';
 import { getUniversalActionSubtitle } from '@/components/actions/action-icons';
 import type { UniversalActionTarget } from '@/lib/discovery/listing-actions';
@@ -3820,6 +3821,10 @@ export function DiscoveryWorkspace({
   const [feedReloadSeq, setFeedReloadSeq] = useState<number>(0);
   const [isFeedRefreshing, setIsFeedRefreshing] = useState<boolean>(false);
   const [urlSearchStr, setUrlSearchStr] = useState<string | null>(null);
+  const isRoutePreviewActive = useMemo(
+    () => Boolean(urlSearchStr && new URLSearchParams(urlSearchStr).get('showRoute')),
+    [urlSearchStr]
+  );
   const [customMapMarkers, setCustomMapMarkers] = useState<CustomMapMarker[]>(
     () => readPickNDropDraft().customMarkers
   );
@@ -12352,8 +12357,9 @@ export function DiscoveryWorkspace({
                 {activeTrackTarget && activeTrackPayload && (
                   <LiveTrackingMapLayer tracking={activeTrackPayload} />
                 )}
+                {isRoutePreviewActive && <ExploreRouteMapLayer />}
                 {/* Persistent Real Estate Plot Polygons + Smooth Pill <-> Embedded Label Morph + High-Zoom Edge Chips */}
-                {!activeLiveNav && (
+                {!activeLiveNav && !isRoutePreviewActive && (
                 <RealEstateZoomPolygonsLayer
                   listings={hideAllListingPins ? [] : filteredHubListings}
                   selectedListingId={selectedListingId}
@@ -12372,7 +12378,7 @@ export function DiscoveryWorkspace({
                   is3DTilt={is3DTilt}
                   suppressTilt={Boolean(activeLiveNav)}
                 />
-                {!activeLiveNav && (
+                {!activeLiveNav && !isRoutePreviewActive && (
                 <RealEstateEssentialsOverlayLayer
                   listings={activeDirectoryListings}
                   enabled={
@@ -12880,7 +12886,11 @@ export function DiscoveryWorkspace({
           <ExploreUnifiedSheet
             key="explore-unified-sheet"
             isActiveView={
-              isActiveView && !activeLiveNav && !activeTrackTarget && !activeRouteTarget
+              isActiveView &&
+              !activeLiveNav &&
+              !activeTrackTarget &&
+              !activeRouteTarget &&
+              !isRoutePreviewActive
             }
             presentation={
               isFullscreenMap

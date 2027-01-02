@@ -1,21 +1,29 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   Armchair,
   Check,
+  Columns2,
   Grid2X2,
   Hash,
   IndianRupee,
   LifeBuoy,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   Plus,
+  Rows2,
   Sparkles,
   Users,
   X,
 } from 'lucide-react';
+import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import {
   generatePresetSeatMatrix,
   resizeSeatMatrix,
@@ -65,6 +73,9 @@ export interface SeatMatrixBuilderProps {
   /** v43a: Single-seat price overrides map (label -> price INR) */
   seatPriceOverrides?: Record<string, number>;
   onSeatPriceOverridesChange?: (next: Record<string, number>) => void;
+  /** v43d: Default held/non-bookable seat labels for this vehicle-route assignment */
+  defaultBlockedSeats?: string[];
+  onDefaultBlockedSeatsChange?: (next: string[]) => void;
   /** v43a: Optional vehicle label shown in route_pricing header */
   vehicleLabel?: string;
   onMatrixChange: (next: {
@@ -133,9 +144,12 @@ export function SeatMatrixBuilder({
   assignmentTierFares,
   seatPriceOverrides,
   onSeatPriceOverridesChange,
+  defaultBlockedSeats,
+  onDefaultBlockedSeatsChange,
   vehicleLabel,
   onMatrixChange,
 }: SeatMatrixBuilderProps) {
+  const isHydrated = useHydrated();
   const isStudyDesk = mode === 'study_desk';
   const isVehicleLayout = mode === 'vehicle_layout';
   const isRoutePricing = mode === 'route_pricing';
@@ -149,6 +163,34 @@ export function SeatMatrixBuilder({
   const [draftLabel, setDraftLabel] = useState<string>('');
   const [labelError, setLabelError] = useState<string | null>(null);
   const [showUpgradeNotice, setShowUpgradeNotice] = useState(false);
+  const [isExpandedMap, setIsExpandedMap] = useState(false);
+
+  const blockedSet = useMemo(
+    () => new Set((defaultBlockedSeats || []).map((s) => s.trim())),
+    [defaultBlockedSeats]
+  );
+
+  const closeFloatingEditor = () => {
+    if (labelError && !isRoutePricing) return;
+    setSelectedCoord(null);
+  };
+
+  useModalLock(Boolean(selectedCoord), closeFloatingEditor);
+
+  useEffect(() => {
+    if (!selectedCoord) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (labelError && !isRoutePricing) return;
+        setSelectedCoord(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [selectedCoord, labelError, isRoutePricing]);
 
   const effectiveMode: SeatPricingMode = canUseSeatBuilder
     ? hideModeSwitcher
@@ -461,6 +503,20 @@ export function SeatMatrixBuilder({
     emitMatrix(safeRows, safeCols, nextCells);
   };
 
+  const handleApplyTierToRow = (rowIdx: number, nextTier: SeatTier) => {
+    const nextCells = cells.map((c) =>
+      c.cell_type === 'seat' && c.row === rowIdx ? { ...c, tier: nextTier } : c
+    );
+    emitMatrix(safeRows, safeCols, nextCells);
+  };
+
+  const handleApplyTierToCol = (colIdx: number, nextTier: SeatTier) => {
+    const nextCells = cells.map((c) =>
+      c.cell_type === 'seat' && c.col === colIdx ? { ...c, tier: nextTier } : c
+    );
+    emitMatrix(safeRows, safeCols, nextCells);
+  };
+
   const handleTierFareInput = (tier: SeatTier, raw: string) => {
     if (!onTierFaresChange) return;
     const next: TierFaresMap = { ...(tierFares || {}) };
@@ -484,11 +540,28 @@ export function SeatMatrixBuilder({
     onSeatPriceOverridesChange(next);
   };
 
+  const handleNudgeSeatOverride = (seatLabel: string, currentFare: number, delta: number) => {
+    if (!onSeatPriceOverridesChange || !seatLabel.trim()) return;
+    const nextFare = Math.max(0, Math.round(currentFare + delta));
+    const next: Record<string, number> = { ...(seatPriceOverrides || {}) };
+    next[seatLabel.trim()] = nextFare;
+    onSeatPriceOverridesChange(next);
+  };
+
   const handleResetSeatOverride = (seatLabel: string) => {
     if (!onSeatPriceOverridesChange || !seatLabel.trim()) return;
     const next: Record<string, number> = { ...(seatPriceOverrides || {}) };
     delete next[seatLabel.trim()];
     onSeatPriceOverridesChange(next);
+  };
+
+  const handleToggleDefaultBlocked = (seatLabel: string) => {
+    if (!onDefaultBlockedSeatsChange || !seatLabel.trim()) return;
+    const clean = seatLabel.trim();
+    const next = new Set((defaultBlockedSeats || []).map((s) => s.trim()).filter(Boolean));
+    if (next.has(clean)) next.delete(clean);
+    else next.add(clean);
+    onDefaultBlockedSeatsChange(Array.from(next));
   };
 
   const handleRenumberSequential = () => {
@@ -605,79 +678,6 @@ export function SeatMatrixBuilder({
           })}
         </div>
 
-        {/* Single-seat override popover */}
-        {selectedCell && selectedCell.cell_type === 'seat' && selResolved && onSeatPriceOverridesChange && (
-          <div
-            data-testid="seat-override-editor"
-            className="rounded-xl border border-[var(--ps-accent)]/50 bg-[var(--ps-surface)] p-3 space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-black text-[var(--ps-text)]">
-                  Seat {selLabel}
-                </span>
-                <span
-                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${SEAT_TIER_META[selResolved.tier].badgeClass}`}
-                >
-                  {SEAT_TIER_META[selResolved.tier].label}
-                </span>
-                {hasSeatOverride && (
-                  <span className="rounded-full border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                    Override
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedCoord(null)}
-                aria-label="Close seat fare editor"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="flex-1 min-w-[140px]">
-                <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                  Single-Seat Override Fare (₹)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  inputMode="numeric"
-                  data-testid="seat-override-price-input"
-                  value={hasSeatOverride ? String(seatPriceOverrides?.[selLabel] ?? '') : ''}
-                  placeholder={`Tier default ₹${
-                    assignmentTierFares?.[selResolved.tier] ??
-                    tierFares?.[selResolved.tier] ??
-                    Math.max(0, Math.round(baseFareInr || 0))
-                  }`}
-                  onChange={(e) => handleSeatOverrideInput(selLabel, e.target.value)}
-                  className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)] tabular-nums"
-                />
-              </div>
-              {hasSeatOverride && (
-                <button
-                  type="button"
-                  data-testid="seat-override-reset-btn"
-                  onClick={() => handleResetSeatOverride(selLabel)}
-                  className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                >
-                  Reset to Tier Fare
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSelectedCoord(null)}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 text-xs font-bold text-[var(--btn-primary-fg)] cursor-pointer"
-              >
-                <Check className="h-3.5 w-3.5" />
-                Done
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Read-only vehicle grid */}
         {cells.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 text-center text-xs text-[var(--ps-text-muted)]">
@@ -685,83 +685,278 @@ export function SeatMatrixBuilder({
             <strong className="text-[var(--ps-text)]">Edit Vehicle → Step 3</strong>.
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5">
-            <div
-              className="grid gap-1.5 min-w-fit"
-              style={{
-                gridTemplateColumns: `repeat(${safeCols}, minmax(60px, 1fr))`,
-              }}
-            >
-              {Array.from({ length: safeRows }).map((_, r) =>
-                Array.from({ length: safeCols }).map((__, c) => {
-                  const cell = cellMap.get(`${r}:${c}`);
-                  if (!cell || cell.cell_type === 'pathway') {
-                    return (
-                      <div
-                        key={`${r}-${c}`}
-                        className="min-h-[54px] rounded-xl border border-dashed border-[var(--ps-border)]/60 bg-[var(--ps-bg)]/30 flex items-center justify-center text-[9px] text-[var(--ps-text-muted)]/60"
-                      >
-                        Aisle
-                      </div>
-                    );
-                  }
-                  if (cell.cell_type === 'driver') {
-                    return (
-                      <div
-                        key={`${r}-${c}`}
-                        className="min-h-[54px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]"
-                      >
-                        <LifeBuoy className="h-3.5 w-3.5" />
-                        <span>Driver</span>
-                      </div>
-                    );
-                  }
-                  const res = resolvedPriceMap.get(`${r}:${c}`) || {
-                    priceInr: Math.max(0, Math.round(baseFareInr || 0)),
-                    tier: normalizeSeatTier(cell.tier),
-                    source: 'base',
-                  };
-                  const meta = SEAT_TIER_META[res.tier];
-                  const isSelected = selectedCoord?.row === r && selectedCoord?.col === c;
-                  const isOv = res.source === 'seat_override';
-                  return (
-                    <button
-                      key={`${r}-${c}`}
-                      type="button"
-                      data-testid={`pricing-seat-${cell.seat_label}`}
-                      onClick={() => openEditorFor(r, c)}
-                      className={`relative min-h-[54px] rounded-xl border px-1.5 py-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all ${
-                        isSelected
-                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] ring-2 ring-[var(--ps-accent)]/30'
-                          : isOv
-                            ? 'border-amber-500/70 bg-amber-500/12 text-[var(--ps-text)]'
-                            : meta.cellClass
-                      }`}
-                    >
-                      <span className="font-mono text-[11px] font-black leading-none truncate max-w-full">
-                        {cell.seat_label}
-                      </span>
-                      <span
-                        className={`font-mono text-[10px] font-bold leading-none tabular-nums ${
-                          isSelected ? 'text-[var(--ps-accent-fg)]/90' : 'text-[var(--ps-text-muted)]'
-                        }`}
-                      >
-                        ₹{res.priceInr}
-                      </span>
-                      <span
-                        className={`text-[8px] font-bold uppercase tracking-wide leading-none ${
-                          isSelected ? 'text-[var(--ps-accent-fg)]/80' : 'text-[var(--ps-text-muted)]'
-                        }`}
-                      >
-                        {isOv ? 'Custom' : meta.shortLabel}
-                      </span>
-                    </button>
-                  );
-                })
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--ps-text-muted)]">
+              <span>
+                Tap any seat to customize fare{onDefaultBlockedSeatsChange ? ' or default hold' : ''}
+                {blockedSet.size > 0 ? ` · ${blockedSet.size} held` : ''}
+              </span>
+              {summary.activeSeats > 20 && (
+                <button
+                  type="button"
+                  data-testid="seat-map-expand-toggle"
+                  onClick={() => setIsExpandedMap((v) => !v)}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-[10px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                >
+                  {isExpandedMap ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+                  <span>{isExpandedMap ? 'Compact View' : 'Expand Full Map'}</span>
+                </button>
               )}
+            </div>
+            <div
+              className={`overflow-x-auto rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5 overscroll-contain ${
+                summary.activeSeats > 20 && !isExpandedMap ? 'max-h-[340px] overflow-y-auto' : ''
+              }`}
+            >
+              <div
+                className="grid gap-1.5 min-w-fit"
+                style={{
+                  gridTemplateColumns: `repeat(${safeCols}, minmax(60px, 1fr))`,
+                }}
+              >
+                {Array.from({ length: safeRows }).map((_, r) =>
+                  Array.from({ length: safeCols }).map((__, c) => {
+                    const cell = cellMap.get(`${r}:${c}`);
+                    if (!cell || cell.cell_type === 'pathway') {
+                      return (
+                        <div
+                          key={`${r}-${c}`}
+                          aria-label="Aisle"
+                          className="min-h-[54px] rounded-xl border border-dashed border-[var(--ps-border)]/45 bg-[var(--ps-bg)]/20"
+                        />
+                      );
+                    }
+                    if (cell.cell_type === 'driver') {
+                      return (
+                        <div
+                          key={`${r}-${c}`}
+                          className="min-h-[54px] rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface-alt)] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold text-[var(--ps-text-muted)]"
+                        >
+                          <LifeBuoy className="h-3.5 w-3.5" />
+                          <span>Driver</span>
+                        </div>
+                      );
+                    }
+                    const res = resolvedPriceMap.get(`${r}:${c}`) || {
+                      priceInr: Math.max(0, Math.round(baseFareInr || 0)),
+                      tier: normalizeSeatTier(cell.tier),
+                      source: 'base',
+                    };
+                    const meta = SEAT_TIER_META[res.tier];
+                    const isSelected = selectedCoord?.row === r && selectedCoord?.col === c;
+                    const isOv = res.source === 'seat_override';
+                    const isHeld = blockedSet.has(cell.seat_label.trim());
+                    return (
+                      <button
+                        key={`${r}-${c}`}
+                        type="button"
+                        data-testid={`pricing-seat-${cell.seat_label}`}
+                        data-seat-held={isHeld ? 'true' : undefined}
+                        onClick={() => openEditorFor(r, c)}
+                        className={`relative min-h-[54px] rounded-xl border px-1.5 py-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all ${
+                          isSelected
+                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] ring-2 ring-[var(--ps-accent)]/30'
+                            : isHeld
+                              ? 'border-dashed border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)] opacity-80'
+                              : isOv
+                                ? 'border-amber-500/70 bg-amber-500/12 text-[var(--ps-text)]'
+                                : meta.cellClass
+                        }`}
+                      >
+                        <span className="font-mono text-[11px] font-black leading-none truncate max-w-full inline-flex items-center gap-0.5">
+                          {isHeld && <Lock className="h-2.5 w-2.5 shrink-0" />}
+                          {cell.seat_label}
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] font-bold leading-none tabular-nums ${
+                            isSelected ? 'text-[var(--ps-accent-fg)]/90' : 'text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          {isHeld ? 'Hold' : `₹${res.priceInr}`}
+                        </span>
+                        <span
+                          className={`text-[8px] font-bold uppercase tracking-wide leading-none ${
+                            isSelected ? 'text-[var(--ps-accent-fg)]/80' : 'text-[var(--ps-text-muted)]'
+                          }`}
+                        >
+                          {isHeld ? 'Blocked' : isOv ? 'Custom' : meta.shortLabel}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </div>
           </div>
         )}
+
+        {/* v43d: Floating Portaled Seat Fare & Hold Customizer (z-[116]) */}
+        {isHydrated &&
+          createPortal(
+            <AnimatePresence>
+              {selectedCell &&
+                selectedCell.cell_type === 'seat' &&
+                selResolved &&
+                (onSeatPriceOverridesChange || onDefaultBlockedSeatsChange) && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="fixed inset-0 z-[116] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4 overscroll-none"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`Customize Seat ${selLabel}`}
+                    data-testid="seat-override-editor"
+                    onClick={closeFloatingEditor}
+                  >
+                    <motion.div
+                      initial={{ opacity: 0, y: 24, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 16, scale: 0.98 }}
+                      transition={{ duration: 0.18 }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-2xl space-y-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-sm font-black text-[var(--ps-text)]">
+                              Seat {selLabel}
+                            </span>
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${SEAT_TIER_META[selResolved.tier].badgeClass}`}
+                            >
+                              {SEAT_TIER_META[selResolved.tier].label}
+                            </span>
+                            {hasSeatOverride && (
+                              <span className="rounded-full border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                Custom Override
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[var(--ps-text-muted)]">
+                            Inherited from:{' '}
+                            <strong className="text-[var(--ps-text)]">
+                              {selResolved.source === 'seat_override'
+                                ? 'Single-Seat Override'
+                                : selResolved.source === 'assignment_tier'
+                                  ? `Vehicle ${SEAT_TIER_META[selResolved.tier].label} Override`
+                                  : selResolved.source === 'route_tier'
+                                    ? `Route ${SEAT_TIER_META[selResolved.tier].label} Tier`
+                                    : 'Base Route Fare'}
+                            </strong>{' '}
+                            (₹{selResolved.priceInr.toLocaleString('en-IN')})
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={closeFloatingEditor}
+                          aria-label="Close seat fare editor"
+                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)] cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      {onSeatPriceOverridesChange && (
+                        <div className="space-y-2">
+                          <label className="block text-[11px] font-bold text-[var(--ps-text-muted)]">
+                            Single-Seat Override Fare (₹)
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={0}
+                              inputMode="numeric"
+                              data-testid="seat-override-price-input"
+                              value={hasSeatOverride ? String(seatPriceOverrides?.[selLabel] ?? '') : ''}
+                              placeholder={`Default ₹${
+                                assignmentTierFares?.[selResolved.tier] ??
+                                tierFares?.[selResolved.tier] ??
+                                Math.max(0, Math.round(baseFareInr || 0))
+                              }`}
+                              onChange={(e) => handleSeatOverrideInput(selLabel, e.target.value)}
+                              className="min-h-[44px] flex-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 font-mono text-sm font-bold text-[var(--ps-text)] tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              data-testid="seat-override-minus-100"
+                              onClick={() => handleNudgeSeatOverride(selLabel, selResolved.priceInr, -100)}
+                              className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-extrabold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                            >
+                              -₹100
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="seat-override-plus-100"
+                              onClick={() => handleNudgeSeatOverride(selLabel, selResolved.priceInr, 100)}
+                              className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-extrabold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                            >
+                              +₹100
+                            </button>
+                          </div>
+                          {hasSeatOverride && (
+                            <button
+                              type="button"
+                              data-testid="seat-override-reset-btn"
+                              onClick={() => handleResetSeatOverride(selLabel)}
+                              className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                            >
+                              Reset to Tier Fare
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {onDefaultBlockedSeatsChange && (
+                        <button
+                          type="button"
+                          data-testid="seat-default-hold-toggle"
+                          onClick={() => handleToggleDefaultBlocked(selLabel)}
+                          className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                            blockedSet.has(selLabel)
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
+                              : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]/60'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span className="flex items-center gap-1.5 text-xs font-extrabold">
+                              <Lock className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                              Default Hold / Non-Bookable on This Route
+                            </span>
+                            <span className="block text-[10px] text-[var(--ps-text-muted)]">
+                              Auto-blocks Seat {selLabel} (e.g. conductor/luggage) on newly published trips.
+                            </span>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-extrabold ${
+                              blockedSet.has(selLabel)
+                                ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                : 'border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text-muted)]'
+                            }`}
+                          >
+                            {blockedSet.has(selLabel) ? 'Held' : 'Bookable'}
+                          </span>
+                        </button>
+                      )}
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          data-testid="seat-override-done-btn"
+                          onClick={closeFloatingEditor}
+                          className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-5 text-xs font-extrabold text-[var(--btn-primary-fg)] cursor-pointer"
+                        >
+                          <Check className="h-4 w-4" />
+                          <span>Done</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                )}
+            </AnimatePresence>,
+            document.body
+          )}
       </div>
     );
   }
@@ -1045,156 +1240,6 @@ export function SeatMatrixBuilder({
             </div>
           )}
 
-          {/* Inline 3-State Cell Editor */}
-          {selectedCell && (
-            <div
-              data-testid="seat-cell-editor"
-              className="rounded-xl border border-[var(--ps-accent)]/50 bg-[var(--ps-surface)] p-3 space-y-2.5 shadow-xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-extrabold text-[var(--ps-text)]">
-                  Editing Row {selectedCell.row + 1}, Col {selectedCell.col + 1}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!labelError) setSelectedCoord(null);
-                  }}
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer"
-                  aria-label="Close cell editor"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  isStudyDesk
-                    ? ([
-                        { id: 'seat', label: 'Desk' },
-                        { id: 'driver', label: 'Entry' },
-                        { id: 'pathway', label: 'Unmarked' },
-                      ] as const)
-                    : ([
-                        { id: 'seat', label: 'Passenger Seat' },
-                        { id: 'driver', label: 'Driver' },
-                        { id: 'pathway', label: 'Unmarked' },
-                      ] as const)
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-testid={`seat-state-btn-${opt.id}`}
-                    onClick={() =>
-                      applyCellState(selectedCell.row, selectedCell.col, opt.id)
-                    }
-                    className={`min-h-[42px] rounded-lg border px-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
-                      selectedCell.cell_type === opt.id
-                        ? opt.id === 'driver'
-                          ? 'border-amber-500 bg-amber-500 text-slate-950'
-                          : 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                        : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              {selectedCell.cell_type === 'seat' && (
-                <div className="space-y-2.5">
-                  <div className={`grid gap-2.5 ${effectiveShowPrice ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                    <div>
-                      <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                        {isStudyDesk
-                          ? 'Desk Name (unique)'
-                          : 'Seat Name (e.g. 1A, Front-1, VIP-1)'}
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={14}
-                        data-testid="seat-label-input"
-                        value={draftLabel}
-                        onChange={(e) => handleLabelDraftChange(e.target.value)}
-                        className={`min-h-[44px] w-full rounded-lg border bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)] ${
-                          labelError
-                            ? 'border-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-500/30'
-                            : 'border-[var(--ps-border)]'
-                        }`}
-                      />
-                      {labelError && (
-                        <p
-                          data-testid="seat-label-duplicate-error"
-                          className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1"
-                        >
-                          <AlertCircle className="h-3 w-3 shrink-0" />
-                          <span>{labelError}</span>
-                        </p>
-                      )}
-                    </div>
-                    {effectiveShowPrice && (
-                      <div>
-                        <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                          Seat Price (₹)
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={selectedCell.price_inr}
-                          onChange={(e) => handlePriceChange(Number(e.target.value || 0))}
-                          className="min-h-[44px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)]"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {!isStudyDesk && (
-                    <div className="space-y-1">
-                      <label className="block text-[10px] font-bold text-[var(--ps-text-muted)]">
-                        Seat Tier (prices are set per route)
-                      </label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {SEAT_TIER_ORDER.map((t) => {
-                          const meta = SEAT_TIER_META[t];
-                          const activeTier = normalizeSeatTier(selectedCell.tier) === t;
-                          return (
-                            <button
-                              key={t}
-                              type="button"
-                              data-testid={`seat-tier-btn-${t}`}
-                              onClick={() => handleTierChange(t)}
-                              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold cursor-pointer transition-colors ${
-                                activeTier
-                                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
-                                  : meta.badgeClass
-                              }`}
-                            >
-                              <span className={`h-2 w-2 rounded-full ${activeTier ? 'bg-[var(--ps-accent-fg)]' : meta.dotClass}`} />
-                              <span>{meta.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={Boolean(labelError)}
-                  onClick={() => setSelectedCoord(null)}
-                  data-testid="seat-cell-editor-done"
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[var(--btn-primary-bg)] px-3.5 text-xs font-bold text-[var(--btn-primary-fg)] cursor-pointer disabled:opacity-45"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  <span>Done</span>
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* Tier Legend Strip (vehicle modes) */}
           {!isStudyDesk && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1222,12 +1267,29 @@ export function SeatMatrixBuilder({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--ps-text-muted)]">
               <span>Tap any cell to set Seat, Tier, Driver (max 1), or Unmarked</span>
-              <span className="font-mono font-bold">
-                Front ↑ ({safeRows}×{safeCols})
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono font-bold">
+                  Front ↑ ({safeRows}×{safeCols})
+                </span>
+                {summary.activeSeats > 20 && (
+                  <button
+                    type="button"
+                    data-testid="seat-map-expand-toggle"
+                    onClick={() => setIsExpandedMap((v) => !v)}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-[10px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                  >
+                    {isExpandedMap ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+                    <span>{isExpandedMap ? 'Compact' : 'Expand'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5">
+            <div
+              className={`overflow-x-auto rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5 overscroll-contain ${
+                summary.activeSeats > 20 && !isExpandedMap ? 'max-h-[340px] overflow-y-auto' : ''
+              }`}
+            >
               <div
                 className="grid gap-1.5 min-w-fit"
                 style={{
@@ -1263,15 +1325,14 @@ export function SeatMatrixBuilder({
                           type="button"
                           data-testid={`matrix-cell-${r}-${c}`}
                           data-cell-type="pathway"
+                          aria-label={isStudyDesk ? `Empty gap row ${r + 1} col ${c + 1}` : `Aisle row ${r + 1} col ${c + 1}`}
                           onClick={() => openEditorFor(r, c)}
-                          className={`min-h-[52px] rounded-xl border border-dashed text-[10px] font-semibold flex items-center justify-center cursor-pointer transition-colors ${
+                          className={`min-h-[52px] rounded-xl border border-dashed flex items-center justify-center cursor-pointer transition-colors ${
                             isSelected
-                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12 text-[var(--ps-text)]'
-                              : 'border-[var(--ps-border)]/70 bg-[var(--ps-bg)]/40 text-[var(--ps-text-muted)]/70 hover:border-[var(--ps-accent)]/50'
+                              ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/12'
+                              : 'border-[var(--ps-border)]/45 bg-[var(--ps-bg)]/20 hover:border-[var(--ps-accent)]/50'
                           }`}
-                        >
-                          {isStudyDesk ? 'Gap' : 'Aisle'}
-                        </button>
+                        />
                       );
                     }
 
@@ -1346,6 +1407,206 @@ export function SeatMatrixBuilder({
               </div>
             </div>
           </div>
+
+          {/* v43d: Floating Portaled 3-State Cell Editor (z-[116]) */}
+          {isHydrated &&
+            createPortal(
+              <AnimatePresence>
+                {selectedCell && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="fixed inset-0 z-[116] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4 overscroll-none"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`Edit Row ${selectedCell.row + 1} Col ${selectedCell.col + 1}`}
+                    data-testid="seat-cell-editor"
+                    onClick={closeFloatingEditor}
+                  >
+                    <motion.div
+                      initial={{ opacity: 0, y: 24, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 16, scale: 0.98 }}
+                      transition={{ duration: 0.18 }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 sm:p-5 shadow-2xl space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-[var(--ps-text)]">
+                          Row {selectedCell.row + 1}, Col {selectedCell.col + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={closeFloatingEditor}
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] cursor-pointer"
+                          aria-label="Close cell editor"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          isStudyDesk
+                            ? ([
+                                { id: 'seat', label: 'Desk' },
+                                { id: 'driver', label: 'Entry' },
+                                { id: 'pathway', label: 'Unmarked' },
+                              ] as const)
+                            : ([
+                                { id: 'seat', label: 'Passenger Seat' },
+                                { id: 'driver', label: 'Driver' },
+                                { id: 'pathway', label: 'Unmarked' },
+                              ] as const)
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`seat-state-btn-${opt.id}`}
+                            onClick={() =>
+                              applyCellState(selectedCell.row, selectedCell.col, opt.id)
+                            }
+                            className={`min-h-[44px] rounded-xl border px-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                              selectedCell.cell_type === opt.id
+                                ? opt.id === 'driver'
+                                  ? 'border-amber-500 bg-amber-500 text-slate-950'
+                                  : 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {selectedCell.cell_type === 'seat' && (
+                        <div className="space-y-3">
+                          <div className={`grid gap-2.5 ${effectiveShowPrice ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                            <div>
+                              <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                                {isStudyDesk
+                                  ? 'Desk Name (unique)'
+                                  : 'Seat Name (e.g. 1A, Front-1, VIP-1)'}
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={14}
+                                data-testid="seat-label-input"
+                                value={draftLabel}
+                                onChange={(e) => handleLabelDraftChange(e.target.value)}
+                                className={`min-h-[44px] w-full rounded-xl border bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)] ${
+                                  labelError
+                                    ? 'border-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-500/30'
+                                    : 'border-[var(--ps-border)]'
+                                }`}
+                              />
+                              {labelError && (
+                                <p
+                                  data-testid="seat-label-duplicate-error"
+                                  className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1"
+                                >
+                                  <AlertCircle className="h-3 w-3 shrink-0" />
+                                  <span>{labelError}</span>
+                                </p>
+                              )}
+                            </div>
+                            {effectiveShowPrice && (
+                              <div>
+                                <label className="mb-1 block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                                  Seat Price (₹)
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={selectedCell.price_inr}
+                                  onChange={(e) => handlePriceChange(Number(e.target.value || 0))}
+                                  className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 font-mono text-xs font-bold text-[var(--ps-text)]"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          {!isStudyDesk && (
+                            <div className="space-y-2">
+                              <label className="block text-[10px] font-bold text-[var(--ps-text-muted)]">
+                                Seat Tier (prices are set per route)
+                              </label>
+                              <div className="flex flex-wrap gap-1.5">
+                                {SEAT_TIER_ORDER.map((t) => {
+                                  const meta = SEAT_TIER_META[t];
+                                  const activeTier = normalizeSeatTier(selectedCell.tier) === t;
+                                  return (
+                                    <button
+                                      key={t}
+                                      type="button"
+                                      data-testid={`seat-tier-btn-${t}`}
+                                      onClick={() => handleTierChange(t)}
+                                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-[11px] font-bold cursor-pointer transition-colors ${
+                                        activeTier
+                                          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                          : meta.badgeClass
+                                      }`}
+                                    >
+                                      <span className={`h-2 w-2 rounded-full ${activeTier ? 'bg-[var(--ps-accent-fg)]' : meta.dotClass}`} />
+                                      <span>{meta.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  data-testid="seat-apply-tier-row-btn"
+                                  onClick={() =>
+                                    handleApplyTierToRow(
+                                      selectedCell.row,
+                                      normalizeSeatTier(selectedCell.tier)
+                                    )
+                                  }
+                                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                                >
+                                  <Rows2 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                                  <span>Apply Tier to Row</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid="seat-apply-tier-col-btn"
+                                  onClick={() =>
+                                    handleApplyTierToCol(
+                                      selectedCell.col,
+                                      normalizeSeatTier(selectedCell.tier)
+                                    )
+                                  }
+                                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-[11px] font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                                >
+                                  <Columns2 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                                  <span>Apply Tier to Col</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          disabled={Boolean(labelError)}
+                          onClick={closeFloatingEditor}
+                          data-testid="seat-cell-editor-done"
+                          className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-5 text-xs font-extrabold text-[var(--btn-primary-fg)] cursor-pointer disabled:opacity-45"
+                        >
+                          <Check className="h-4 w-4" />
+                          <span>Done</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>,
+              document.body
+            )}
         </div>
       )}
     </div>

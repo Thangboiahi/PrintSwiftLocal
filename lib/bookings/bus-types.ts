@@ -146,6 +146,8 @@ export interface VehicleRouteAssignmentRecord {
   tier_fares_override_json: TierFaresMap;
   seat_price_overrides_json: Record<string, number>;
   duration_override_mins: number | null;
+  assigned_driver_user_id?: string | null;
+  default_blocked_seats?: string[];
   is_active: boolean;
   created_at?: string;
   updated_at?: string;
@@ -257,6 +259,7 @@ export interface BusScheduleRecord {
   departure_time: string; // HH:MM:SS or HH:MM
   arrival_time: string | null;
   vehicle_reg_no: string | null;
+  driver_user_id?: string | null;
   driver_name: string | null;
   driver_phone: string | null;
   fare_inr: number;

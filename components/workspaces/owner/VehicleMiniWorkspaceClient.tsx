@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Activity,
@@ -14,19 +16,27 @@ import {
   IndianRupee,
   LifeBuoy,
   MapPin,
+  Maximize2,
+  Minimize2,
   PauseCircle,
   PlayCircle,
   Plus,
   Printer,
   QrCode,
+  RefreshCw,
   Route,
   Search,
+  ShieldCheck,
   Ticket,
   Trash2,
+  UserCheck,
   UserPlus,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
+import { useHydrated } from '@/hooks/useHydrated';
+import { useModalLock } from '@/hooks/useModalLock';
 import type { OwnedVehicleSummary } from '@/lib/auth/owner-entity-guard';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import {
@@ -48,11 +58,33 @@ import {
   type TicketStubData,
 } from '@/components/vehicles/TicketStubPrintModal';
 import { ShareSheetModal } from '@/components/ui/ShareSheetModal';
+import { ActionMenuDropdown } from '@/components/ui/ActionMenuDropdown';
+import { CustomSelectModal } from '@/components/ui/CustomSelectModal';
+import { FormModal } from '@/components/ui/FormModal';
+import {
+  Panorama360Viewer,
+  type PublicPanorama360Scene,
+} from '@/components/verticals/Panorama360Viewer';
 import { useConfirmDialogState } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/ToastProvider';
 import type { ScrollableTabItem } from '@/components/ui/ScrollableTabRail';
 
 type VehicleMiniTab = 'today' | 'routes' | 'seatmap' | 'charters' | 'ledger';
+type VehicleCrewRole = 'vehicle_driver' | 'conductor' | 'station_manager';
+
+const CREW_ROLE_LABELS: Record<VehicleCrewRole, string> = {
+  vehicle_driver: 'Bus / Vehicle Driver',
+  conductor: 'Conductor',
+  station_manager: 'Station Manager',
+};
+
+function cleanCrewDisplayName(raw: string | null | undefined): string {
+  return (
+    String(raw || '')
+      .replace(/\s*\(Shop Cashier\)\s*/gi, '')
+      .trim() || 'Team Member'
+  );
+}
 
 interface TodayScheduleRow {
   id: string;
@@ -63,6 +95,8 @@ interface TodayScheduleRow {
   status: string;
   total_seats: number;
   fare_inr: number;
+  driver_user_id?: string | null;
+  driver_name?: string | null;
   route_name?: string;
   booked_count?: number;
   is_return?: boolean;
@@ -96,14 +130,17 @@ interface VehicleMetaRow {
   image_urls: string[];
   panorama_url: string | null;
   panorama_360_urls: unknown[];
+  default_driver_user_id: string | null;
 }
 
 interface StaffDelegationRow {
   id: string;
+  staff_id: string | null;
   staff_name: string | null;
   staff_email: string | null;
   status: string;
   vehicle_listing_id: string | null;
+  vehicle_crew_role: string | null;
 }
 
 function getTodayIstYmd(): string {
@@ -209,6 +246,7 @@ export function VehicleMiniWorkspaceClient({
       ? initialTabParam
       : 'today';
 
+  const isHydrated = useHydrated();
   const [activeTab, setActiveTab] = useState<VehicleMiniTab>(resolvedInitialTab);
   const [isActive, setIsActive] = useState<boolean>(vehicle.is_active);
   const [shareOpen, setShareOpen] = useState(searchParams.get('openQr') === '1');
@@ -219,6 +257,19 @@ export function VehicleMiniWorkspaceClient({
   const [ticketSegment, setTicketSegment] = useState<'upcoming' | 'past'>('upcoming');
   const [ticketSearch, setTicketSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [isExpandedPreview, setIsExpandedPreview] = useState(false);
+  const [preview360Open, setPreview360Open] = useState(false);
+  const [driftedUnbookedCount, setDriftedUnbookedCount] = useState(0);
+  const [isSyncingSeats, setIsSyncingSeats] = useState(false);
+  const [isSavingDefaultDriver, setIsSavingDefaultDriver] = useState(false);
+  const [crewRoleModal, setCrewRoleModal] = useState<{
+    delegationId: string;
+    name: string;
+    role: VehicleCrewRole;
+  } | null>(null);
+  const [isSavingCrewRole, setIsSavingCrewRole] = useState(false);
+
+  useModalLock(preview360Open, () => setPreview360Open(false));
 
   const [todaySchedules, setTodaySchedules] = useState<TodayScheduleRow[]>([]);
   const [activeCorridorsCount, setActiveCorridorsCount] = useState(0);
@@ -245,7 +296,7 @@ export function VehicleMiniWorkspaceClient({
       const [schedRes, ticketsRes, chartersRes, assignRes, metaRes, staffRes] = await Promise.all([
         supabase
           .from('bus_schedules')
-          .select('id, route_id, travel_date, departure_time, arrival_time, status, total_seats, fare_inr')
+          .select('id, route_id, travel_date, departure_time, arrival_time, status, total_seats, fare_inr, driver_user_id, driver_name')
           .eq('vehicle_listing_id', vehicle.id)
           .is('archived_at', null)
           .gte('travel_date', todayYmd)
@@ -255,7 +306,7 @@ export function VehicleMiniWorkspaceClient({
         supabase
           .from('bus_ticket_bookings')
           .select(
-            'id, booking_code, passenger_name, seat_numbers, seat_count, total_fare_inr, status, booking_source, offline_payment_method, counter_commission_inr, counter_settlement_status, travel_date_snapshot, departure_time_snapshot, route_name_snapshot, boarding_point, dropping_point'
+            'id, schedule_id, booking_code, passenger_name, seat_numbers, seat_count, total_fare_inr, status, booking_source, offline_payment_method, counter_commission_inr, counter_settlement_status, travel_date_snapshot, departure_time_snapshot, route_name_snapshot, boarding_point, dropping_point'
           )
           .eq('vehicle_listing_id', vehicle.id)
           .order('created_at', { ascending: false })
@@ -275,15 +326,15 @@ export function VehicleMiniWorkspaceClient({
         supabase
           .from('vehicle_listings')
           .select(
-            'payment_policy, fixed_token_inr, advance_percent, features, image_urls, panorama_url, panorama_360_urls'
+            'payment_policy, fixed_token_inr, advance_percent, features, image_urls, panorama_url, panorama_360_urls, default_driver_user_id'
           )
           .eq('id', vehicle.id)
           .maybeSingle(),
         supabase
           .from('staff_delegations')
-          .select('id, staff_name, staff_email, status, vehicle_listing_id')
+          .select('id, staff_id, staff_name, staff_email, status, vehicle_listing_id, vehicle_crew_role')
           .eq('owner_id', vehicle.owner_id)
-          .in('status', ['active', 'pending', 'invited'])
+          .in('status', ['active', 'accepted', 'pending', 'invited'])
           .limit(30),
       ]);
 
@@ -298,7 +349,31 @@ export function VehicleMiniWorkspaceClient({
           image_urls: Array.isArray(m.image_urls) ? m.image_urls.map(String) : [],
           panorama_url: m.panorama_url ? String(m.panorama_url) : null,
           panorama_360_urls: Array.isArray(m.panorama_360_urls) ? m.panorama_360_urls : [],
+          default_driver_user_id: m.default_driver_user_id ? String(m.default_driver_user_id) : null,
         });
+      }
+
+      // Compute drifted upcoming unbooked schedules vs live physical matrix count
+      const expectedSeatCount = normalizeSeatMatrix(vehicle.seat_matrix_json, 0).filter(
+        (c) => c.cell_type === 'seat'
+      ).length;
+      const bookedScheduleIds = new Set(
+        ((ticketsRes.data || []) as Array<Record<string, unknown>>)
+          .filter((t) => !['cancelled', 'no_show'].includes(String(t.status || '')))
+          .map((t) => String(t.schedule_id || ''))
+          .filter(Boolean)
+      );
+      if (expectedSeatCount > 0) {
+        const rawSchedList = (schedRes.data || []) as TodayScheduleRow[];
+        const drifted = rawSchedList.filter(
+          (s) =>
+            !['completed', 'cancelled'].includes(s.status) &&
+            !bookedScheduleIds.has(s.id) &&
+            Number(s.total_seats || 0) !== expectedSeatCount
+        );
+        setDriftedUnbookedCount(drifted.length);
+      } else {
+        setDriftedUnbookedCount(0);
       }
 
       // Active corridors count (group linked outbound+return pairs cleanly)
@@ -423,7 +498,7 @@ export function VehicleMiniWorkspaceClient({
     } finally {
       setLoading(false);
     }
-  }, [vehicle.id, vehicle.owner_id, todayYmd, supportsCharter]);
+  }, [vehicle.id, vehicle.owner_id, vehicle.seat_matrix_json, todayYmd, supportsCharter]);
 
   useEffect(() => {
     void loadSnapshot();
@@ -461,6 +536,104 @@ export function VehicleMiniWorkspaceClient({
       router.push('/workspace/owner?tab=vehicles');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to delete vehicle.');
+    }
+  };
+
+  const handleSyncSeatsToMatrix = async () => {
+    setIsSyncingSeats(true);
+    try {
+      const { data, error } = await supabase.rpc('sync_unbooked_schedules_to_vehicle_matrix', {
+        p_vehicle_listing_id: vehicle.id,
+      });
+      if (error) throw error;
+      const res = (data || {}) as { updated_count?: number; skipped_booked_count?: number };
+      const upd = Number(res.updated_count || 0);
+      const skip = Number(res.skipped_booked_count || 0);
+      toast.success(
+        `Synced ${upd} unbooked departure${upd === 1 ? '' : 's'}${skip > 0 ? ` (${skip} booked kept intact)` : ''}.`
+      );
+      await loadSnapshot();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to sync schedules.');
+    } finally {
+      setIsSyncingSeats(false);
+    }
+  };
+
+  const handleDefaultDriverChange = async (driverUserId: string) => {
+    setIsSavingDefaultDriver(true);
+    try {
+      const cleanId = driverUserId === '__owner__' || !driverUserId ? null : driverUserId;
+      const { error } = await supabase
+        .from('vehicle_listings')
+        .update({ default_driver_user_id: cleanId, updated_at: new Date().toISOString() })
+        .eq('id', vehicle.id);
+      if (error) throw error;
+      setVehMeta((prev) =>
+        prev ? { ...prev, default_driver_user_id: cleanId } : prev
+      );
+      toast.success(cleanId ? 'Updated default driver.' : 'Default driver set to Owner.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update default driver.');
+    } finally {
+      setIsSavingDefaultDriver(false);
+    }
+  };
+
+  const handleSaveCrewRole = async () => {
+    if (!crewRoleModal) return;
+    setIsSavingCrewRole(true);
+    try {
+      const { error } = await supabase.rpc('update_vehicle_crew_role', {
+        p_delegation_id: crewRoleModal.delegationId,
+        p_vehicle_crew_role: crewRoleModal.role,
+        p_set_as_default_driver: false,
+      });
+      if (error) throw error;
+      toast.success(`Updated ${crewRoleModal.name} to ${CREW_ROLE_LABELS[crewRoleModal.role]}.`);
+      setCrewRoleModal(null);
+      await loadSnapshot();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update crew role.');
+    } finally {
+      setIsSavingCrewRole(false);
+    }
+  };
+
+  const handleSetCrewDefaultDriver = async (delegationId: string, staffName: string) => {
+    try {
+      const { error } = await supabase.rpc('update_vehicle_crew_role', {
+        p_delegation_id: delegationId,
+        p_vehicle_crew_role: 'vehicle_driver',
+        p_set_as_default_driver: true,
+      });
+      if (error) throw error;
+      toast.success(`${staffName} set as Default Driver for this vehicle.`);
+      await loadSnapshot();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to set default driver.');
+    }
+  };
+
+  const handleRemoveCrewAccess = async (delegationId: string, staffName: string) => {
+    const ok = await confirm({
+      title: `Remove ${staffName}?`,
+      description: 'They will no longer be able to scan tickets or access this vehicle in Staff & Crew.',
+      confirmLabel: 'Remove Access',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    try {
+      const { error } = await supabase
+        .from('staff_delegations')
+        .update({ status: 'revoked' })
+        .eq('id', delegationId);
+      if (error) throw error;
+      toast.success(`Removed access for ${staffName}.`);
+      await loadSnapshot();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to remove crew member.');
     }
   };
 
@@ -701,6 +874,19 @@ export function VehicleMiniWorkspaceClient({
                             <p className="text-xs font-extrabold text-[var(--ps-text)] truncate">
                               {sc.route_name}
                             </p>
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[9.5px] font-extrabold capitalize ${
+                                sc.status === 'departed'
+                                  ? 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                                  : sc.status === 'boarding'
+                                    ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                                    : sc.status === 'completed'
+                                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                                      : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                              }`}
+                            >
+                              {sc.status}
+                            </span>
                           </div>
                           <p className="text-[11px] text-[var(--ps-text-muted)] tabular-nums">
                             {depTxt}
@@ -708,30 +894,33 @@ export function VehicleMiniWorkspaceClient({
                             <strong className="text-[var(--ps-text)]">
                               {sc.booked_count || 0}/{sc.total_seats} booked
                             </strong>
+                            {sc.driver_name ? ` · Driver: ${cleanCrewDisplayName(sc.driver_name)}` : ''}
                           </p>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <LiveTripBroadcastButton
-                            entityType="bus_schedule"
-                            entityId={sc.id}
-                            activeStage={sc.status === 'boarding' ? 'at_stop' : 'en_route'}
-                            labelStart="Start Broadcast"
-                            labelLive="Live · Stop"
-                          />
+                        <div className="grid grid-cols-3 gap-2 w-full sm:w-auto shrink-0">
+                          <div className="min-w-0 [&>*]:w-full [&>*]:justify-center">
+                            <LiveTripBroadcastButton
+                              entityType="bus_schedule"
+                              entityId={sc.id}
+                              activeStage={sc.status === 'boarding' ? 'at_stop' : 'en_route'}
+                              labelStart="Start Broadcast"
+                              labelLive="Live · Stop"
+                            />
+                          </div>
                           <button
                             type="button"
                             onClick={() => setActiveTab('ledger')}
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
                           >
-                            <QrCode className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                            <QrCode className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
                             <span>Scan QR</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setActiveTab('routes')}
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
                           >
-                            <Ticket className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                            <Ticket className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
                             <span>Walk-In</span>
                           </button>
                         </div>
@@ -801,16 +990,55 @@ export function VehicleMiniWorkspaceClient({
                       : 'No seat map saved yet — configure it in the Vehicle Editor.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  data-testid="veh-edit-seatmap-btn"
-                  onClick={() => openEditAtStep(3)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 text-xs font-extrabold text-[var(--btn-primary-fg)] cursor-pointer"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  <span>Edit Seat Map</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {seatCountFromMatrix > 20 && (
+                    <button
+                      type="button"
+                      data-testid="veh-seatmap-expand-toggle"
+                      onClick={() => setIsExpandedPreview((v) => !v)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                    >
+                      {isExpandedPreview ? (
+                        <Minimize2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isExpandedPreview ? 'Compact' : 'Expand Full Map'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="veh-edit-seatmap-btn"
+                    onClick={() => openEditAtStep(3)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 text-xs font-extrabold text-[var(--btn-primary-fg)] cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    <span>Edit Seat Map</span>
+                  </button>
+                </div>
               </div>
+
+              {driftedUnbookedCount > 0 && seatCountFromMatrix > 0 && (
+                <div
+                  data-testid="veh-seat-sync-banner"
+                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs"
+                >
+                  <p className="font-semibold text-[var(--ps-text)]">
+                    <strong>{driftedUnbookedCount}</strong> upcoming unbooked{' '}
+                    {driftedUnbookedCount === 1 ? 'departure still uses' : 'departures still use'} an old seat count.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isSyncingSeats}
+                    data-testid="veh-seat-sync-btn"
+                    onClick={() => void handleSyncSeatsToMatrix()}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3.5 text-xs font-extrabold text-[var(--btn-primary-fg)] cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSeats ? 'animate-spin' : ''}`} />
+                    <span>{isSyncingSeats ? 'Syncing…' : `Sync to ${seatCountFromMatrix} Seats`}</span>
+                  </button>
+                </div>
+              )}
 
               {physicalMatrix.length > 0 && (
                 <>
@@ -831,7 +1059,13 @@ export function VehicleMiniWorkspaceClient({
                       );
                     })}
                   </div>
-                  <div className="overflow-x-auto rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3">
+                  <div
+                    className={`overflow-x-auto rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3 overscroll-contain ${
+                      seatCountFromMatrix > 20 && !isExpandedPreview
+                        ? 'max-h-[340px] overflow-y-auto'
+                        : ''
+                    }`}
+                  >
                     <div
                       className="grid gap-1.5 min-w-fit"
                       style={{
@@ -845,10 +1079,9 @@ export function VehicleMiniWorkspaceClient({
                             return (
                               <div
                                 key={`${r}-${c}`}
-                                className="min-h-[48px] rounded-xl border border-dashed border-[var(--ps-border)]/60 bg-[var(--ps-surface)]/40 flex items-center justify-center text-[9px] text-[var(--ps-text-muted)]"
-                              >
-                                Aisle
-                              </div>
+                                aria-label="Aisle"
+                                className="min-h-[48px] rounded-xl border border-dashed border-[var(--ps-border)]/45 bg-[var(--ps-surface)]/20"
+                              />
                             );
                           }
                           if (cell.cell_type === 'driver') {
@@ -886,6 +1119,41 @@ export function VehicleMiniWorkspaceClient({
             </div>
 
             <div className="space-y-4">
+              {/* Default Driver Selector */}
+              <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-2.5">
+                <h3 className="text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
+                  <UserCheck className="h-4 w-4 text-[var(--ps-accent)]" />
+                  <span>Default Driver</span>
+                </h3>
+                <p className="text-[11px] text-[var(--ps-text-muted)]">
+                  Auto-assigned to newly published trips for this vehicle.
+                </p>
+                <CustomSelectModal
+                  label="Default Driver"
+                  hideLabel
+                  value={vehMeta?.default_driver_user_id || '__owner__'}
+                  onChange={(val) => void handleDefaultDriverChange(val)}
+                  disabled={isSavingDefaultDriver}
+                  testId="veh-default-driver-select"
+                  options={[
+                    {
+                      value: '__owner__',
+                      label: 'Owner (You)',
+                      description: 'Primary vehicle owner account',
+                    },
+                    ...staffRows
+                      .filter((s) => Boolean(s.staff_id))
+                      .map((s) => ({
+                        value: String(s.staff_id),
+                        label: cleanCrewDisplayName(s.staff_name || s.staff_email),
+                        description:
+                          CREW_ROLE_LABELS[(s.vehicle_crew_role as VehicleCrewRole) || 'vehicle_driver'] ||
+                          'Vehicle Crew',
+                      })),
+                  ]}
+                />
+              </div>
+
               {/* Stand & Counter Link — NO duplicate QR Card */}
               <div className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 space-y-3">
                 <h3 className="text-sm font-extrabold text-[var(--ps-text)]">
@@ -957,15 +1225,28 @@ export function VehicleMiniWorkspaceClient({
                     {photoCount} {photoCount === 1 ? 'photo' : 'photos'} · {tour360Count} 360°{' '}
                     {tour360Count === 1 ? 'tour' : 'tours'}
                   </p>
-                  <button
-                    type="button"
-                    data-testid="veh-edit-media-btn"
-                    onClick={() => openEditAtStep(4)}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-                  >
-                    <Edit3 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
-                    <span>Edit Media &amp; Features</span>
-                  </button>
+                  <div className={`grid gap-2 ${tour360Count > 0 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                    {tour360Count > 0 && (
+                      <button
+                        type="button"
+                        data-testid="veh-preview-360-btn"
+                        onClick={() => setPreview360Open(true)}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--btn-primary-bg)] px-3 text-xs font-extrabold text-[var(--btn-primary-fg)] cursor-pointer"
+                      >
+                        <Compass className="h-3.5 w-3.5" />
+                        <span>Preview 360°</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="veh-edit-media-btn"
+                      onClick={() => openEditAtStep(4)}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
+                    >
+                      <Edit3 className="h-3.5 w-3.5 text-[var(--ps-accent)]" />
+                      <span>Edit Media</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1204,26 +1485,83 @@ export function VehicleMiniWorkspaceClient({
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {staffRows.map((s) => (
-                    <div
-                      key={s.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-[var(--ps-text)] truncate">
-                          {s.staff_name || s.staff_email || 'Team Member'}
-                        </p>
-                        {s.staff_email && (
-                          <p className="text-[10.5px] text-[var(--ps-text-muted)] truncate">
-                            {s.staff_email}
-                          </p>
-                        )}
+                  {staffRows.map((s) => {
+                    const displayName = cleanCrewDisplayName(s.staff_name || s.staff_email);
+                    const crewRole = (
+                      s.vehicle_crew_role === 'conductor' ||
+                      s.vehicle_crew_role === 'station_manager' ||
+                      s.vehicle_crew_role === 'vehicle_driver'
+                        ? s.vehicle_crew_role
+                        : 'vehicle_driver'
+                    ) as VehicleCrewRole;
+                    const isDefaultDriver =
+                      Boolean(s.staff_id) && vehMeta?.default_driver_user_id === s.staff_id;
+                    return (
+                      <div
+                        key={s.id}
+                        data-testid={`veh-crew-card-${s.id}`}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-bold text-[var(--ps-text)] truncate">
+                              {displayName}
+                            </p>
+                            {isDefaultDriver && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full border border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[var(--ps-accent)]">
+                                Default Driver
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
+                              <ShieldCheck className="h-3 w-3 text-[var(--ps-accent)]" />
+                              {CREW_ROLE_LABELS[crewRole]}
+                            </span>
+                            <span className="text-[10px] font-semibold capitalize text-[var(--ps-text-muted)]">
+                              {s.status}
+                            </span>
+                          </div>
+                        </div>
+                        <ActionMenuDropdown
+                          showDotsOnly
+                          align="right"
+                          testId={`crew-actions-${s.id}`}
+                          items={[
+                            {
+                              id: 'change-role',
+                              label: 'Change Crew Role',
+                              icon: <Users className="h-4 w-4" />,
+                              onClick: () =>
+                                setCrewRoleModal({
+                                  delegationId: s.id,
+                                  name: displayName,
+                                  role: crewRole,
+                                }),
+                            },
+                            ...(s.staff_id && !isDefaultDriver
+                              ? [
+                                  {
+                                    id: 'set-default-driver',
+                                    label: 'Set as Default Driver',
+                                    icon: <UserCheck className="h-4 w-4" />,
+                                    onClick: () =>
+                                      void handleSetCrewDefaultDriver(s.id, displayName),
+                                  },
+                                ]
+                              : []),
+                            {
+                              id: 'remove-access',
+                              label: 'Remove Access',
+                              icon: <Trash2 className="h-4 w-4" />,
+                              variant: 'danger' as const,
+                              onClick: () => void handleRemoveCrewAccess(s.id, displayName),
+                            },
+                          ]}
+                        />
                       </div>
-                      <span className="rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 py-0.5 text-[10px] font-bold capitalize text-[var(--ps-text-muted)] shrink-0">
-                        {s.status}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1247,6 +1585,135 @@ export function VehicleMiniWorkspaceClient({
           />
         </div>
       )}
+
+      {/* v43d: Interactive 360° Preview Modal */}
+      {isHydrated &&
+        createPortal(
+          <AnimatePresence>
+            {preview360Open && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-[116] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6 overscroll-none"
+                role="dialog"
+                aria-modal="true"
+                aria-label="360° Cabin Preview"
+                data-testid="veh-360-preview-modal"
+                onClick={() => setPreview360Open(false)}
+              >
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.97 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.97 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-4xl max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-surface)] p-4 shadow-2xl space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-extrabold text-[var(--ps-text)] flex items-center gap-1.5">
+                      <Compass className="h-4 w-4 text-[var(--ps-accent)]" />
+                      <span>{vehicle.title} — 360° Cabin Preview</span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setPreview360Open(false)}
+                      aria-label="Close 360 preview"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <Panorama360Viewer
+                    listingTitle={vehicle.title}
+                    scenes={(() => {
+                      const out: PublicPanorama360Scene[] = [];
+                      const rawArr = Array.isArray(vehMeta?.panorama_360_urls)
+                        ? vehMeta.panorama_360_urls
+                        : [];
+                      rawArr.forEach((item, idx) => {
+                        if (typeof item === 'string' && item.trim()) {
+                          out.push({ id: `scene-${idx}`, label: `View ${idx + 1}`, url: item.trim() });
+                        } else if (item && typeof item === 'object') {
+                          const o = item as Record<string, unknown>;
+                          const url = String(o.url || o.image_url || '').trim();
+                          if (url) {
+                            out.push({
+                              id: String(o.id || `scene-${idx}`),
+                              label: String(o.label || o.name || `View ${idx + 1}`),
+                              url,
+                            });
+                          }
+                        }
+                      });
+                      if (out.length === 0 && vehMeta?.panorama_url) {
+                        out.push({ id: 'primary', label: 'Cabin 360°', url: vehMeta.panorama_url });
+                      }
+                      return out;
+                    })()}
+                  />
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* v43d: Change Vehicle Crew Role Modal */}
+      <FormModal
+        isOpen={Boolean(crewRoleModal)}
+        onClose={() => setCrewRoleModal(null)}
+        title="Change Crew Role"
+        subtitle={crewRoleModal?.name || ''}
+        submitLabel={isSavingCrewRole ? 'Saving...' : 'Save Role'}
+        isSubmitting={isSavingCrewRole}
+        isDirty={Boolean(crewRoleModal)}
+        isValid={Boolean(crewRoleModal)}
+        maxWidthClassName="max-w-sm"
+        onSubmit={() => void handleSaveCrewRole()}
+      >
+        {crewRoleModal && (
+          <div className="space-y-2 text-xs">
+            {(
+              [
+                {
+                  id: 'vehicle_driver',
+                  label: 'Bus / Vehicle Driver',
+                  desc: 'Can broadcast live GPS, update trip status, scan boarding QRs & view custom pickup/drop pins.',
+                },
+                {
+                  id: 'conductor',
+                  label: 'Conductor',
+                  desc: 'Assists with boarding scans and passenger manifest checks on assigned departures.',
+                },
+                {
+                  id: 'station_manager',
+                  label: 'Station Manager',
+                  desc: 'Manages walk-in counter tickets, holds & dispatch coordination.',
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`crew-role-opt-${opt.id}`}
+                onClick={() =>
+                  setCrewRoleModal((prev) => (prev ? { ...prev, role: opt.id } : prev))
+                }
+                className={`w-full rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                  crewRoleModal.role === opt.id
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)]/10 text-[var(--ps-text)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text)]'
+                }`}
+              >
+                <span className="block font-extrabold">{opt.label}</span>
+                <span className="block mt-0.5 text-[11px] text-[var(--ps-text-muted)]">
+                  {opt.desc}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </FormModal>
 
       <TicketStubPrintModal
         open={Boolean(stubTicket)}

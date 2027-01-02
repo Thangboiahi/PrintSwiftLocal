@@ -147,9 +147,11 @@ export function PartnerVehiclesBoard({
             .in('origin_counter_listing_id', counterListingIds)
             .eq('is_active', true)
         : Promise.resolve({ data: [] }),
-      supabase.rpc('get_counter_cash_summary', {
-        p_counter_listing_id: hasCounters ? counterListingIds[0] : null,
-      }),
+      !isStaffMode
+        ? supabase.rpc('get_counter_cash_summary', {
+            p_counter_listing_id: hasCounters ? counterListingIds[0] : null,
+          })
+        : Promise.resolve({ data: null, error: null }),
       hasCounters
         ? (() => {
             const todayStart = new Date();

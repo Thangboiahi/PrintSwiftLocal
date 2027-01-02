@@ -56,6 +56,7 @@ import { emitBadgesRefresh } from '@/lib/badges/badge-bus';
 import { useToastNotice } from '@/lib/hooks/useToastNotice';
 import { EventGateVolunteerManager } from '@/components/events/EventGateVolunteerManager';
 import { PartnerVehiclesBoard } from '@/components/vehicles/PartnerVehiclesBoard';
+import { MyAssignedTripsDesk } from '@/components/workspaces/staff/MyAssignedTripsDesk';
 
 const StaffSubTabSkeleton = () => (
   <div className="space-y-3 py-2">
@@ -1102,6 +1103,15 @@ export function StaffWorkspace({ onOpenListingOnMap }: StaffWorkspaceProps) {
         {/* OVERVIEW TAB: Assignment Summary, Granted Permissions, Quick Desk Launchers & Clean Exit Flow */}
         {resolvedActiveTab === 'overview' && (
           <div className="space-y-4">
+            {/* v43d: Assigned Vehicle Driver Trip Desk */}
+            {syncedAuthUser?.id && (
+              <MyAssignedTripsDesk
+                userId={syncedAuthUser.id}
+                delegatedVehicleIds={assignments
+                  .map((a) => a.vehicleListingId)
+                  .filter((id): id is string => Boolean(id))}
+              />
+            )}
             {/* v41d: Delegated Event Gate Check-In & Partner Counter Departures */}
             <EventGateVolunteerManager mode="gate" />
             {activeAssignment?.listingId && (

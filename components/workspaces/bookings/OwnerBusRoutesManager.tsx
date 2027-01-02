@@ -288,8 +288,19 @@ export function OwnerBusRoutesManager({
     total_seats: number;
   } | null>(null);
   const [ownerVehicles, setOwnerVehicles] = useState<
-    Array<{ id: string; title: string; vehicle_reg_no: string | null; total_seats: number; seat_matrix_json: SeatMatrixCell[] }>
+    Array<{
+      id: string;
+      title: string;
+      vehicle_reg_no: string | null;
+      total_seats: number;
+      seat_matrix_rows: number;
+      seat_matrix_cols: number;
+      seat_matrix_json: SeatMatrixCell[];
+      default_driver_user_id: string | null;
+    }>
   >([]);
+  const [allRouteAssignments, setAllRouteAssignments] = useState<VehicleRouteAssignmentRecord[]>([]);
+  const [routePreviewVehicleId, setRoutePreviewVehicleId] = useState('');
   const [libraryRoutes, setLibraryRoutes] = useState<BusRouteRecord[]>([]);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [assignSelectedRouteId, setAssignSelectedRouteId] = useState('');
@@ -302,11 +313,16 @@ export function OwnerBusRoutesManager({
   const [overrideDurationMins, setOverrideDurationMins] = useState('');
   const [overrideTierFares, setOverrideTierFares] = useState<TierFaresMap>({});
   const [overrideSeatPrices, setOverrideSeatPrices] = useState<Record<string, number>>({});
+  const [overrideDefaultBlockedSeats, setOverrideDefaultBlockedSeats] = useState<string[]>([]);
   const [isSavingOverride, setIsSavingOverride] = useState(false);
   const [swapModalSchedule, setSwapModalSchedule] = useState<BusScheduleRecord | null>(null);
   const [swapTargetVehicleId, setSwapTargetVehicleId] = useState('');
   const [swapScope, setSwapScope] = useState<'single' | 'future_series'>('single');
   const [isSwappingVehicle, setIsSwappingVehicle] = useState(false);
+  const [driverModalSchedule, setDriverModalSchedule] = useState<BusScheduleRecord | null>(null);
+  const [driverTargetUserId, setDriverTargetUserId] = useState('');
+  const [driverScope, setDriverScope] = useState<'single' | 'future_series'>('single');
+  const [isAssigningDriver, setIsAssigningDriver] = useState(false);
   const [delegatedDrivers, setDelegatedDrivers] = useState<DelegatedDriverOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [migrationMissing, setMigrationMissing] = useState(false);
@@ -583,7 +599,7 @@ export function OwnerBusRoutesManager({
         vehicleListingId || listingId
           ? supabase
               .from('staff_delegations')
-              .select('staff_id, staff_name, staff_email, status')
+              .select('staff_id, staff_name, staff_email, status, vehicle_crew_role')
               .eq(vehicleListingId ? 'vehicle_listing_id' : 'listing_id', vehicleListingId || listingId || '')
               .in('status', ['active', 'accepted'])
           : Promise.resolve({ data: [] }),
@@ -597,15 +613,24 @@ export function OwnerBusRoutesManager({
       ]);
 
       const delegRows = Array.isArray(delegRes?.data)
-        ? (delegRes.data as Array<{ staff_id?: string | null; staff_name?: string | null; staff_email?: string | null }>)
+        ? (delegRes.data as Array<{
+            staff_id?: string | null;
+            staff_name?: string | null;
+            staff_email?: string | null;
+            vehicle_crew_role?: string | null;
+          }>)
         : [];
       setDelegatedDrivers(
         delegRows
           .filter((d) => Boolean(d.staff_id))
           .map((d) => ({
             id: String(d.staff_id),
-            name: String(d.staff_name || d.staff_email || 'Assigned Staff'),
+            name: String(d.staff_name || d.staff_email || 'Assigned Crew').replace(
+              /\s*\(Shop Cashier\)\s*/gi,
+              ''
+            ).trim() || 'Assigned Crew',
             email: d.staff_email ? String(d.staff_email) : null,
+            role: d.vehicle_crew_role ? String(d.vehicle_crew_role) : null,
           }))
       );
 
@@ -665,18 +690,20 @@ export function OwnerBusRoutesManager({
             .order('created_at', { ascending: false }),
           supabase
             .from('vehicle_route_assignments')
-            .select('route_id, vehicle_listing_id')
+            .select('*')
             .eq('owner_id', resolvedOwnerId)
             .eq('is_active', true),
           supabase
             .from('vehicle_listings')
-            .select('id, title, vehicle_reg_no, total_seats, seat_matrix_json')
+            .select('id, title, vehicle_reg_no, total_seats, seat_matrix_rows, seat_matrix_cols, seat_matrix_json, default_driver_user_id')
             .eq('owner_id', resolvedOwnerId)
             .order('title', { ascending: true }),
         ]);
 
         if (Array.isArray(allOwnerAssignRes?.data)) {
-          for (const row of allOwnerAssignRes.data as Array<{ route_id: string }>) {
+          const allAssignRows = allOwnerAssignRes.data as unknown as VehicleRouteAssignmentRecord[];
+          setAllRouteAssignments(allAssignRows);
+          for (const row of allAssignRows) {
             const rid = String(row.route_id);
             sharedCountMap.set(rid, (sharedCountMap.get(rid) || 0) + 1);
           }
@@ -688,7 +715,10 @@ export function OwnerBusRoutesManager({
               title: String(v.title || 'Vehicle'),
               vehicle_reg_no: v.vehicle_reg_no ? String(v.vehicle_reg_no) : null,
               total_seats: Number(v.total_seats || 0),
+              seat_matrix_rows: Number(v.seat_matrix_rows || 0),
+              seat_matrix_cols: Number(v.seat_matrix_cols || 0),
               seat_matrix_json: normalizeSeatMatrix(v.seat_matrix_json, 0),
+              default_driver_user_id: v.default_driver_user_id ? String(v.default_driver_user_id) : null,
             }))
           );
         }
@@ -1286,6 +1316,11 @@ export function OwnerBusRoutesManager({
         ? { ...rt.assignment.seat_price_overrides_json }
         : {}
     );
+    setOverrideDefaultBlockedSeats(
+      Array.isArray(rt.assignment?.default_blocked_seats)
+        ? [...rt.assignment.default_blocked_seats]
+        : []
+    );
   };
 
   const handleSaveVehicleOverride = async () => {
@@ -1309,6 +1344,13 @@ export function OwnerBusRoutesManager({
         p_overrides: overrides,
       });
       if (error) throw error;
+      // v43d: persist per-assignment default_blocked_seats
+      const { error: blockErr } = await supabase
+        .from('vehicle_route_assignments')
+        .update({ default_blocked_seats: overrideDefaultBlockedSeats })
+        .eq('vehicle_listing_id', vehicleListingId)
+        .eq('route_id', overrideModalRoute.id);
+      if (blockErr) throw blockErr;
       emitNotice('success', `Saved vehicle overrides for ${overrideModalRoute.route_name}.`);
       setOverrideModalRoute(null);
       await loadBusOperations();
@@ -1316,6 +1358,35 @@ export function OwnerBusRoutesManager({
       emitNotice('error', err instanceof Error ? err.message : 'Unable to save overrides.');
     } finally {
       setIsSavingOverride(false);
+    }
+  };
+
+  const handleAssignScheduleDriver = async () => {
+    if (!driverModalSchedule || !driverTargetUserId) {
+      toast.error('Select a driver.');
+      return;
+    }
+    setIsAssigningDriver(true);
+    try {
+      const { data, error } = await supabase.rpc('assign_bus_schedule_driver', {
+        p_schedule_id: driverModalSchedule.id,
+        p_driver_user_id: driverTargetUserId,
+        p_scope: driverScope,
+      });
+      if (error) throw error;
+      const res = (data || {}) as { updated_count?: number; driver_name?: string };
+      const cnt = Number(res.updated_count || 1);
+      emitNotice(
+        'success',
+        `Assigned ${res.driver_name || 'driver'} to ${cnt} departure${cnt === 1 ? '' : 's'}.`
+      );
+      setDriverModalSchedule(null);
+      setDriverTargetUserId('');
+      await loadBusOperations();
+    } catch (err) {
+      emitNotice('error', err instanceof Error ? err.message : 'Unable to assign driver.');
+    } finally {
+      setIsAssigningDriver(false);
     }
   };
 
@@ -3588,7 +3659,23 @@ export function OwnerBusRoutesManager({
                       {/* Row 3: Corridor origin → destination (zero trailing middle dots) */}
                       <p className="text-[11px] text-[var(--ps-text-muted)] truncate min-w-0">
                         {sc.route?.origin_city || 'Lamka'} → {sc.route?.destination_city || 'Destination'}
+                        {sc.driver_name ? ` · Driver: ${String(sc.driver_name).replace(/\s*\(Shop Cashier\)\s*/gi, '').trim()}` : ''}
                       </p>
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide shrink-0 ${
+                          sc.status === 'departed'
+                            ? 'border-[var(--ps-accent)]/40 bg-[var(--ps-accent)]/12 text-[var(--ps-accent)]'
+                            : sc.status === 'boarding'
+                              ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                              : sc.status === 'completed'
+                                ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                                : sc.status === 'cancelled'
+                                  ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface-alt)] text-[var(--ps-text-muted)]'
+                        }`}
+                      >
+                        {sc.status}
+                      </span>
                     </button>
 
                     {/* Right Quick Controls: Walk-In + ••• */}
@@ -3613,6 +3700,25 @@ export function OwnerBusRoutesManager({
                             icon: <Lock className="h-4 w-4" />,
                             onClick: () => void openCounterSeatModal(sc, 'block'),
                           },
+                          ...(!isStaffMode
+                            ? [
+                                {
+                                  id: 'assign-driver',
+                                  label: 'Assign / Swap Driver',
+                                  description: 'Assign owner or active crew to this trip or series',
+                                  icon: <Users className="h-4 w-4" />,
+                                  onClick: () => {
+                                    setDriverModalSchedule(sc);
+                                    setDriverTargetUserId(
+                                      sc.driver_user_id ||
+                                        parentVehicle?.owner_id ||
+                                        ''
+                                    );
+                                    setDriverScope('single');
+                                  },
+                                },
+                              ]
+                            : []),
                           {
                             id: 'extend-series',
                             label: 'Extend Series (+Return)',
@@ -4308,16 +4414,19 @@ export function OwnerBusRoutesManager({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={handleSwapOriginDest}
-                aria-label="Swap Origin and Destination"
-                title="Swap Origin and Destination"
-                data-testid="route-swap-btn"
-                className="inline-flex h-11 w-full sm:w-11 items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer"
-              >
-                <ArrowLeftRight className="h-4 w-4" />
-              </button>
+              <div className="flex justify-center sm:pb-0.5">
+                <button
+                  type="button"
+                  onClick={handleSwapOriginDest}
+                  aria-label="Swap Origin and Destination"
+                  title="Swap Origin and Destination"
+                  data-testid="route-swap-btn"
+                  className="inline-flex h-10 sm:h-11 items-center justify-center gap-1.5 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3.5 sm:px-0 sm:w-11 text-[11px] font-bold text-[var(--ps-text)] shadow-xs hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] cursor-pointer transition-colors"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span className="sm:hidden">Swap</span>
+                </button>
+              </div>
 
               <div>
                 <CustomSelectModal
@@ -5225,57 +5334,160 @@ export function OwnerBusRoutesManager({
                 )}
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {seatConfigMode === 'inherit_vehicle' && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 px-3 py-2 text-[11px]">
-                    <span className="text-[var(--ps-text)]">
-                      Using <strong>{parentVehicle?.title}</strong> seat map. Adjust fares anytime below.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleApplyRouteBaseFareToSeats}
-                      className="rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)] cursor-pointer"
-                    >
-                      ₹ Apply Base Fare (₹{routeForm.base_fare_inr || 0})
-                    </button>
-                  </div>
-                )}
+              (() => {
+                const assignedForRoute = editingRouteId
+                  ? allRouteAssignments
+                      .filter((a) => a.route_id === editingRouteId && a.is_active)
+                      .map((a) => ({
+                        assignment: a,
+                        vehicle: ownerVehicles.find((v) => v.id === a.vehicle_listing_id) || null,
+                      }))
+                      .filter((x) => Boolean(x.vehicle))
+                  : [];
+                const activePreviewEntry =
+                  assignedForRoute.find((x) => x.vehicle?.id === routePreviewVehicleId) ||
+                  assignedForRoute.find((x) => x.vehicle?.id === parentVehicle?.id) ||
+                  assignedForRoute[0] ||
+                  null;
+                const previewVeh = activePreviewEntry?.vehicle || parentVehicle;
+                const previewAssign = activePreviewEntry?.assignment || null;
 
-                <SeatMatrixBuilder
-                  mode="route_pricing"
-                  pricingMode="per_seat"
-                  onPricingModeChange={() => {}}
-                  rows={
-                    parentVehicle?.seat_matrix_rows && parentVehicle.seat_matrix_rows > 0
-                      ? parentVehicle.seat_matrix_rows
-                      : routeForm.seat_matrix_rows
+                const handleSaveRoutePreviewBlockedSeats = async (nextBlocked: string[]) => {
+                  if (!previewAssign || !editingRouteId || !previewVeh) return;
+                  setAllRouteAssignments((prev) =>
+                    prev.map((a) =>
+                      a.id === previewAssign.id
+                        ? { ...a, default_blocked_seats: nextBlocked }
+                        : a
+                    )
+                  );
+                  const { error } = await supabase
+                    .from('vehicle_route_assignments')
+                    .update({ default_blocked_seats: nextBlocked })
+                    .eq('id', previewAssign.id);
+                  if (error) {
+                    emitNotice('error', error.message || 'Unable to update default seat holds.');
+                  } else {
+                    emitNotice(
+                      'success',
+                      nextBlocked.length > 0
+                        ? `Updated default holds (${nextBlocked.join(', ')}) for ${previewVeh.title}.`
+                        : `Cleared default seat holds for ${previewVeh.title}.`
+                    );
                   }
-                  cols={
-                    parentVehicle?.seat_matrix_cols && parentVehicle.seat_matrix_cols > 0
-                      ? parentVehicle.seat_matrix_cols
-                      : routeForm.seat_matrix_cols
+                };
+
+                const handleSaveRoutePreviewSeatOverrides = async (
+                  nextOverrides: Record<string, number>
+                ) => {
+                  if (!previewAssign) return;
+                  setAllRouteAssignments((prev) =>
+                    prev.map((a) =>
+                      a.id === previewAssign.id
+                        ? { ...a, seat_price_overrides_json: nextOverrides }
+                        : a
+                    )
+                  );
+                  const { error } = await supabase
+                    .from('vehicle_route_assignments')
+                    .update({ seat_price_overrides_json: nextOverrides })
+                    .eq('id', previewAssign.id);
+                  if (error) {
+                    emitNotice('error', error.message || 'Unable to save seat price override.');
                   }
-                  cells={
-                    parentVehicle?.seat_matrix_json && parentVehicle.seat_matrix_json.length > 0
-                      ? parentVehicle.seat_matrix_json
-                      : routeForm.seat_matrix_json
-                  }
-                  baseFareInr={Number(routeForm.base_fare_inr || 0)}
-                  tierFares={routeForm.tier_fares_json}
-                  onTierFaresChange={(nextTiers) =>
-                    setRouteForm((p) => ({ ...p, tier_fares_json: nextTiers }))
-                  }
-                  vehicleLabel={parentVehicle?.title || listingTitle}
-                  canUseSeatBuilder={effectiveSeatBuilderEnabled}
-                  hideModeSwitcher
-                  externalError={
-                    routeMatrixDupes.length > 0
-                      ? `Duplicate seat name(s): ${routeMatrixDupes.join(', ')}`
-                      : showRouteFieldError('seats', 'seatMatrix')
-                  }
-                  onMatrixChange={() => {}}
-                />
-              </div>
+                };
+
+                return (
+                  <div className="space-y-2.5">
+                    {assignedForRoute.length >= 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5" data-testid="route-step3-vehicle-switcher">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)] mr-1">
+                          Preview Vehicle:
+                        </span>
+                        {assignedForRoute.map(({ vehicle: v }) => {
+                          if (!v) return null;
+                          const active = previewVeh?.id === v.id;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              data-testid={`route-preview-veh-${v.id}`}
+                              onClick={() => setRoutePreviewVehicleId(v.id)}
+                              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold cursor-pointer transition-colors ${
+                                active
+                                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                                  : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)] hover:border-[var(--ps-accent)]'
+                              }`}
+                            >
+                              <span>{v.title}</span>
+                              <span className="font-mono text-[10px] opacity-80">({v.total_seats})</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {seatConfigMode === 'inherit_vehicle' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/6 px-3 py-2 text-[11px]">
+                        <span className="text-[var(--ps-text)]">
+                          Using <strong>{previewVeh?.title || 'assigned vehicle'}</strong> seat map. Adjust tier fares, overrides &amp; holds below.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleApplyRouteBaseFareToSeats}
+                          className="rounded-lg bg-[var(--ps-accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--ps-accent-fg)] cursor-pointer"
+                        >
+                          ₹ Apply Base Fare (₹{routeForm.base_fare_inr || 0})
+                        </button>
+                      </div>
+                    )}
+
+                    <SeatMatrixBuilder
+                      mode="route_pricing"
+                      pricingMode="per_seat"
+                      onPricingModeChange={() => {}}
+                      rows={
+                        previewVeh?.seat_matrix_rows && previewVeh.seat_matrix_rows > 0
+                          ? previewVeh.seat_matrix_rows
+                          : routeForm.seat_matrix_rows
+                      }
+                      cols={
+                        previewVeh?.seat_matrix_cols && previewVeh.seat_matrix_cols > 0
+                          ? previewVeh.seat_matrix_cols
+                          : routeForm.seat_matrix_cols
+                      }
+                      cells={
+                        previewVeh?.seat_matrix_json && previewVeh.seat_matrix_json.length > 0
+                          ? previewVeh.seat_matrix_json
+                          : routeForm.seat_matrix_json
+                      }
+                      baseFareInr={Number(routeForm.base_fare_inr || 0)}
+                      tierFares={routeForm.tier_fares_json}
+                      assignmentTierFares={previewAssign?.tier_fares_override_json}
+                      seatPriceOverrides={previewAssign?.seat_price_overrides_json}
+                      onSeatPriceOverridesChange={
+                        previewAssign ? (next) => void handleSaveRoutePreviewSeatOverrides(next) : undefined
+                      }
+                      defaultBlockedSeats={previewAssign?.default_blocked_seats || []}
+                      onDefaultBlockedSeatsChange={
+                        previewAssign ? (next) => void handleSaveRoutePreviewBlockedSeats(next) : undefined
+                      }
+                      onTierFaresChange={(nextTiers) =>
+                        setRouteForm((p) => ({ ...p, tier_fares_json: nextTiers }))
+                      }
+                      vehicleLabel={previewVeh?.title || listingTitle}
+                      canUseSeatBuilder={effectiveSeatBuilderEnabled}
+                      hideModeSwitcher
+                      externalError={
+                        routeMatrixDupes.length > 0
+                          ? `Duplicate seat name(s): ${routeMatrixDupes.join(', ')}`
+                          : showRouteFieldError('seats', 'seatMatrix')
+                      }
+                      onMatrixChange={() => {}}
+                    />
+                  </div>
+                );
+              })()
             )}
           </div>
         )}
@@ -5806,7 +6018,7 @@ export function OwnerBusRoutesManager({
                 .map((lr) => ({
                   value: lr.id,
                   label: lr.route_name,
-                  subtitle: `${lr.origin_city} → ${lr.destination_city} · ₹${lr.base_fare_inr}${lr.return_route_id ? ' · Has linked return' : ''}`,
+                  description: `${lr.origin_city} → ${lr.destination_city} · ₹${lr.base_fare_inr}${lr.return_route_id ? ' · Has linked return' : ''}`,
                 }))}
             />
             {libraryRoutes.filter((lr) => !routes.some((r) => r.id === lr.id)).length === 0 && (
@@ -5937,6 +6149,8 @@ export function OwnerBusRoutesManager({
               onTierFaresChange={setOverrideTierFares}
               seatPriceOverrides={overrideSeatPrices}
               onSeatPriceOverridesChange={setOverrideSeatPrices}
+              defaultBlockedSeats={overrideDefaultBlockedSeats}
+              onDefaultBlockedSeatsChange={setOverrideDefaultBlockedSeats}
               vehicleLabel={parentVehicle?.title || listingTitle}
               canUseSeatBuilder={true}
               hideModeSwitcher
@@ -5981,7 +6195,7 @@ export function OwnerBusRoutesManager({
                   .map((v) => ({
                     value: v.id,
                     label: v.title,
-                    subtitle: `${v.vehicle_reg_no || 'No reg'} · ${v.total_seats} seats`,
+                    description: `${v.vehicle_reg_no || 'No reg'} · ${v.total_seats} seats`,
                   }))}
               />
             </div>
@@ -6000,6 +6214,90 @@ export function OwnerBusRoutesManager({
                     onClick={() => setSwapScope(opt.id)}
                     className={`min-h-[44px] rounded-xl border px-3 text-xs font-bold cursor-pointer ${
                       swapScope === opt.id
+                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                        : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </FormModal>
+
+      {/* v43d: Assign / Swap Driver Modal */}
+      <FormModal
+        isOpen={Boolean(driverModalSchedule)}
+        onClose={() => setDriverModalSchedule(null)}
+        title="Assign / Swap Driver"
+        subtitle={
+          driverModalSchedule
+            ? `${driverModalSchedule.travel_date} · ${formatClockTime12h(driverModalSchedule.departure_time)}`
+            : ''
+        }
+        submitLabel={isAssigningDriver ? 'Saving...' : 'Assign Driver'}
+        isSubmitting={isAssigningDriver}
+        isDirty={Boolean(driverTargetUserId)}
+        isValid={Boolean(driverTargetUserId)}
+        maxWidthClassName="max-w-md"
+        onSubmit={() => void handleAssignScheduleDriver()}
+      >
+        {driverModalSchedule && (
+          <div className="space-y-3 text-xs">
+            <p className="text-[var(--ps-text-muted)]">
+              The assigned driver gets trip access in <strong>Staff &amp; Crew → My Assigned Trips</strong> to broadcast live GPS, update trip status, and scan boarding QRs.
+            </p>
+            <div>
+              <CustomSelectModal
+                label="Select Driver *"
+                value={driverTargetUserId}
+                onChange={setDriverTargetUserId}
+                testId="assign-driver-select"
+                options={[
+                  ...(parentVehicle?.owner_id
+                    ? [
+                        {
+                          value: parentVehicle.owner_id,
+                          label: 'Owner (Self)',
+                          description: 'Primary vehicle owner account',
+                        },
+                      ]
+                    : []),
+                  ...delegatedDrivers
+                    .filter((d) => d.id !== parentVehicle?.owner_id)
+                    .map((d) => ({
+                      value: d.id,
+                      label: d.name,
+                      description:
+                        d.role === 'vehicle_driver'
+                          ? 'Bus / Vehicle Driver'
+                          : d.role === 'conductor'
+                            ? 'Conductor'
+                            : d.role === 'station_manager'
+                              ? 'Station Manager'
+                              : d.email || 'Active Crew',
+                    })),
+                ]}
+              />
+            </div>
+
+            {driverModalSchedule.schedule_group_id && (
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'single', label: 'Only this trip' },
+                    { id: 'future_series', label: 'This & future in series' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`assign-driver-scope-${opt.id}`}
+                    onClick={() => setDriverScope(opt.id)}
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+                      driverScope === opt.id
                         ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
                         : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-text)]'
                     }`}

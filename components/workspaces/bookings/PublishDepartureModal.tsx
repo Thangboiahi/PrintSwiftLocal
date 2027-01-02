@@ -45,6 +45,7 @@ export interface DelegatedDriverOption {
   id: string;
   name: string;
   email?: string | null;
+  role?: string | null;
 }
 
 export interface PublishDepartureModalProps {
@@ -732,6 +733,10 @@ export function PublishDepartureModal({
             p_custom_dropoff_enabled:
               selectedRoute.custom_dropoff_enabled && pauseDropoffForBatch ? false : null,
             p_vehicle_listing_id: vehicleListingId || selectedRoute.vehicle_listing_id || null,
+            p_driver_user_id:
+              selectedDriverId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedDriverId)
+                ? selectedDriverId
+                : null,
           });
           if (error) throw error;
           const r = (data || {}) as Record<string, number>;
@@ -772,6 +777,10 @@ export function PublishDepartureModal({
           p_custom_dropoff_enabled:
             selectedRoute.custom_dropoff_enabled && pauseDropoffForBatch ? false : null,
           p_vehicle_listing_id: vehicleListingId || selectedRoute.vehicle_listing_id || null,
+          p_driver_user_id:
+            selectedDriverId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedDriverId)
+              ? selectedDriverId
+              : null,
         });
         if (error) throw error;
 
