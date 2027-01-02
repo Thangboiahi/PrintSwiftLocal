@@ -87,8 +87,10 @@ export function StandCounterPicker({
     : internalCommValue;
 
   const [stands, setStands] = useState<
-    Array<{ id: string; name: string; address: string | null; lat: number | null; lng: number | null }>
+    Array<{ id: string; name: string; address: string | null; lat: number | null; lng: number | null; hub_id: string | null }>
   >([]);
+  const [hubs, setHubs] = useState<Array<{ id: string; name: string }>>([]);
+  const [standHubFilter, setStandHubFilter] = useState<string>(vehicle.origin_hub_id || 'all');
   const [counters, setCounters] = useState<
     Array<{ id: string; title: string; locality: string | null; lat: number | null; lng: number | null; is_booking_counter?: boolean | null }>
   >([]);
@@ -122,10 +124,10 @@ export function StandCounterPicker({
 
   const loadOptions = useCallback(async () => {
     if (!isSupabaseConfigured()) return;
-    const [stRes, ctRes] = await Promise.all([
+    const [stRes, ctRes, hubRes] = await Promise.all([
       supabase
         .from('transport_stands')
-        .select('id, name, address, lat, lng')
+        .select('id, name, address, lat, lng, hub_id')
         .eq('is_active', true)
         .order('name'),
       supabase
@@ -135,6 +137,11 @@ export function StandCounterPicker({
         .in('status', ['published', 'verified'])
         .order('title')
         .limit(80),
+      supabase
+        .from('service_hubs')
+        .select('id, name')
+        .eq('is_active', true)
+        .order('name'),
     ]);
     if (Array.isArray(stRes.data)) {
       setStands(
@@ -144,8 +151,12 @@ export function StandCounterPicker({
           address: string | null;
           lat: number | null;
           lng: number | null;
+          hub_id: string | null;
         }>
       );
+    }
+    if (Array.isArray(hubRes.data)) {
+      setHubs(hubRes.data as Array<{ id: string; name: string }>);
     }
     let counterRows = (Array.isArray(ctRes.data) ? ctRes.data : []) as Array<{
       id: string;
@@ -216,10 +227,25 @@ export function StandCounterPicker({
     onLocationResolved(null);
   }, [mode, standId, counterId, stands, counters, onLocationResolved]);
 
-  const standOptions: CustomSelectOption[] = useMemo(
-    () => stands.map((s) => ({ value: s.id, label: s.name, description: s.address || undefined })),
-    [stands]
+  const hubNameById = useMemo(
+    () => new Map(hubs.map((h) => [h.id, h.name])),
+    [hubs]
   );
+
+  const standOptions: CustomSelectOption[] = useMemo(() => {
+    const filtered =
+      standHubFilter === 'all'
+        ? stands
+        : stands.filter((s) => s.hub_id === standHubFilter);
+    return filtered.map((s) => {
+      const hubLabel = s.hub_id ? hubNameById.get(s.hub_id) : null;
+      return {
+        value: s.id,
+        label: s.name,
+        description: [hubLabel, s.address].filter(Boolean).join(' · ') || undefined,
+      };
+    });
+  }, [stands, standHubFilter, hubNameById]);
 
   const counterOptions: CustomSelectOption[] = useMemo(
     () => counters.map((c) => ({ value: c.id, label: c.title, description: c.locality || undefined })),
@@ -322,13 +348,51 @@ export function StandCounterPicker({
 
       {mode === 'public_stand' && (
         <div className="space-y-2">
+          {/* v43f: Cross-hub stand filter pills (ideal for return legs in another city) */}
+          <div
+            data-testid="stand-hub-filter-pills"
+            className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar"
+          >
+            <button
+              type="button"
+              onClick={() => setStandHubFilter('all')}
+              data-testid="stand-hub-pill-all"
+              className={`min-h-[34px] shrink-0 rounded-full border px-2.5 text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                standHubFilter === 'all'
+                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                  : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+              }`}
+            >
+              All Hubs
+            </button>
+            {hubs.map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                onClick={() => setStandHubFilter(h.id)}
+                data-testid={`stand-hub-pill-${h.id}`}
+                className={`min-h-[34px] shrink-0 rounded-full border px-2.5 text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  standHubFilter === h.id
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[var(--ps-accent-fg)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:text-[var(--ps-text)]'
+                }`}
+              >
+                {h.name}
+              </button>
+            ))}
+          </div>
+
           <div className="flex items-end gap-2">
             <div className="flex-1 min-w-0">
               <CustomSelectModal
                 value={standId}
                 onChange={(val) => updateState({ transportStandId: val })}
                 label="Select Public Stand *"
-                placeholder="Choose a stand…"
+                placeholder={
+                  standHubFilter === 'all'
+                    ? 'Search stands across all hubs…'
+                    : `Choose a stand in ${hubNameById.get(standHubFilter) || 'hub'}…`
+                }
                 options={standOptions}
                 testId="stand-select-modal"
               />
@@ -357,6 +421,22 @@ export function StandCounterPicker({
               </div>
             </div>
           )}
+          <div
+            data-testid="stand-hub-attribution-pill"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-1.5 text-[10.5px] text-[var(--ps-text-muted)]"
+          >
+            <span className="inline-flex items-center gap-1 font-semibold">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--ps-accent)]" />
+              <span>Curated &amp; verified by DD oodle Hub</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSuggestOpen(true)}
+              className="font-bold text-[var(--ps-accent)] hover:underline cursor-pointer"
+            >
+              Suggest a missing stand
+            </button>
+          </div>
         </div>
       )}
 
@@ -491,7 +571,7 @@ export function StandCounterPicker({
 
       <SuggestStandModal
         open={suggestOpen}
-        hubId={vehicle.origin_hub_id}
+        hubId={standHubFilter !== 'all' ? standHubFilter : vehicle.origin_hub_id}
         onClose={() => setSuggestOpen(false)}
       />
     </div>

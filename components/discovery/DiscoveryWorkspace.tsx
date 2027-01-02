@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -206,7 +207,25 @@ import { ListingSummarySheetActionsContext } from './ListingSummarySheetShell';
 import { buildInAppDirectionsUrl } from '@/lib/map/directions';
 import { formatShortIstDate, getTodayIstYmd } from '@/lib/bookings/client-helpers';
 import { isDepartureInPastIst } from '@/lib/bookings/schedule-time';
-import { formatClockTime12h } from '@/lib/bookings/bus-types';
+import { toast } from '@/components/ui/ToastProvider';
+import {
+  formatClockTime12h,
+  normalizeBusRoutePoints,
+  normalizeBusRouteWaypoints,
+  normalizeSeatMatrix,
+  type BusRouteRecord,
+  type BusScheduleRecord,
+  type BusVehicleCategory,
+  type SeatPricingMode,
+} from '@/lib/bookings/bus-types';
+
+const LazyBusSeatBookingModal = dynamic(
+  () =>
+    import('@/components/verticals/bookings/BusSeatBookingModal').then(
+      (m) => m.BusSeatBookingModal
+    ),
+  { ssr: false }
+);
 import { ListingFeed } from '@/components/listings/ListingFeed';
 import { InteractiveVectorMap } from '@/components/shared/InteractiveVectorMap';
 import {
@@ -382,6 +401,10 @@ type ExploreVehicleRow = VehicleListingRecord & {
   liveRouteDistanceKm?: number | null;
   liveMinFareInr?: number | null;
   nextDepartureLabel?: string | null;
+  nextScheduleId?: string | null;
+  openSeatsCount?: number | null;
+  homePickupEnabled?: boolean;
+  corridorDestinations?: string[];
   seatPricingMode?: 'per_seat' | 'per_person';
 };
 
@@ -2540,6 +2563,9 @@ export function DiscoveryWorkspace({
   const [vehicleListings, setVehicleListings] = useState<ExploreVehicleRow[]>(
     []
   );
+  const [corridorDestFilter, setCorridorDestFilter] = useState<string>('all');
+  const [exploreBusBookingSchedule, setExploreBusBookingSchedule] =
+    useState<BusScheduleRecord | null>(null);
   const [transportStandsById, setTransportStandsById] = useState<
     Record<string, { id: string; slug?: string | null; name: string; address: string | null; lat: number; lng: number }>
   >({});
@@ -2802,7 +2828,7 @@ export function DiscoveryWorkspace({
           supabase
             .from('bus_routes')
             .select(
-              'id, vehicle_listing_id, route_name, origin_city, destination_city, base_fare_inr, route_distance_km, seat_pricing_mode, vehicle_category, is_active'
+              'id, vehicle_listing_id, route_name, origin_city, destination_city, base_fare_inr, route_distance_km, seat_pricing_mode, vehicle_category, waypoints, custom_pickup_enabled, is_active'
             )
             .eq('is_active', true)
             .is('archived_at', null)
@@ -2810,7 +2836,7 @@ export function DiscoveryWorkspace({
           supabase
             .from('bus_schedules')
             .select(
-              'id, route_id, vehicle_listing_id, travel_date, departure_time, fare_inr, seat_pricing_mode, status'
+              'id, route_id, vehicle_listing_id, travel_date, departure_time, fare_inr, seat_pricing_mode, status, total_seats'
             )
             .in('status', ['scheduled', 'boarding'])
             .is('archived_at', null)
@@ -2854,6 +2880,8 @@ export function DiscoveryWorkspace({
             route_distance_km: number | null;
             seat_pricing_mode: 'per_seat' | 'per_person';
             vehicle_category: string | null;
+            custom_pickup_enabled: boolean;
+            majorStops: string[];
           }
         >();
         const routesByVehicleId = new Map<
@@ -2867,6 +2895,8 @@ export function DiscoveryWorkspace({
             route_distance_km: number | null;
             seat_pricing_mode: 'per_seat' | 'per_person';
             vehicle_category: string | null;
+            custom_pickup_enabled: boolean;
+            majorStops: string[];
           }>
         >();
         if (!routesRes.error && Array.isArray(routesRes.data)) {
@@ -2874,6 +2904,11 @@ export function DiscoveryWorkspace({
             const rid = String(rr.id || '');
             const vid = rr.vehicle_listing_id ? String(rr.vehicle_listing_id) : '';
             if (!rid || !vid) continue;
+            const wps = normalizeBusRouteWaypoints(rr.waypoints);
+            const majorStops = wps
+              .filter((w) => w.is_major_endpoint)
+              .map((w) => shortStopToken(w.stop_name))
+              .filter(Boolean);
             const rec = {
               id: rid,
               vehicle_listing_id: vid,
@@ -2888,6 +2923,8 @@ export function DiscoveryWorkspace({
                   : 'per_seat'
               ) as 'per_seat' | 'per_person',
               vehicle_category: rr.vehicle_category ? String(rr.vehicle_category) : null,
+              custom_pickup_enabled: Boolean(rr.custom_pickup_enabled),
+              majorStops,
             };
             routeById.set(rid, rec);
             const list = routesByVehicleId.get(vid) || [];
@@ -2899,10 +2936,12 @@ export function DiscoveryWorkspace({
         const nextScheduleByVehicleId = new Map<
           string,
           {
+            schedule_id: string;
             route_id: string | null;
             travel_date: string;
             departure_time: string;
             fare_inr: number;
+            total_seats: number;
             corridor: string | null;
             seat_pricing_mode: 'per_seat' | 'per_person';
           }
@@ -2934,10 +2973,12 @@ export function DiscoveryWorkspace({
                   ? `${linkedRoute.origin_city} → ${linkedRoute.destination_city}`
                   : null;
               nextScheduleByVehicleId.set(vid, {
+                schedule_id: String(sr.id || ''),
                 route_id: rid || null,
                 travel_date: travelDate,
                 departure_time: depTime,
                 fare_inr: fare,
+                total_seats: Number(sr.total_seats ?? 0),
                 corridor,
                 seat_pricing_mode:
                   String(sr.seat_pricing_mode || linkedRoute?.seat_pricing_mode || '') ===
@@ -2945,6 +2986,22 @@ export function DiscoveryWorkspace({
                     ? 'per_person'
                     : 'per_seat',
               });
+            }
+          }
+        }
+
+        // Batch-fetch live open seat counts for each vehicle's next upcoming departure
+        const nextSchedIds = Array.from(nextScheduleByVehicleId.values())
+          .map((ns) => ns.schedule_id)
+          .filter(Boolean);
+        const openSeatsBySchedId = new Map<string, number>();
+        if (nextSchedIds.length > 0) {
+          const { data: seatCounts } = await supabase.rpc('get_bus_schedules_seat_counts', {
+            p_schedule_ids: nextSchedIds,
+          });
+          if (Array.isArray(seatCounts)) {
+            for (const sc of seatCounts as Array<{ schedule_id: string; available_count: number }>) {
+              openSeatsBySchedId.set(String(sc.schedule_id), Number(sc.available_count));
             }
           }
         }
@@ -3002,6 +3059,16 @@ export function DiscoveryWorkspace({
               preferredRoute?.seat_pricing_mode ||
               'per_seat';
 
+            const corridorDestSet = new Set<string>();
+            for (const vr of vRoutes) {
+              if (vr.destination_city) corridorDestSet.add(shortStopToken(vr.destination_city));
+              for (const ms of vr.majorStops) corridorDestSet.add(ms);
+            }
+            const homePickupEnabled = vRoutes.some((vr) => vr.custom_pickup_enabled);
+            const openSeatsCount = nextSched?.schedule_id
+              ? (openSeatsBySchedId.get(nextSched.schedule_id) ?? (nextSched.total_seats || null))
+              : null;
+
             return {
               ...v,
               lat: hasValidVehicleCoords(v.lat, v.lng) ? Number(v.lat) : 0,
@@ -3015,6 +3082,10 @@ export function DiscoveryWorkspace({
               liveRouteId: preferredRoute?.id || nextSched?.route_id || null,
               liveRouteDistanceKm: preferredRoute?.route_distance_km ?? null,
               nextDepartureLabel,
+              nextScheduleId: nextSched?.schedule_id || null,
+              openSeatsCount,
+              homePickupEnabled,
+              corridorDestinations: Array.from(corridorDestSet),
               seatPricingMode,
             };
           })
@@ -6266,10 +6337,133 @@ export function DiscoveryWorkspace({
     [router]
   );
 
-  // Filtered Vehicle Listings (by search query, locality, verified, and vehicle_fleet quick chips)
+  const vehicleCorridorChips = useMemo(() => {
+    const destSet = new Set<string>();
+    const originShort = shortHubTokenForCorridor(activeHubName);
+    for (const v of vehicleListings) {
+      for (const d of v.corridorDestinations || []) {
+        if (d && d.toLowerCase() !== originShort.toLowerCase()) {
+          destSet.add(d);
+        }
+      }
+    }
+    const chips: Array<{ key: string; label: string }> = [
+      { key: 'all', label: 'All Vehicles' },
+      ...Array.from(destSet)
+        .slice(0, 6)
+        .map((city) => ({ key: `dest:${city.toLowerCase()}`, label: `To ${city}` })),
+      { key: 'charter_only', label: 'Charter Only' },
+    ];
+    return chips;
+    function shortHubTokenForCorridor(raw: string): string {
+      const clean = (raw || '').replace(/\([^)]*\)/g, '').trim();
+      const first = clean.split(/\s+/)[0] || clean;
+      return /^churachandpur$/i.test(first) ? 'Lamka' : first;
+    }
+  }, [vehicleListings, activeHubName]);
+
+  const handleOpenInPlaceBusBooking = useCallback(async (scheduleId: string) => {
+    try {
+      const { data: sr, error } = await supabase
+        .from('bus_schedules')
+        .select(
+          `*, bus_routes!inner ( *, listings!bus_routes_listing_id_fkey ( id, title, locality, is_verified, phone ), vehicle_listings ( id, title, stand_locality, is_verified, operator_phone, contact_phone ) )`
+        )
+        .eq('id', scheduleId)
+        .maybeSingle();
+      if (error || !sr) throw error || new Error('Schedule not found.');
+      const nextRow = sr as Record<string, unknown>;
+      const rawRoute = nextRow.bus_routes as Record<string, unknown>;
+      const rawListing = rawRoute.listings as Record<string, unknown> | null;
+      const rawVehicle = rawRoute.vehicle_listings as Record<string, unknown> | null;
+      const baseFare = Number(rawRoute.base_fare_inr ?? 0);
+      const schedFare = Number(nextRow.fare_inr ?? baseFare ?? 0);
+      const mappedRoute: BusRouteRecord = {
+        id: String(rawRoute.id),
+        listing_id: rawRoute.listing_id ? String(rawRoute.listing_id) : null,
+        vehicle_listing_id: rawRoute.vehicle_listing_id ? String(rawRoute.vehicle_listing_id) : null,
+        hub_id: rawRoute.hub_id ? String(rawRoute.hub_id) : null,
+        route_name: String(rawRoute.route_name || ''),
+        origin_city: String(rawRoute.origin_city || ''),
+        destination_city: String(rawRoute.destination_city || ''),
+        boarding_points: normalizeBusRoutePoints(rawRoute.boarding_points),
+        dropping_points: normalizeBusRoutePoints(rawRoute.dropping_points),
+        waypoints: normalizeBusRouteWaypoints(rawRoute.waypoints),
+        vehicle_category: String(rawRoute.vehicle_category || 'ac_bus') as BusVehicleCategory,
+        seat_layout: String(rawRoute.seat_layout || '2x2_32') as BusRouteRecord['seat_layout'],
+        seat_pricing_mode: (String(rawRoute.seat_pricing_mode || '') === 'per_person' ? 'per_person' : 'per_seat') as SeatPricingMode,
+        seat_matrix_json: normalizeSeatMatrix(rawRoute.seat_matrix_json, baseFare),
+        tier_fares_json: (rawRoute.tier_fares_json && typeof rawRoute.tier_fares_json === 'object' ? rawRoute.tier_fares_json : {}) as BusRouteRecord['tier_fares_json'],
+        min_segment_fare_inr: rawRoute.min_segment_fare_inr != null ? Number(rawRoute.min_segment_fare_inr) : 100,
+        stop_pair_fares_json:
+          rawRoute.stop_pair_fares_json && typeof rawRoute.stop_pair_fares_json === 'object'
+            ? (rawRoute.stop_pair_fares_json as Record<string, number>)
+            : {},
+        allow_segment_seat_reuse: rawRoute.allow_segment_seat_reuse !== false,
+        route_distance_km: rawRoute.route_distance_km != null ? Number(rawRoute.route_distance_km) : null,
+        total_seats: Number(rawRoute.total_seats ?? 32),
+        base_fare_inr: baseFare,
+        estimated_duration_mins: rawRoute.estimated_duration_mins ? Number(rawRoute.estimated_duration_mins) : null,
+        custom_pickup_enabled: Boolean(rawRoute.custom_pickup_enabled),
+        custom_pickup_fee_inr: Number(rawRoute.custom_pickup_fee_inr ?? 0),
+        custom_pickup_fee_mode: rawRoute.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+        custom_dropoff_enabled: Boolean(rawRoute.custom_dropoff_enabled),
+        custom_dropoff_fee_inr: Number(rawRoute.custom_dropoff_fee_inr ?? 0),
+        custom_dropoff_fee_mode: rawRoute.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+        amenities: Array.isArray(rawRoute.amenities) ? (rawRoute.amenities as string[]) : [],
+        is_active: rawRoute.is_active !== false,
+        listing_title: rawListing?.title ? String(rawListing.title) : rawVehicle?.title ? String(rawVehicle.title) : undefined,
+        listing_verified: Boolean(rawListing?.is_verified || rawVehicle?.is_verified),
+      };
+      setExploreBusBookingSchedule({
+        id: String(nextRow.id),
+        route_id: String(nextRow.route_id),
+        listing_id: nextRow.listing_id ? String(nextRow.listing_id) : null,
+        vehicle_listing_id: nextRow.vehicle_listing_id ? String(nextRow.vehicle_listing_id) : mappedRoute.vehicle_listing_id,
+        hub_id: nextRow.hub_id ? String(nextRow.hub_id) : null,
+        travel_date: String(nextRow.travel_date || ''),
+        departure_time: String(nextRow.departure_time || ''),
+        arrival_time: nextRow.arrival_time ? String(nextRow.arrival_time) : null,
+        vehicle_reg_no: nextRow.vehicle_reg_no ? String(nextRow.vehicle_reg_no) : null,
+        driver_name: nextRow.driver_name ? String(nextRow.driver_name) : null,
+        driver_phone: nextRow.driver_phone ? String(nextRow.driver_phone) : null,
+        fare_inr: schedFare,
+        total_seats: Number(nextRow.total_seats ?? mappedRoute.total_seats),
+        seat_pricing_mode: (String(nextRow.seat_pricing_mode || mappedRoute.seat_pricing_mode) === 'per_person' ? 'per_person' : 'per_seat') as SeatPricingMode,
+        seat_matrix_snapshot: normalizeSeatMatrix(nextRow.seat_matrix_snapshot ?? rawRoute.seat_matrix_json, schedFare),
+        blocked_seats: Array.isArray(nextRow.blocked_seats) ? (nextRow.blocked_seats as string[]) : [],
+        status: String(nextRow.status || 'scheduled') as BusScheduleRecord['status'],
+        custom_pickup_enabled: Boolean(nextRow.custom_pickup_enabled),
+        custom_pickup_fee_inr: Number(nextRow.custom_pickup_fee_inr ?? 0),
+        custom_pickup_fee_mode: nextRow.custom_pickup_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+        custom_dropoff_enabled: Boolean(nextRow.custom_dropoff_enabled),
+        custom_dropoff_fee_inr: Number(nextRow.custom_dropoff_fee_inr ?? 0),
+        custom_dropoff_fee_mode: nextRow.custom_dropoff_fee_mode === 'per_seat' ? 'per_seat' : 'per_booking',
+        notes: nextRow.notes ? String(nextRow.notes) : null,
+        route: mappedRoute,
+      });
+    } catch {
+      toast.error('Unable to load seat map for this departure.');
+    }
+  }, []);
+
+  // Filtered Vehicle Listings (by search query, locality, verified, corridor chip, and vehicle_fleet quick chips)
   const filteredVehicleListings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return vehicleListings.filter((v) => {
+      if (isVehicleFleetVertical && corridorDestFilter !== 'all') {
+        if (corridorDestFilter === 'charter_only') {
+          if (String(v.booking_mode || '').toLowerCase() !== 'full_vehicle') {
+            return false;
+          }
+        } else if (corridorDestFilter.startsWith('dest:')) {
+          const target = corridorDestFilter.slice(5);
+          const matchesDest =
+            (v.corridorDestinations || []).some((d) => d.toLowerCase().includes(target)) ||
+            String(v.liveCorridorLabel || '').toLowerCase().includes(target);
+          if (!matchesDest) return false;
+        }
+      }
       if (myAreaOnly && favoriteLocalities.length > 0) {
         const standLoc = String(v.stand_locality || '').toLowerCase();
         const matchesFav = favoriteLocalities.some((fav) =>
@@ -6353,6 +6547,7 @@ export function DiscoveryWorkspace({
     verifiedOnly,
     verifiedBoostedOnly,
     isVehicleFleetVertical,
+    corridorDestFilter,
     activeVerticalAttributes,
   ]);
 
@@ -6504,6 +6699,9 @@ export function DiscoveryWorkspace({
             seats: v.total_seats,
             routeLine: v.liveCorridorLabel || null,
             nextDepartureLabel: v.nextDepartureLabel || null,
+            nextScheduleId: v.nextScheduleId || null,
+            openSeatsCount: v.openSeatsCount ?? null,
+            homePickupEnabled: Boolean(v.homePickupEnabled),
             thumbnailUrl: v.thumbnail_url ? resolveRemoteMediaUrl(v.thumbnail_url) || null : null,
             liveRouteId: v.liveRouteId || null,
           })),
@@ -8768,6 +8966,7 @@ export function DiscoveryWorkspace({
     setFollowingOnly(false);
     setSelectedVertical('all');
     setActiveVerticalAttributes([]);
+    setCorridorDestFilter('all');
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       ['openNow', 'open_now', 'attr', 'vertical'].forEach((k) =>
@@ -10321,28 +10520,42 @@ export function DiscoveryWorkspace({
               )}
             </AnimatePresence>
 
-            {/* Contextual Desktop Quick Filter Strip for Vehicles & Fleet */}
+            {/* Contextual Quick Filter Strip for Vehicles & Fleet (Desktop + Mobile Corridor Rail) */}
             {isVehicleFleetVertical && (
               <div
                 data-testid="desktop-vehicle-fleet-chip-strip"
-                className="hidden lg:flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar hide-scrollbar pt-1.5"
+                className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar hide-scrollbar pt-1.5"
               >
-                <span className="inline-flex h-7 items-center gap-1 rounded-full bg-[var(--ps-accent)]/10 px-2.5 text-[11px] font-bold text-[var(--ps-accent)] shrink-0 whitespace-nowrap">
+                <span className="hidden sm:inline-flex h-7 items-center gap-1 rounded-full bg-[var(--ps-accent)]/10 px-2.5 text-[11px] font-bold text-[var(--ps-accent)] shrink-0 whitespace-nowrap">
                   <Bus className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  <span>Vehicles &amp; Fleet:</span>
+                  <span>Corridors:</span>
                 </span>
+                {vehicleCorridorChips.map((chip) => {
+                  const active = corridorDestFilter === chip.key;
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      aria-pressed={active}
+                      data-testid={`vehicle-corridor-chip-${chip.key}`}
+                      onClick={() => setCorridorDestFilter(chip.key)}
+                      className={`h-8 sm:h-7 px-3 sm:px-2.5 text-xs font-semibold rounded-full flex items-center justify-center shrink-0 transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
+                          : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:border-[var(--ps-accent)]/50 hover:text-[var(--ps-text)]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+                <span aria-hidden="true" className="h-4 w-px bg-[var(--ps-border)] shrink-0 mx-0.5" />
                 {[
                   {
                     key: 'fixed_route',
                     label: 'Fixed Route',
                     active: activeVerticalAttributes.includes('fixed_route'),
                     onClick: () => handleToggleVerticalAttribute('fixed_route'),
-                  },
-                  {
-                    key: 'charter_hire',
-                    label: 'Charter / Hire',
-                    active: activeVerticalAttributes.includes('charter_hire'),
-                    onClick: () => handleToggleVerticalAttribute('charter_hire'),
                   },
                   {
                     key: 'verified',
@@ -10357,7 +10570,7 @@ export function DiscoveryWorkspace({
                     aria-pressed={chip.active}
                     data-testid={`desktop-vehicle-fleet-chip-${chip.key}`}
                     onClick={chip.onClick}
-                    className={`h-7 px-2.5 text-xs font-semibold rounded-full flex items-center justify-center shrink-0 transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`h-8 sm:h-7 px-3 sm:px-2.5 text-xs font-semibold rounded-full flex items-center justify-center shrink-0 transition-colors whitespace-nowrap cursor-pointer ${
                       chip.active
                         ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-fg)] shadow-2xs'
                         : 'bg-[var(--ps-bg)] text-[var(--ps-text-muted)] border border-[var(--ps-border)]/80 hover:border-[var(--ps-accent)]/50 hover:text-[var(--ps-text)]'
@@ -12785,11 +12998,18 @@ export function DiscoveryWorkspace({
                           nextDepartureLabel={
                             isStandCluster ? null : veh?.nextDepartureLabel || null
                           }
+                          openSeatsCount={isStandCluster ? null : veh?.openSeatsCount ?? null}
+                          homePickupEnabled={isStandCluster ? false : Boolean(veh?.homePickupEnabled)}
                           thumbnailUrl={safeThumb}
                           isVerified={isVehVerified}
                           isCharterOnly={isCharterOnly}
                           detailHref={detailHref}
                           isStandCluster={isStandCluster}
+                          onBookSeats={
+                            !isStandCluster && !isCharterOnly && veh?.nextScheduleId
+                              ? () => void handleOpenInPlaceBusBooking(veh.nextScheduleId!)
+                              : undefined
+                          }
                           onShowRoute={
                             liveRouteId && veh?.id
                               ? () => {
@@ -13551,6 +13771,7 @@ export function DiscoveryWorkspace({
           !activeRouteTarget &&
           !activeLiveNav &&
           !activeTrackTarget &&
+          !isRoutePreviewActive &&
           (isSplitScreen || mobileSheetState !== 'expanded') && (
             <motion.div
               key="explore-set-location-toast"
@@ -13702,6 +13923,9 @@ export function DiscoveryWorkspace({
         lat={activeStandDrawer?.lat ?? 24.3335}
         lng={activeStandDrawer?.lng ?? 93.6978}
         vehicles={activeStandDrawer?.vehicles || []}
+        onBookSeats={(_vehicleId, scheduleId) => {
+          void handleOpenInPlaceBusBooking(scheduleId);
+        }}
         onShowRoute={(routeId, vehicleId) => {
           router.replace(
             `/explore?showRoute=${encodeURIComponent(routeId)}&vehicle=${encodeURIComponent(vehicleId)}`,
@@ -13710,6 +13934,17 @@ export function DiscoveryWorkspace({
         }}
         onClose={() => setActiveStandDrawer(null)}
       />
+      {exploreBusBookingSchedule && (
+        <LazyBusSeatBookingModal
+          open={Boolean(exploreBusBookingSchedule)}
+          schedule={exploreBusBookingSchedule}
+          onClose={() => setExploreBusBookingSchedule(null)}
+          onViewMyPasses={() => {
+            setExploreBusBookingSchedule(null);
+            router.push('/bookings?tab=my_tickets');
+          }}
+        />
+      )}
     </div>
     </UniversalActionHostOverride>
   );

@@ -16,6 +16,9 @@ export interface StandDrawerVehicle {
   seats?: number | null;
   routeLine?: string | null;
   nextDepartureLabel?: string | null;
+  nextScheduleId?: string | null;
+  openSeatsCount?: number | null;
+  homePickupEnabled?: boolean;
   thumbnailUrl?: string | null;
   liveRouteId?: string | null;
 }
@@ -29,6 +32,7 @@ export interface VehicleStandDrawerProps {
   lat: number;
   lng: number;
   vehicles: StandDrawerVehicle[];
+  onBookSeats?: (vehicleId: string, scheduleId: string) => void;
   onShowRoute?: (routeId: string, vehicleId: string) => void;
   onClose: () => void;
 }
@@ -77,6 +81,7 @@ export function VehicleStandDrawer({
   lat,
   lng,
   vehicles,
+  onBookSeats,
   onShowRoute,
   onClose,
 }: VehicleStandDrawerProps) {
@@ -206,15 +211,39 @@ export function VehicleStandDrawer({
                           <span>Route</span>
                         </button>
                       )}
-                      <Link
-                        href={`/vehicles/${encodeURIComponent(v.id)}`}
-                        onClick={onClose}
-                        data-testid={`stand-drawer-book-btn-${v.id}`}
-                        className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-extrabold text-[var(--ps-accent-fg)] hover:opacity-95"
-                      >
-                        <span>Book</span>
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      </Link>
+                      {v.nextScheduleId && onBookSeats ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onBookSeats(v.id, v.nextScheduleId!);
+                            }}
+                            data-testid={`stand-drawer-book-btn-${v.id}`}
+                            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-extrabold text-[var(--ps-accent-fg)] hover:opacity-95 cursor-pointer"
+                          >
+                            <span>Book Seats</span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          </button>
+                          <Link
+                            href={`/vehicles/${encodeURIComponent(v.id)}`}
+                            onClick={onClose}
+                            className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] shrink-0"
+                          >
+                            Details
+                          </Link>
+                        </>
+                      ) : (
+                        <Link
+                          href={`/vehicles/${encodeURIComponent(v.id)}`}
+                          onClick={onClose}
+                          data-testid={`stand-drawer-book-btn-${v.id}`}
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-extrabold text-[var(--ps-accent-fg)] hover:opacity-95"
+                        >
+                          <span>Book</span>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </Link>
+                      )}
                     </div>
                   </div>
                 );

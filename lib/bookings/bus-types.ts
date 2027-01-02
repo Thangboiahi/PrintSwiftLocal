@@ -127,6 +127,8 @@ export interface BusRouteWaypoint {
   fare_mode?: WaypointFareMode;
   /** v43e: Signed delta (e.g. -1200, -500, +200) applied to Route Base Fare */
   fare_delta_inr?: number | null;
+  /** v43f: Highlight as a major city/hub endpoint in search & Explore */
+  is_major_endpoint?: boolean;
   lat?: number | null;
   lng?: number | null;
 }
@@ -140,6 +142,7 @@ export interface OrderedRouteStop {
   kind: 'origin' | 'waypoint' | 'destination';
   boarding_allowed: boolean;
   dropping_allowed: boolean;
+  is_major_endpoint?: boolean;
   segment_fare_from_origin_inr: number | null;
   distance_km?: number | null;
   fare_mode?: WaypointFareMode;
@@ -188,6 +191,10 @@ export interface BusRouteRecord {
   seat_matrix_json?: SeatMatrixCell[];
   /** v43a: Route-level tier fares & cached map geometry */
   tier_fares_json?: TierFaresMap;
+  /** v43f: Waypoint-to-waypoint segment pricing & seat reuse */
+  min_segment_fare_inr?: number;
+  stop_pair_fares_json?: Record<string, number>;
+  allow_segment_seat_reuse?: boolean;
   origin_lat?: number | null;
   origin_lng?: number | null;
   destination_lat?: number | null;
@@ -352,6 +359,8 @@ export interface BusTicketBookingRecord {
   passenger_age: number | null;
   boarding_point: string;
   dropping_point: string | null;
+  boarding_stop_index?: number;
+  dropping_stop_index?: number | null;
   seat_numbers: string[];
   seat_count: number;
   unit_fare_inr: number;
@@ -752,6 +761,7 @@ export function normalizeBusRouteWaypoints(raw: unknown): BusRouteWaypoint[] {
       fare_mode: fareMode,
       fare_delta_inr:
         rawDelta !== null && Number.isFinite(rawDelta) ? Math.round(rawDelta) : null,
+      is_major_endpoint: obj.is_major_endpoint === true,
       lat: rawLat !== null && Number.isFinite(rawLat) ? rawLat : null,
       lng: rawLng !== null && Number.isFinite(rawLng) ? rawLng : null,
     });
@@ -806,6 +816,7 @@ export function buildOrderedRouteStops(
       kind: 'waypoint',
       boarding_allowed: wp.boarding_allowed !== false,
       dropping_allowed: wp.dropping_allowed !== false,
+      is_major_endpoint: Boolean(wp.is_major_endpoint),
       segment_fare_from_origin_inr: resolveWaypointFareInr(wp, Number(route.base_fare_inr) || 0),
       distance_km: wp.distance_km ?? null,
       fare_mode: wp.fare_mode,
@@ -948,6 +959,7 @@ export function buildReverseRouteWaypoints(
         fare_mode: wp.fare_mode,
         fare_delta_inr: revFare !== null ? revFare - fullFare : null,
         segment_fare_from_origin_inr: revFare,
+        is_major_endpoint: Boolean(wp.is_major_endpoint),
         lat: wp.lat ?? null,
         lng: wp.lng ?? null,
       };

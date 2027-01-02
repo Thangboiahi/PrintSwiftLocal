@@ -141,11 +141,14 @@ export interface SelectedVehiclePreviewCardProps {
   routeLine?: string | null;
   routeDistanceKm?: number | null;
   nextDepartureLabel?: string | null;
+  openSeatsCount?: number | null;
+  homePickupEnabled?: boolean;
   thumbnailUrl?: string;
   isVerified?: boolean;
   isCharterOnly?: boolean;
   detailHref: string;
   isStandCluster?: boolean;
+  onBookSeats?: () => void;
   onShowRoute?: () => void;
   onOpenStandDrawer?: () => void;
   onDirections: () => void;
@@ -166,11 +169,14 @@ export function SelectedVehiclePreviewCard({
   routeLine,
   routeDistanceKm,
   nextDepartureLabel,
+  openSeatsCount,
+  homePickupEnabled = false,
   thumbnailUrl,
   isVerified = false,
   isCharterOnly = false,
   detailHref,
   isStandCluster = false,
+  onBookSeats,
   onShowRoute,
   onOpenStandDrawer,
   onDirections,
@@ -255,12 +261,24 @@ export function SelectedVehiclePreviewCard({
               {rateLabel}
             </span>
           </div>
-          {nextDepartureLabel && (
-            <div className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10.5px] font-bold text-[var(--ps-accent)] max-w-full">
-              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span className="truncate">Next: {nextDepartureLabel}</span>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-1">
+            {nextDepartureLabel && (
+              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/10 px-2 py-0.5 text-[10.5px] font-bold text-[var(--ps-accent)] max-w-full">
+                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">Next: {nextDepartureLabel}</span>
+              </div>
+            )}
+            {openSeatsCount != null && openSeatsCount > 0 && (
+              <span className="inline-flex items-center rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                {openSeatsCount} seats open
+              </span>
+            )}
+            {homePickupEnabled && (
+              <span className="inline-flex items-center rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text)]">
+                Home Pickup
+              </span>
+            )}
+          </div>
         </div>
         <button
           type="button"
@@ -282,6 +300,25 @@ export function SelectedVehiclePreviewCard({
             <span>View Vehicles</span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </button>
+        ) : !isCharterOnly && onBookSeats ? (
+          <>
+            <button
+              type="button"
+              onClick={onBookSeats}
+              data-testid="floating-vehicle-book-seats-btn"
+              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[var(--ps-accent)] px-3 text-xs font-extrabold text-[var(--ps-accent-fg)] hover:opacity-95 transition-opacity whitespace-nowrap cursor-pointer"
+            >
+              <span>Book Seats</span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            </button>
+            <Link
+              href={detailHref}
+              data-testid="floating-vehicle-view-link"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 text-xs font-bold text-[var(--ps-text)] hover:border-[var(--ps-accent)] shrink-0"
+            >
+              Details
+            </Link>
+          </>
         ) : (
           <Link
             href={detailHref}

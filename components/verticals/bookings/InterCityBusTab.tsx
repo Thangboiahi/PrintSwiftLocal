@@ -31,7 +31,6 @@ import {
   buildOrderedRouteStops,
   formatClockTime12h,
   formatDurationMins,
-  matchesCorridorSearch,
   normalizeBusRoutePoints,
   normalizeBusRouteWaypoints,
   normalizeSeatMatrix,
@@ -40,6 +39,10 @@ import {
   type BusVehicleCategory,
   type SeatPricingMode,
 } from '@/lib/bookings/bus-types';
+import {
+  buildCanonicalRouteStops,
+  matchRouteCorridorSegment,
+} from '@/lib/vehicles/segment-pricing';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { useAuth } from '@/lib/auth';
 
@@ -106,6 +109,10 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeBookingSchedule, setActiveBookingSchedule] =
     useState<BusScheduleRecord | null>(null);
+  const [activeBookingSegIdxs, setActiveBookingSegIdxs] = useState<{
+    boardIdx: number | null;
+    dropIdx: number | null;
+  }>({ boardIdx: null, dropIdx: null });
 
   const loadSchedules = useCallback(async () => {
     if (!isSupabaseConfigured) {
@@ -254,6 +261,23 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             seat_matrix_json: routeMatrix,
             total_seats: Number(rawRoute.total_seats ?? 32),
             base_fare_inr: baseFare,
+            min_segment_fare_inr:
+              rawRoute.min_segment_fare_inr != null
+                ? Number(rawRoute.min_segment_fare_inr)
+                : 100,
+            stop_pair_fares_json:
+              rawRoute.stop_pair_fares_json && typeof rawRoute.stop_pair_fares_json === 'object'
+                ? (rawRoute.stop_pair_fares_json as Record<string, number>)
+                : {},
+            allow_segment_seat_reuse: rawRoute.allow_segment_seat_reuse !== false,
+            route_distance_km:
+              rawRoute.route_distance_km != null
+                ? Number(rawRoute.route_distance_km)
+                : null,
+            tier_fares_json:
+              rawRoute.tier_fares_json && typeof rawRoute.tier_fares_json === 'object'
+                ? (rawRoute.tier_fares_json as BusRouteRecord['tier_fares_json'])
+                : {},
             estimated_duration_mins: rawRoute.estimated_duration_mins
               ? Number(rawRoute.estimated_duration_mins)
               : null,
@@ -354,17 +378,69 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
     void loadSchedules();
   }, [loadSchedules]);
 
-  const filteredSchedules = useMemo(() => {
-    return schedules.filter((sched) => {
-      const r = sched.route;
-      if (!r) return false;
-
-      if (!matchesCorridorSearch(r, originFilter, destinationFilter)) {
-        return false;
+  const dynamicOriginOptions = useMemo<CustomSelectOption[]>(() => {
+    const seen = new Set<string>();
+    const out: CustomSelectOption[] = [];
+    const add = (value: string, label?: string, description?: string) => {
+      const key = value.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push({ value, label: label || value, description });
+    };
+    ORIGIN_OPTIONS.forEach((o) => add(o.value, o.label));
+    for (const s of schedules) {
+      if (!s.route) continue;
+      for (const st of buildCanonicalRouteStops(s.route, s.fare_inr)) {
+        if (st.allowBoarding && st.kind !== 'destination') {
+          add(
+            st.name,
+            `${st.name}${st.isMajorEndpoint ? ' ★' : ''}`,
+            st.kind === 'waypoint' ? 'Intermediate stop' : undefined
+          );
+        }
       }
+    }
+    return out;
+  }, [schedules]);
+
+  const dynamicDestinationOptions = useMemo<CustomSelectOption[]>(() => {
+    const seen = new Set<string>();
+    const out: CustomSelectOption[] = [];
+    const add = (value: string, label?: string, description?: string) => {
+      const key = value.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push({ value, label: label || value, description });
+    };
+    DESTINATION_OPTIONS.forEach((o) => add(o.value, o.label));
+    for (const s of schedules) {
+      if (!s.route) continue;
+      for (const st of buildCanonicalRouteStops(s.route, s.fare_inr)) {
+        if (st.allowDropping && st.kind !== 'origin') {
+          add(
+            st.name,
+            `${st.name}${st.isMajorEndpoint ? ' ★' : ''}`,
+            st.kind === 'waypoint' ? 'Intermediate stop' : undefined
+          );
+        }
+      }
+    }
+    return out;
+  }, [schedules]);
+
+  const filteredMatches = useMemo(() => {
+    const out: Array<{
+      sched: BusScheduleRecord;
+      segment: ReturnType<typeof matchRouteCorridorSegment>;
+    }> = [];
+    for (const sched of schedules) {
+      const r = sched.route;
+      if (!r) continue;
+      const seg = matchRouteCorridorSegment(r, originFilter, destinationFilter, sched.fare_inr);
+      if (!seg) continue;
 
       if (coachFilter !== 'all' && r.vehicle_category !== coachFilter) {
-        return false;
+        continue;
       }
 
       if (boardingLocalityFilter !== 'all') {
@@ -375,12 +451,14 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             (p.landmark || '').toLowerCase().includes(needle)
         );
         const listingLocMatch = (r.listing_locality || '').toLowerCase().includes(needle);
-        if (!ptsMatch && !listingLocMatch) return false;
+        if (!ptsMatch && !listingLocMatch) continue;
       }
 
-      return true;
-    });
+      out.push({ sched, segment: seg });
+    }
+    return out;
   }, [schedules, originFilter, destinationFilter, coachFilter, boardingLocalityFilter]);
+  const filteredSchedules = filteredMatches.map((m) => m.sched);
 
   return (
     <div data-testid="intercity-bus-tab" className="space-y-4">
@@ -417,16 +495,16 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
             label="Origin"
             value={originFilter}
             onChange={setOriginFilter}
-            options={ORIGIN_OPTIONS}
-            placeholder="Origin city"
+            options={dynamicOriginOptions}
+            placeholder="Origin city or stop"
             testId="bus-origin-select"
           />
           <CustomSelectModal
             label="Destination"
             value={destinationFilter}
             onChange={setDestinationFilter}
-            options={DESTINATION_OPTIONS}
-            placeholder="Destination city"
+            options={dynamicDestinationOptions}
+            placeholder="Destination city or stop"
             testId="bus-destination-select"
           />
           <CustomDateTimeInput
@@ -531,12 +609,17 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
           transition={{ duration: 0.2 }}
           className="grid grid-cols-1 md:grid-cols-2 gap-3.5"
         >
-          {filteredSchedules.map((sched) => {
+          {filteredMatches.map(({ sched, segment }) => {
             const route = sched.route!;
             const avail = sched.available_seats_count ?? sched.total_seats;
             const isSoldOut = avail <= 0;
             const isLowSeats = avail > 0 && avail <= 5;
-            const durationLbl = formatDurationMins(route.estimated_duration_mins);
+            const displayFareInr = segment?.isSegment ? segment.segmentFareInr : sched.fare_inr;
+            const durationLbl = formatDurationMins(
+              segment?.isSegment && segment.segmentDurationMins > 0
+                ? segment.segmentDurationMins
+                : route.estimated_duration_mins
+            );
             const humanTravelDate = formatShortIstDate(sched.travel_date);
             const subcatLabel =
               (route.vehicle_subcategory_id &&
@@ -706,12 +789,14 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                 <div className="flex items-center justify-between gap-3 border-t border-[var(--ps-border)]/70 pt-3">
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ps-text-muted)]">
-                      {sched.seat_pricing_mode === 'per_person'
-                        ? 'Open-Seating Fare'
-                        : 'Counter Fare'}
+                      {segment?.isSegment
+                        ? `${segment.boardName} → ${segment.dropName}`
+                        : sched.seat_pricing_mode === 'per_person'
+                          ? 'Open-Seating Fare'
+                          : 'Counter Fare'}
                     </p>
                     <p className="font-mono text-lg font-black text-[var(--ps-text)] tabular-nums leading-none">
-                      From ₹{Math.round(sched.fare_inr).toLocaleString('en-IN')}
+                      From ₹{Math.round(displayFareInr).toLocaleString('en-IN')}
                       <span className="text-[11px] font-semibold text-[var(--ps-text-muted)]">
                         /{sched.seat_pricing_mode === 'per_person' ? 'person' : 'seat'}
                       </span>
@@ -721,7 +806,13 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
                   <button
                     type="button"
                     disabled={isSoldOut}
-                    onClick={() => setActiveBookingSchedule(sched)}
+                    onClick={() => {
+                      setActiveBookingSegIdxs({
+                        boardIdx: segment?.isSegment ? segment.boardIdx : null,
+                        dropIdx: segment?.isSegment ? segment.dropIdx : null,
+                      });
+                      setActiveBookingSchedule(sched);
+                    }}
                     data-testid={`bus-select-seats-btn-${sched.id}`}
                     className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--ps-accent)] px-4 text-xs font-extrabold text-[var(--ps-accent-fg)] shadow-2xs hover:opacity-95 disabled:opacity-45 cursor-pointer"
                   >
@@ -744,7 +835,12 @@ export function InterCityBusTab({ onViewMyPasses }: InterCityBusTabProps) {
       <BusSeatBookingModal
         open={Boolean(activeBookingSchedule)}
         schedule={activeBookingSchedule}
-        onClose={() => setActiveBookingSchedule(null)}
+        initialBoardStopIdx={activeBookingSegIdxs.boardIdx}
+        initialDropStopIdx={activeBookingSegIdxs.dropIdx}
+        onClose={() => {
+          setActiveBookingSchedule(null);
+          setActiveBookingSegIdxs({ boardIdx: null, dropIdx: null });
+        }}
         onBooked={() => {
           void loadSchedules();
         }}

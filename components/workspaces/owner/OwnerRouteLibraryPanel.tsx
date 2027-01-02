@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   Archive,
   ArrowLeftRight,
   ArrowRight,
+  Copy,
   Edit3,
   MapPin,
   Plus,
@@ -70,7 +72,9 @@ export function OwnerRouteLibraryPanel({
   onCountChange,
 }: OwnerRouteLibraryPanelProps) {
   const { confirm, dialog: confirmDialog } = useConfirmDialogState();
+  const router = useRouter();
   const [routes, setRoutes] = useState<LibraryRouteRow[]>([]);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
   const [activeLegByCorridor, setActiveLegByCorridor] = useState<Record<string, 'outbound' | 'inbound'>>({});
@@ -227,6 +231,39 @@ export function OwnerRouteLibraryPanel({
     }
   };
 
+  const handleDuplicateVariant = async (routeRow: LibraryRouteRow) => {
+    setDuplicatingId(routeRow.id);
+    try {
+      const { data, error } = await supabase.rpc('duplicate_bus_route_variant', {
+        p_source_route_id: routeRow.id,
+        p_new_title: null,
+      });
+      if (error) throw error;
+      const cloned = (data as { route?: { id?: string; route_name?: string } } | null)?.route;
+      if (!cloned?.id) throw new Error('Unable to clone route variant.');
+      const targetVid = routeRow.assignedVehicleIds[0] || vehicles[0]?.id || null;
+      if (targetVid) {
+        await supabase.rpc('assign_route_to_vehicle', {
+          p_vehicle_listing_id: targetVid,
+          p_route_id: cloned.id,
+          p_include_return: false,
+          p_overrides: {},
+        });
+      }
+      toast.success(`Created "${cloned.route_name || 'Branch Variant'}". Opening editor…`);
+      await loadLibrary();
+      if (targetVid) {
+        router.push(
+          `/workspace/owner/vehicles/${encodeURIComponent(targetVid)}?tab=routes&editRoute=${encodeURIComponent(cloned.id)}`
+        );
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not duplicate route variant.');
+    } finally {
+      setDuplicatingId(null);
+    }
+  };
+
   const handleToggleArchive = async (routeRow: LibraryRouteRow, archive: boolean) => {
     if (archive) {
       const ok = await confirm({
@@ -349,6 +386,12 @@ export function OwnerRouteLibraryPanel({
                 : []),
               ...(!current.archived_at
                 ? [
+                    {
+                      id: 'duplicate-variant',
+                      label: duplicatingId === current.id ? 'Duplicating…' : 'Duplicate as Branch Variant',
+                      icon: <Copy className="h-4 w-4" />,
+                      onClick: () => void handleDuplicateVariant(current),
+                    },
                     {
                       id: 'manage-vehicles',
                       label: 'Manage / Unassign Vehicles',

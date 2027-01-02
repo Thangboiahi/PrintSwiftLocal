@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, Bus, CalendarDays, Clock, ExternalLink, MapPin, Navigation } from 'lucide-react';
+import { ArrowLeft, Bus, CalendarDays, Clock, ExternalLink, MapPin, Navigation, ShieldCheck } from 'lucide-react';
 import { createServerSupabaseReadClient } from '@/lib/pick-n-drop/fare';
 import { formatClockTime12h } from '@/lib/bookings/bus-types';
 
@@ -198,13 +198,31 @@ export default async function PublicStandPage({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-2 border-t border-[var(--ps-border)] text-xs font-bold">
-            <span className="rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)] px-3 py-1.5">
-              {vehicles.length} {vehicles.length === 1 ? 'Vehicle' : 'Vehicles'} Here
-            </span>
-            <span className="rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)] px-3 py-1.5">
-              {upcoming.length} Upcoming {upcoming.length === 1 ? 'Departure' : 'Departures'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--ps-border)] text-xs font-bold">
+            <div className="flex flex-wrap gap-2">
+              <span className="rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)] px-3 py-1.5">
+                {vehicles.length} {vehicles.length === 1 ? 'Vehicle' : 'Vehicles'} Here
+              </span>
+              <span className="rounded-lg bg-[var(--ps-bg)] border border-[var(--ps-border)] px-3 py-1.5">
+                {upcoming.length} Upcoming {upcoming.length === 1 ? 'Departure' : 'Departures'}
+              </span>
+            </div>
+            <div
+              data-testid="public-stand-attribution"
+              className="flex flex-wrap items-center gap-2 rounded-full border border-[var(--ps-border)] bg-[var(--ps-bg)] px-3 py-1 text-[11px] font-semibold text-[var(--ps-text-muted)]"
+            >
+              <span className="inline-flex items-center gap-1">
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--ps-accent)] shrink-0" />
+                <span>Curated &amp; verified by DD oodle Hub</span>
+              </span>
+              <span aria-hidden="true">·</span>
+              <Link
+                href="/workspace/owner?tab=vehicles"
+                className="font-bold text-[var(--ps-accent)] hover:underline whitespace-nowrap"
+              >
+                Suggest a missing stand
+              </Link>
+            </div>
           </div>
         </header>
 

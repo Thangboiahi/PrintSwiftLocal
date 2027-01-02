@@ -48,12 +48,15 @@ import {
   SEAT_TIER_META,
 } from '@/lib/vehicles/seat-pricing';
 import {
+  buildCanonicalRouteStops,
+  resolveSeatFareForSegment,
+  resolveSegmentBaseFare,
+} from '@/lib/vehicles/segment-pricing';
+import {
   BUS_SEAT_LAYOUT_LABELS,
   BUS_VEHICLE_CATEGORY_LABELS,
   buildBusSeatLayoutGrid,
   buildOrderedRouteStops,
-  computeSegmentFareInr,
-  computeSelectedSeatsFare,
   formatClockTime12h,
   getMatrixDimensions,
   normalizeBusRoutePoints,
@@ -69,6 +72,8 @@ import { buildPickNDropRideHref } from '@/lib/discovery/pnd-bridge';
 export interface BusSeatBookingModalProps {
   open: boolean;
   schedule: BusScheduleRecord | null;
+  initialBoardStopIdx?: number | null;
+  initialDropStopIdx?: number | null;
   onClose: () => void;
   onBooked?: (booking: BusTicketBookingRecord) => void;
   onViewMyPasses?: () => void;
@@ -83,11 +88,15 @@ interface SeatMapRpcPayload {
   available_count?: number;
   seat_pricing_mode?: SeatPricingMode;
   seat_matrix_snapshot?: SeatMatrixCell[];
+  allow_segment_seat_reuse?: boolean;
+  min_segment_fare_inr?: number;
 }
 
 export function BusSeatBookingModal({
   open,
   schedule,
+  initialBoardStopIdx = null,
+  initialDropStopIdx = null,
   onClose,
   onBooked,
   onViewMyPasses,
@@ -109,6 +118,7 @@ export function BusSeatBookingModal({
 
   const [boardingPoint, setBoardingPoint] = useState('');
   const [droppingPoint, setDroppingPoint] = useState('');
+  const [allowSegmentReuse, setAllowSegmentReuse] = useState<boolean>(true);
   const [passengerName, setPassengerName] = useState('');
   const [passengerPhone, setPassengerPhone] = useState('');
   const [passengerAge, setPassengerAge] = useState('');
@@ -228,15 +238,40 @@ export function BusSeatBookingModal({
     return buildOrderedRouteStops(route, schedule?.departure_time);
   }, [route, schedule?.departure_time]);
 
+  const canonicalStops = useMemo(
+    () => buildCanonicalRouteStops(route, farePerSeat),
+    [route, farePerSeat]
+  );
+
+  const resolvedBoardIdx = useMemo(() => {
+    if (canonicalStops.length < 2) return 0;
+    const found = canonicalStops.find(
+      (s) => s.name.trim().toLowerCase() === boardingPoint.trim().toLowerCase()
+    );
+    return found ? found.index : 0;
+  }, [canonicalStops, boardingPoint]);
+
+  const resolvedDropIdx = useMemo(() => {
+    if (canonicalStops.length < 2) return 1;
+    const found = canonicalStops.find(
+      (s) =>
+        s.index > resolvedBoardIdx &&
+        s.name.trim().toLowerCase() === droppingPoint.trim().toLowerCase()
+    );
+    return found ? found.index : canonicalStops.length - 1;
+  }, [canonicalStops, resolvedBoardIdx, droppingPoint]);
+
   const boardingOptions = useMemo<CustomSelectOption[]>(() => {
     if (orderedRouteStops.length > 0) {
       return orderedRouteStops
         .filter((st) => st.boarding_allowed && st.kind !== 'destination')
         .map((st) => ({
           value: st.stop_name,
-          label: st.stop_name,
+          label: `${st.stop_name}${st.is_major_endpoint ? ' ★' : ''}`,
           description: st.estimated_time_label
-            ? `Est. ${st.estimated_time_label}${st.offset_mins > 0 ? ` (+${st.offset_mins}m)` : ''}`
+            ? `Est. ${st.estimated_time_label}${st.offset_mins > 0 ? ` (+${st.offset_mins}m)` : ''}${
+                st.distance_km ? ` · ${st.distance_km.toFixed(0)} km` : ''
+              }`
             : st.kind === 'origin'
               ? 'Main departure point'
               : `Via stop (+${st.offset_mins}m)`,
@@ -258,42 +293,34 @@ export function BusSeatBookingModal({
     }));
   }, [orderedRouteStops, route?.boarding_points, route?.origin_city]);
 
-  const droppingOptions = useMemo<CustomSelectOption[]>(() => {
-    if (orderedRouteStops.length > 0) {
-      const bStop = orderedRouteStops.find(
-        (s) => s.stop_name.toLowerCase() === boardingPoint.trim().toLowerCase()
-      );
-      const minIdx = bStop ? bStop.index : 0;
-      const validDrops = orderedRouteStops.filter(
-        (st) => st.dropping_allowed && st.index > minIdx
-      );
-      return validDrops.map((st) => {
-        const seg = computeSegmentFareInr(
-          route,
-          boardingPoint || orderedRouteStops[0].stop_name,
-          st.stop_name,
-          farePerSeat
-        );
-        return {
-          value: st.stop_name,
-          label: st.stop_name,
-          description: `${st.estimated_time_label ? `Est. ${st.estimated_time_label}` : `+${st.offset_mins}m`}${
-            seg.isSegmentFare ? ` · ₹${seg.fareInr}/seat` : ''
-          }`,
-        };
-      });
-    }
-    const pts = normalizeBusRoutePoints(route?.dropping_points);
+  let droppingOptions: CustomSelectOption[];
+  if (orderedRouteStops.length > 0) {
+    const validDrops = orderedRouteStops.filter(
+      (st) => st.dropping_allowed && st.index > resolvedBoardIdx
+    );
+    droppingOptions = validDrops.map((st) => {
+      const seg = resolveSegmentBaseFare(route, resolvedBoardIdx, st.index, farePerSeat);
+      return {
+        value: st.stop_name,
+        label: `${st.stop_name}${st.is_major_endpoint ? ' ★' : ''}`,
+        description: `${st.estimated_time_label ? `Est. ${st.estimated_time_label}` : `+${st.offset_mins}m`} · ₹${seg.fareInr.toLocaleString('en-IN')}/seat${
+          seg.isOverride ? ' (special)' : ''
+        }`,
+      };
+    });
+  } else {
+    const pts = normalizeBusRoutePoints(route ? route.dropping_points : undefined);
     if (pts.length === 0) {
-      const dest = route?.destination_city || 'Destination Stand';
-      return [{ value: dest, label: dest, description: 'Final drop point' }];
+      const dest = (route ? route.destination_city : '') || 'Destination Stand';
+      droppingOptions = [{ value: dest, label: dest, description: 'Final drop point' }];
+    } else {
+      droppingOptions = pts.map((pt) => ({
+        value: pt.name,
+        label: pt.name,
+        description: pt.landmark || undefined,
+      }));
     }
-    return pts.map((pt) => ({
-      value: pt.name,
-      label: pt.name,
-      description: pt.landmark || undefined,
-    }));
-  }, [orderedRouteStops, boardingPoint, route, farePerSeat]);
+  }
 
   // Auto-advance dropping station if boarding moves past it along ordered waypoints
   useEffect(() => {
@@ -303,9 +330,19 @@ export function BusSeatBookingModal({
     }
   }, [orderedRouteStops, droppingOptions, droppingPoint]);
 
+  const segmentBaseFareInfo = useMemo(
+    () => resolveSegmentBaseFare(route, resolvedBoardIdx, resolvedDropIdx, farePerSeat),
+    [route, resolvedBoardIdx, resolvedDropIdx, farePerSeat]
+  );
+  const isPartialSegment =
+    canonicalStops.length >= 2 &&
+    !(resolvedBoardIdx === 0 && resolvedDropIdx === canonicalStops.length - 1);
   const segmentFareInfo = useMemo(
-    () => computeSegmentFareInr(route, boardingPoint, droppingPoint, farePerSeat),
-    [route, boardingPoint, droppingPoint, farePerSeat]
+    () => ({
+      fareInr: segmentBaseFareInfo.fareInr,
+      isSegmentFare: isPartialSegment || segmentBaseFareInfo.isOverride,
+    }),
+    [segmentBaseFareInfo, isPartialSegment]
   );
 
   const seatGrid = useMemo(() => {
@@ -313,75 +350,140 @@ export function BusSeatBookingModal({
     return buildBusSeatLayoutGrid(layout, schedule?.total_seats || route?.total_seats || 32);
   }, [route?.seat_layout, route?.total_seats, schedule?.total_seats]);
 
-  const loadLiveSeatMap = useCallback(async () => {
-    if (!schedule?.id) return;
-    setIsLoadingSeats(true);
-    setSeatLoadError(null);
-    try {
-      const { data, error } = await supabase.rpc('get_bus_schedule_seat_map', {
-        p_schedule_id: schedule.id,
-      });
-      if (error) throw error;
-      const payload = (data || {}) as SeatMapRpcPayload;
-      setBookedSeats(
-        Array.isArray(payload.booked_seats)
+  const loadLiveSeatMap = useCallback(
+    async (overrideBoardIdx?: number, overrideDropIdx?: number) => {
+      if (!schedule?.id) return;
+      setIsLoadingSeats(true);
+      setSeatLoadError(null);
+      try {
+        const bIdx = overrideBoardIdx ?? resolvedBoardIdx;
+        const dIdx = overrideDropIdx ?? resolvedDropIdx;
+        const rpcArgs: {
+          p_schedule_id: string;
+          p_boarding_stop_index?: number;
+          p_dropping_stop_index?: number;
+        } = {
+          p_schedule_id: schedule.id,
+        };
+        if (canonicalStops.length >= 2 && bIdx >= 0 && dIdx > bIdx) {
+          rpcArgs.p_boarding_stop_index = bIdx;
+          rpcArgs.p_dropping_stop_index = dIdx;
+        }
+        const { data, error } = await supabase.rpc('get_bus_schedule_seat_map', rpcArgs);
+        if (error) throw error;
+        const payload = (data || {}) as SeatMapRpcPayload;
+        const nextBooked = Array.isArray(payload.booked_seats)
           ? payload.booked_seats.map((s) => String(s).toUpperCase())
-          : []
-      );
-      setBlockedSeats(
-        Array.isArray(payload.blocked_seats)
-          ? payload.blocked_seats.map((s) => String(s).toUpperCase())
-          : Array.isArray(schedule.blocked_seats)
+          : [];
+        setBookedSeats(nextBooked);
+        setSelectedSeats((prev) => prev.filter((s) => !nextBooked.includes(s.toUpperCase())));
+        setBlockedSeats(
+          Array.isArray(payload.blocked_seats)
+            ? payload.blocked_seats.map((s) => String(s).toUpperCase())
+            : Array.isArray(schedule.blocked_seats)
+              ? schedule.blocked_seats.map((s) => String(s).toUpperCase())
+              : []
+        );
+        if (typeof payload.allow_segment_seat_reuse === 'boolean') {
+          setAllowSegmentReuse(payload.allow_segment_seat_reuse);
+        }
+        if (typeof payload.available_count === 'number') {
+          setLiveAvailableCount(payload.available_count);
+        }
+        if (
+          payload.seat_pricing_mode === 'per_person' ||
+          payload.seat_pricing_mode === 'per_seat'
+        ) {
+          setLivePricingMode(payload.seat_pricing_mode);
+        }
+        if (Array.isArray(payload.seat_matrix_snapshot)) {
+          setLiveMatrixCells(
+            normalizeSeatMatrix(payload.seat_matrix_snapshot, schedule.fare_inr)
+          );
+        }
+      } catch (err) {
+        setSeatLoadError(
+          err instanceof Error ? err.message : 'Unable to load live seat availability.'
+        );
+        setBlockedSeats(
+          Array.isArray(schedule.blocked_seats)
             ? schedule.blocked_seats.map((s) => String(s).toUpperCase())
             : []
-      );
-      if (typeof payload.available_count === 'number') {
-        setLiveAvailableCount(payload.available_count);
-      }
-      if (
-        payload.seat_pricing_mode === 'per_person' ||
-        payload.seat_pricing_mode === 'per_seat'
-      ) {
-        setLivePricingMode(payload.seat_pricing_mode);
-      }
-      if (Array.isArray(payload.seat_matrix_snapshot)) {
-        setLiveMatrixCells(
-          normalizeSeatMatrix(payload.seat_matrix_snapshot, schedule.fare_inr)
         );
+      } finally {
+        setIsLoadingSeats(false);
       }
-    } catch (err) {
-      setSeatLoadError(
-        err instanceof Error ? err.message : 'Unable to load live seat availability.'
-      );
-      setBlockedSeats(
-        Array.isArray(schedule.blocked_seats)
-          ? schedule.blocked_seats.map((s) => String(s).toUpperCase())
-          : []
-      );
-    } finally {
-      setIsLoadingSeats(false);
-    }
-  }, [schedule]);
+    },
+    [schedule, resolvedBoardIdx, resolvedDropIdx, canonicalStops.length]
+  );
 
-  // Reset modal state on open / schedule switch
+  // Reset modal state on open / schedule switch (respecting pre-selected stops from Explore!)
+  const scheduleIdForReset = schedule?.id ?? null;
   useEffect(() => {
-    if (!open || !schedule) return;
+    if (!open || !scheduleIdForReset || !schedule) return;
     setSelectedSeats([]);
     setPassengerCount(1);
     setLiveAvailableCount(schedule.available_seats_count ?? null);
     setLivePricingMode(schedule.seat_pricing_mode ?? null);
     setLiveMatrixCells(schedule.seat_matrix_snapshot ?? []);
+    setAllowSegmentReuse(schedule.route?.allow_segment_seat_reuse !== false);
     setTouched({});
     setSubmitAttempted(false);
     setSubmitError(null);
     setActiveIntent(null);
     setPendingBooking(null);
     setConfirmedBooking(null);
-    setBoardingPoint(boardingOptions[0]?.value || '');
-    setDroppingPoint(droppingOptions[0]?.value || '');
+
+    const stops = buildCanonicalRouteStops(schedule.route, schedule.fare_inr);
+    let initBoardName = boardingOptions[0]?.value || '';
+    let initDropName = droppingOptions[droppingOptions.length - 1]?.value || droppingOptions[0]?.value || '';
+    let initBIdx = 0;
+    let initDIdx = Math.max(1, stops.length - 1);
+
+    if (stops.length >= 2) {
+      if (
+        initialBoardStopIdx != null &&
+        initialBoardStopIdx >= 0 &&
+        initialBoardStopIdx < stops.length - 1 &&
+        stops[initialBoardStopIdx]?.allowBoarding
+      ) {
+        initBIdx = initialBoardStopIdx;
+        initBoardName = stops[initBIdx].name;
+      } else {
+        initBoardName = stops[0].name;
+        initBIdx = 0;
+      }
+      if (
+        initialDropStopIdx != null &&
+        initialDropStopIdx > initBIdx &&
+        initialDropStopIdx < stops.length &&
+        stops[initialDropStopIdx]?.allowDropping
+      ) {
+        initDIdx = initialDropStopIdx;
+        initDropName = stops[initDIdx].name;
+      } else {
+        const lastDrop = [...stops].reverse().find((s) => s.index > initBIdx && s.allowDropping);
+        if (lastDrop) {
+          initDIdx = lastDrop.index;
+          initDropName = lastDrop.name;
+        }
+      }
+    }
+
+    setBoardingPoint(initBoardName);
+    setDroppingPoint(initDropName);
     setPassengerName((prev) => prev || fullName || '');
-    void loadLiveSeatMap();
-  }, [open, schedule, boardingOptions, droppingOptions, fullName, loadLiveSeatMap]);
+    void loadLiveSeatMap(initBIdx, initDIdx);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, scheduleIdForReset, initialBoardStopIdx, initialDropStopIdx]);
+
+  // Dynamically re-fetch segment seat occupancy whenever Board At or Drop At changes
+  useEffect(() => {
+    if (!open || !scheduleIdForReset || canonicalStops.length < 2) return;
+    if (resolvedDropIdx <= resolvedBoardIdx) return;
+    void loadLiveSeatMap(resolvedBoardIdx, resolvedDropIdx);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedBoardIdx, resolvedDropIdx]);
 
   // Prefill phone from signed-in profile
   useEffect(() => {
@@ -425,31 +527,40 @@ export function BusSeatBookingModal({
     effectivePricingMode === 'per_person' ? passengerCount : selectedSeats.length;
 
   const baseSeatsFare = useMemo(() => {
-    if (segmentFareInfo.isSegmentFare && pickupMode === 'standard_stop' && dropoffMode === 'standard_stop') {
-      return Math.round(segmentFareInfo.fareInr * effectiveSeatCount * 100) / 100;
-    }
     if (effectivePricingMode === 'per_person') {
-      return Math.round(farePerSeat * passengerCount * 100) / 100;
+      return Math.round(segmentFareInfo.fareInr * passengerCount * 100) / 100;
     }
     if (activeMatrixCells.length > 0) {
-      return (
-        Math.round(
-          computeSelectedSeatsFare(selectedSeats, activeMatrixCells, farePerSeat) *
-            100
-        ) / 100
+      const priceMap = new Map<string, number>();
+      for (const cell of activeMatrixCells) {
+        if (cell.cell_type !== 'seat' || !cell.seat_label.trim()) continue;
+        const resolved = resolveSeatFareForSegment(
+          cell,
+          route,
+          null,
+          resolvedBoardIdx,
+          resolvedDropIdx,
+          farePerSeat
+        );
+        priceMap.set(cell.seat_label.trim().toUpperCase(), resolved.priceInr);
+      }
+      const sum = selectedSeats.reduce(
+        (acc, label) => acc + (priceMap.get(label.trim().toUpperCase()) ?? segmentFareInfo.fareInr),
+        0
       );
+      return Math.round(sum * 100) / 100;
     }
-    return Math.round(farePerSeat * selectedSeats.length * 100) / 100;
+    return Math.round(segmentFareInfo.fareInr * selectedSeats.length * 100) / 100;
   }, [
     segmentFareInfo,
-    pickupMode,
-    dropoffMode,
-    effectiveSeatCount,
     effectivePricingMode,
     farePerSeat,
     passengerCount,
     activeMatrixCells,
     selectedSeats,
+    route,
+    resolvedBoardIdx,
+    resolvedDropIdx,
   ]);
 
   const pickupFeeInr = useMemo(() => {
@@ -590,6 +701,8 @@ export function BusSeatBookingModal({
           dropoffMode === 'custom_home' ? dropoffPin?.address?.trim() || dropoffLandmark.trim() || null : null,
         p_custom_dropoff_landmark:
           dropoffMode === 'custom_home' ? dropoffLandmark.trim() || null : null,
+        p_boarding_stop_index: canonicalStops.length >= 2 ? resolvedBoardIdx : 0,
+        p_dropping_stop_index: canonicalStops.length >= 2 ? resolvedDropIdx : null,
       });
 
       if (error) throw error;
@@ -906,6 +1019,23 @@ export function BusSeatBookingModal({
                       </div>
                     )}
 
+                    {/* v43f: Live segment indicator */}
+                    {canonicalStops.length >= 2 && (
+                      <div
+                        data-testid="bus-active-segment-banner"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-accent)]/30 bg-[var(--ps-accent)]/8 px-3 py-2 text-[11px]"
+                      >
+                        <span className="font-bold text-[var(--ps-text)] truncate">
+                          {boardingPoint || canonicalStops[resolvedBoardIdx]?.name} →{' '}
+                          {droppingPoint || canonicalStops[resolvedDropIdx]?.name}
+                        </span>
+                        <span className="shrink-0 font-mono font-extrabold text-[var(--ps-accent)] tabular-nums">
+                          ₹{segmentFareInfo.fareInr.toLocaleString('en-IN')}/seat
+                          {allowSegmentReuse && isPartialSegment ? ' · Leg-filtered' : ''}
+                        </span>
+                      </div>
+                    )}
+
                     {effectivePricingMode === 'per_person' ? (
                       <div
                         data-testid="bus-per-person-selector"
@@ -1085,12 +1215,17 @@ export function BusSeatBookingModal({
 
                                   const seatLabel = cell.seat_label.trim();
                                   const seatNo = seatLabel.toUpperCase();
-                                  const seatTier = normalizeSeatTier(cell.tier);
+                                  const segCellFare = resolveSeatFareForSegment(
+                                    cell,
+                                    route,
+                                    null,
+                                    resolvedBoardIdx,
+                                    resolvedDropIdx,
+                                    farePerSeat
+                                  );
+                                  const seatTier = segCellFare.tier;
                                   const tierMeta = SEAT_TIER_META[seatTier];
-                                  const seatPrice =
-                                    Number.isFinite(cell.price_inr) && cell.price_inr >= 0
-                                      ? cell.price_inr
-                                      : farePerSeat;
+                                  const seatPrice = segCellFare.priceInr;
                                   const isBooked = bookedSet.has(seatNo);
                                   const isHeld = blockedSet.has(seatNo);
                                   const isSelected = selectedSeats.includes(seatNo);

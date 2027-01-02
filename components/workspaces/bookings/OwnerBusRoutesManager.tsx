@@ -28,6 +28,7 @@ import {
   RefreshCw,
   Route,
   Search,
+  Star,
   Ticket,
   Trash2,
   Users,
@@ -71,6 +72,10 @@ import {
   type OfflinePaymentValue,
 } from '@/components/payments/OfflinePaymentStrip';
 import { getTodayIstYmd } from '@/lib/bookings/client-helpers';
+import {
+  buildCanonicalRouteStops,
+  resolveSegmentBaseFare,
+} from '@/lib/vehicles/segment-pricing';
 import {
   BUS_VEHICLE_CATEGORY_LABELS,
   DESTINATION_CITY_PRESETS,
@@ -372,6 +377,7 @@ export function OwnerBusRoutesManager({
   const [showCustomOrigin, setShowCustomOrigin] = useState(false);
   const [showCustomDest, setShowCustomDest] = useState(false);
   const [editingWaypointIdx, setEditingWaypointIdx] = useState<number | null>(null);
+  const [stopPairMatrixOpen, setStopPairMatrixOpen] = useState(false);
   const [corridorActiveLeg, setCorridorActiveLeg] = useState<Record<string, 'outbound' | 'return'>>({});
   const [stopCountsBySchedule, setStopCountsBySchedule] = useState<
     Record<string, { pickup: number; dropoff: number }>
@@ -417,6 +423,9 @@ export function OwnerBusRoutesManager({
     custom_dropoff_radius_km: string;
     custom_dropoff_area_note: string;
     tier_fares_json: TierFaresMap;
+    min_segment_fare_inr: string;
+    stop_pair_fares_json: Record<string, number>;
+    allow_segment_seat_reuse: boolean;
     origin_lat: number | null;
     origin_lng: number | null;
     destination_lat: number | null;
@@ -464,6 +473,9 @@ export function OwnerBusRoutesManager({
       custom_dropoff_radius_km: '',
       custom_dropoff_area_note: '',
       tier_fares_json: {},
+      min_segment_fare_inr: '100',
+      stop_pair_fares_json: {},
+      allow_segment_seat_reuse: true,
       origin_lat: null,
       origin_lng: null,
       destination_lat: null,
@@ -756,6 +768,12 @@ export function OwnerBusRoutesManager({
           amenities: Array.isArray(r.amenities) ? (r.amenities as unknown[]).map(String) : [],
           is_active: r.is_active !== false,
           tier_fares_json: (r.tier_fares_json && typeof r.tier_fares_json === 'object' ? r.tier_fares_json : {}) as TierFaresMap,
+          min_segment_fare_inr: r.min_segment_fare_inr != null ? Number(r.min_segment_fare_inr) : 100,
+          stop_pair_fares_json:
+            r.stop_pair_fares_json && typeof r.stop_pair_fares_json === 'object'
+              ? (r.stop_pair_fares_json as Record<string, number>)
+              : {},
+          allow_segment_seat_reuse: r.allow_segment_seat_reuse !== false,
           origin_lat: r.origin_lat != null ? Number(r.origin_lat) : null,
           origin_lng: r.origin_lng != null ? Number(r.origin_lng) : null,
           destination_lat: r.destination_lat != null ? Number(r.destination_lat) : null,
@@ -810,6 +828,12 @@ export function OwnerBusRoutesManager({
           seat_matrix_cols: Number(r.seat_matrix_cols ?? 5),
           seat_matrix_json: normalizedMatrix,
           tier_fares_json: (r.tier_fares_json && typeof r.tier_fares_json === 'object' ? r.tier_fares_json : {}) as TierFaresMap,
+          min_segment_fare_inr: r.min_segment_fare_inr != null ? Number(r.min_segment_fare_inr) : 100,
+          stop_pair_fares_json:
+            r.stop_pair_fares_json && typeof r.stop_pair_fares_json === 'object'
+              ? (r.stop_pair_fares_json as Record<string, number>)
+              : {},
+          allow_segment_seat_reuse: r.allow_segment_seat_reuse !== false,
           origin_lat: r.origin_lat != null ? Number(r.origin_lat) : null,
           origin_lng: r.origin_lng != null ? Number(r.origin_lng) : null,
           destination_lat: r.destination_lat != null ? Number(r.destination_lat) : null,
@@ -1147,6 +1171,9 @@ export function OwnerBusRoutesManager({
           route.custom_dropoff_radius_km != null ? String(route.custom_dropoff_radius_km) : '',
         custom_dropoff_area_note: route.custom_dropoff_area_note || '',
         tier_fares_json: route.tier_fares_json ? { ...route.tier_fares_json } : {},
+        min_segment_fare_inr: String(route.min_segment_fare_inr ?? 100),
+        stop_pair_fares_json: route.stop_pair_fares_json ? { ...route.stop_pair_fares_json } : {},
+        allow_segment_seat_reuse: route.allow_segment_seat_reuse !== false,
         origin_lat: route.origin_lat ?? null,
         origin_lng: route.origin_lng ?? null,
         destination_lat: route.destination_lat ?? null,
@@ -1229,6 +1256,9 @@ export function OwnerBusRoutesManager({
         custom_dropoff_radius_km: '',
         custom_dropoff_area_note: '',
         tier_fares_json: {},
+        min_segment_fare_inr: '100',
+        stop_pair_fares_json: {},
+        allow_segment_seat_reuse: true,
         origin_lat: null,
         origin_lng: null,
         destination_lat: null,
@@ -1241,6 +1271,20 @@ export function OwnerBusRoutesManager({
     }
     setIsRouteModalOpen(true);
   };
+
+  // v43f: Auto-open route editor when navigated with ?editRoute=<id> (e.g. after Duplicate as Branch Variant)
+  const autoOpenedEditRouteRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined' || routes.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get('editRoute');
+    if (!targetId || autoOpenedEditRouteRef.current === targetId) return;
+    const found = routes.find((r) => r.id === targetId);
+    if (!found) return;
+    autoOpenedEditRouteRef.current = targetId;
+    openRouteModal(found, 'stops');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routes]);
 
   const handleSyncReturnSeatMap = async (rt: BusRouteRecord) => {
     if (!rt.return_route_id) return;
@@ -1987,6 +2031,9 @@ export function OwnerBusRoutesManager({
         custom_dropoff_area_note: routeForm.custom_dropoff_area_note.trim() || null,
         owner_id: parentVehicle?.owner_id || null,
         tier_fares_json: routeForm.tier_fares_json || {},
+        min_segment_fare_inr: Math.max(0, Number(routeForm.min_segment_fare_inr || 0)),
+        stop_pair_fares_json: routeForm.stop_pair_fares_json || {},
+        allow_segment_seat_reuse: Boolean(routeForm.allow_segment_seat_reuse),
         origin_lat: routeForm.origin_lat,
         origin_lng: routeForm.origin_lng,
         destination_lat: routeForm.destination_lat,
@@ -5233,6 +5280,15 @@ export function OwnerBusRoutesManager({
                               <span className="font-bold text-[var(--ps-text)] truncate">
                                 {wp.stop_name}
                               </span>
+                              {wp.is_major_endpoint && (
+                                <span
+                                  data-testid={`wp-major-badge-${idx}`}
+                                  className="inline-flex items-center gap-0.5 rounded-full border border-amber-500/40 bg-amber-500/12 px-1.5 py-0.5 text-[9.5px] font-extrabold text-amber-700 dark:text-amber-300"
+                                >
+                                  <Star className="h-2.5 w-2.5 fill-current" />
+                                  Major
+                                </span>
+                              )}
                               {wp.distance_km != null && wp.distance_km > 0 && (
                                 <span className="rounded-md bg-[var(--ps-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
                                   {wp.distance_km.toFixed(1)} km
@@ -5289,6 +5345,30 @@ export function OwnerBusRoutesManager({
                                 />
                                 Drop
                               </label>
+                              <button
+                                type="button"
+                                data-testid={`route-wp-major-toggle-${idx}`}
+                                aria-pressed={Boolean(wp.is_major_endpoint)}
+                                onClick={() =>
+                                  setRouteForm((p) => ({
+                                    ...p,
+                                    waypoints: p.waypoints.map((item, i) =>
+                                      i === idx
+                                        ? { ...item, is_major_endpoint: !item.is_major_endpoint }
+                                        : item
+                                    ),
+                                  }))
+                                }
+                                title="Highlight as a major endpoint in search & Explore"
+                                className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-[10px] font-bold cursor-pointer transition-colors ${
+                                  wp.is_major_endpoint
+                                    ? 'border-amber-500/50 bg-amber-500/14 text-amber-700 dark:text-amber-300'
+                                    : 'border-[var(--ps-border)] bg-[var(--ps-bg)] text-[var(--ps-text-muted)] hover:border-[var(--ps-accent)]'
+                                }`}
+                              >
+                                <Star className={`h-3 w-3 ${wp.is_major_endpoint ? 'fill-current' : ''}`} />
+                                <span className="hidden sm:inline">Major Endpoint</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingWaypointIdx(idx)}
@@ -5752,6 +5832,221 @@ export function OwnerBusRoutesManager({
                       }
                       onMatrixChange={() => {}}
                     />
+
+                    {/* v43f: Segment Seat Reuse Policy, Min Segment Fare & Stop-to-Stop Fare Matrix */}
+                    <div
+                      data-testid="step3-segment-policy-card"
+                      className="rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg)] p-3.5 space-y-3"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={routeForm.allow_segment_seat_reuse}
+                          data-testid="route-allow-seat-reuse-toggle"
+                          onClick={() =>
+                            setRouteForm((p) => ({
+                              ...p,
+                              allow_segment_seat_reuse: !p.allow_segment_seat_reuse,
+                            }))
+                          }
+                          className="sm:col-span-8 flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-left cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-[var(--ps-text)]">
+                              Allow mid-route seat reuse
+                            </p>
+                            <p className="text-[10.5px] text-[var(--ps-text-muted)]">
+                              Re-sell vacated seats on non-overlapping legs (e.g. 0→1 &amp; 1→4).
+                            </p>
+                          </div>
+                          <span
+                            className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors ${
+                              routeForm.allow_segment_seat_reuse
+                                ? 'bg-[var(--ps-accent)]'
+                                : 'bg-[var(--ps-border)]'
+                            }`}
+                          >
+                            <span
+                              className={`block h-5 w-5 rounded-full bg-[var(--ps-surface)] shadow-xs transition-transform ${
+                                routeForm.allow_segment_seat_reuse ? 'translate-x-5' : ''
+                              }`}
+                            />
+                          </span>
+                        </button>
+                        <label className="sm:col-span-4 block space-y-1">
+                          <span className="block text-[10.5px] font-bold text-[var(--ps-text-muted)]">
+                            Min Segment Fare (₹)
+                          </span>
+                          <div className="relative">
+                            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[var(--ps-text-muted)]">
+                              ₹
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              data-testid="route-min-segment-fare-input"
+                              value={routeForm.min_segment_fare_inr}
+                              onChange={(e) =>
+                                setRouteForm((p) => ({
+                                  ...p,
+                                  min_segment_fare_inr: e.target.value,
+                                }))
+                              }
+                              className="min-h-[44px] w-full rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-6 pr-2.5 font-mono text-xs font-bold tabular-nums text-[var(--ps-text)]"
+                            />
+                          </div>
+                        </label>
+                      </div>
+
+                      {routeForm.waypoints.length > 0 && (() => {
+                        const baseNum = Math.max(0, Math.round(Number(routeForm.base_fare_inr || 0)));
+                        const minSegNum = Math.max(0, Math.round(Number(routeForm.min_segment_fare_inr || 0)));
+                        const routeLike = {
+                          origin_city: routeForm.origin_city || 'Origin',
+                          destination_city: routeForm.destination_city || 'Destination',
+                          waypoints: routeForm.waypoints,
+                          base_fare_inr: baseNum,
+                          route_distance_km: routeForm.route_distance_km,
+                          min_segment_fare_inr: minSegNum,
+                          stop_pair_fares_json: routeForm.stop_pair_fares_json || {},
+                        };
+                        const canonical = buildCanonicalRouteStops(routeLike, baseNum);
+                        const pairs: Array<{
+                          key: string;
+                          boardName: string;
+                          dropName: string;
+                          isFull: boolean;
+                          resolvedFare: number;
+                          autoFare: number;
+                          hasOverride: boolean;
+                        }> = [];
+                        for (let i = 0; i < canonical.length - 1; i += 1) {
+                          if (!canonical[i].allowBoarding) continue;
+                          for (let j = i + 1; j < canonical.length; j += 1) {
+                            if (!canonical[j].allowDropping) continue;
+                            const key = `${i}:${j}`;
+                            const withOv = resolveSegmentBaseFare(routeLike, i, j, baseNum);
+                            const withoutOv = resolveSegmentBaseFare(
+                              { ...routeLike, stop_pair_fares_json: {} },
+                              i,
+                              j,
+                              baseNum
+                            );
+                            pairs.push({
+                              key,
+                              boardName: canonical[i].name,
+                              dropName: canonical[j].name,
+                              isFull: i === 0 && j === canonical.length - 1,
+                              resolvedFare: withOv.fareInr,
+                              autoFare: withoutOv.fareInr,
+                              hasOverride: withOv.isOverride,
+                            });
+                          }
+                        }
+                        const overrideCount = pairs.filter((pr) => pr.hasOverride).length;
+                        return (
+                          <div className="rounded-xl border border-[var(--ps-border)] bg-[var(--ps-surface)] overflow-hidden">
+                            <button
+                              type="button"
+                              data-testid="toggle-stop-pair-matrix-btn"
+                              onClick={() => setStopPairMatrixOpen((v) => !v)}
+                              className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <span className="text-xs font-extrabold text-[var(--ps-text)]">
+                                  Stop-to-Stop Fare Matrix (Auto + Overrides)
+                                </span>
+                                <span className="ml-2 rounded-full bg-[var(--ps-bg)] border border-[var(--ps-border)] px-2 py-0.5 text-[10px] font-bold text-[var(--ps-text-muted)] tabular-nums">
+                                  {pairs.length} pairs{overrideCount > 0 ? ` · ${overrideCount} custom` : ''}
+                                </span>
+                              </div>
+                              <ChevronDown
+                                className={`h-4 w-4 shrink-0 text-[var(--ps-text-muted)] transition-transform ${
+                                  stopPairMatrixOpen ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+                            {stopPairMatrixOpen && (
+                              <div
+                                data-testid="stop-pair-matrix-panel"
+                                className="border-t border-[var(--ps-border)] p-3 space-y-2 max-h-72 overflow-y-auto overscroll-contain"
+                              >
+                                {pairs.map((pr) => (
+                                  <div
+                                    key={pr.key}
+                                    data-testid={`stop-pair-row-${pr.key}`}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ps-border)] bg-[var(--ps-bg)] px-2.5 py-2 text-[11px]"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <p className="font-bold text-[var(--ps-text)] truncate">
+                                        {pr.boardName} → {pr.dropName}
+                                      </p>
+                                      <p className="text-[10px] text-[var(--ps-text-muted)] tabular-nums">
+                                        {pr.hasOverride
+                                          ? `Custom override (Auto ₹${pr.autoFare.toLocaleString('en-IN')})`
+                                          : pr.isFull
+                                            ? `Full Route · ₹${pr.autoFare.toLocaleString('en-IN')}`
+                                            : `Auto ₹${pr.autoFare.toLocaleString('en-IN')}`}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <div className="relative w-24">
+                                        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[var(--ps-text-muted)]">
+                                          ₹
+                                        </span>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          data-testid={`stop-pair-input-${pr.key}`}
+                                          placeholder={String(pr.autoFare)}
+                                          value={
+                                            pr.hasOverride
+                                              ? String(routeForm.stop_pair_fares_json[pr.key] ?? '')
+                                              : ''
+                                          }
+                                          aria-label={`Override fare for ${pr.boardName} to ${pr.dropName}`}
+                                          onChange={(e) => {
+                                            const raw = e.target.value.trim();
+                                            setRouteForm((p) => {
+                                              const next = { ...(p.stop_pair_fares_json || {}) };
+                                              if (raw === '') {
+                                                delete next[pr.key];
+                                              } else {
+                                                const v = Math.max(0, Math.round(Number(raw) || 0));
+                                                next[pr.key] = v;
+                                              }
+                                              return { ...p, stop_pair_fares_json: next };
+                                            });
+                                          }}
+                                          className="min-h-[38px] w-full rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] pl-5 pr-2 font-mono text-xs font-bold tabular-nums text-[var(--ps-text)]"
+                                        />
+                                      </div>
+                                      {pr.hasOverride && (
+                                        <button
+                                          type="button"
+                                          data-testid={`stop-pair-reset-${pr.key}`}
+                                          onClick={() =>
+                                            setRouteForm((p) => {
+                                              const next = { ...(p.stop_pair_fares_json || {}) };
+                                              delete next[pr.key];
+                                              return { ...p, stop_pair_fares_json: next };
+                                            })
+                                          }
+                                          className="min-h-[38px] rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 text-[10px] font-bold text-[var(--ps-text-muted)] hover:text-[var(--ps-text)] hover:border-[var(--ps-accent)] cursor-pointer whitespace-nowrap"
+                                        >
+                                          Reset to Auto
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
 
                     {/* v43e: Read-only Waypoint Stop Fares Summary in Step 3 */}
                     {routeForm.waypoints.length > 0 && (
